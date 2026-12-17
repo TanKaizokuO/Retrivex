@@ -37,8 +37,22 @@ async def test_ready_returns_503_when_database_is_down() -> None:
     assert live.status_code == 200  # liveness does not touch the database
 
 
+def _head_revision() -> str:
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    backend = Path(__file__).resolve().parents[2]
+    config = Config(str(backend / "alembic.ini"))
+    config.set_main_option("script_location", str(backend / "src/retrivex/db/migrations"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert head is not None
+    return head
+
+
 async def test_migrations_applied(database_url: str) -> None:
-    """0001_extensions ran: pgvector exists and alembic is at head."""
+    """Extensions migration ran: pgvector exists and alembic is at the latest head."""
     engine = create_async_engine(database_url)
     try:
         async with engine.connect() as conn:
@@ -49,7 +63,7 @@ async def test_migrations_applied(database_url: str) -> None:
     finally:
         await engine.dispose()
     assert ext == "vector"
-    assert version == "0001"
+    assert version == _head_revision()
 
 
 async def test_root_and_docs(client: httpx.AsyncClient) -> None:

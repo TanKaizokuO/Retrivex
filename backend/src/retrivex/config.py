@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-DEV_SECRET_PLACEHOLDER = "dev-insecure-secret-change-me"
+DEV_SECRET_PLACEHOLDER = "dev-insecure-secret-change-me-in-production"
 MIN_PRODUCTION_SECRET_LENGTH = 16
 
 

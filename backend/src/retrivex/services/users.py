@@ -1,0 +1,48 @@
+"""User creation shared by the register endpoint and the CLI."""
+
+import re
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from retrivex.auth.security import hash_password
+from retrivex.db.models.user import User
+from retrivex.errors import AppError, ErrorCode
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 128
+
+
+def normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def validate_credentials(email: str, password: str) -> None:
+    """Raise a 422-style AppError for a malformed email or a weak/overlong password."""
+    if len(email) > 320 or not EMAIL_PATTERN.match(email):
+        raise AppError(ErrorCode.VALIDATION_ERROR, "Invalid email address")
+    if not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            f"Password must be {MIN_PASSWORD_LENGTH} to {MAX_PASSWORD_LENGTH} characters",
+        )
+
+
+async def get_user_by_email(session: AsyncSession, email: str) -> User | None:
+    stmt = select(User).where(User.email == normalize_email(email))
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def create_user(
+    session: AsyncSession, email: str, password: str, *, role: str = "user"
+) -> User:
+    """Create and commit a user; 409 when the email is taken."""
+    email = normalize_email(email)
+    validate_credentials(email, password)
+    if await get_user_by_email(session, email) is not None:
+        raise AppError(ErrorCode.ALREADY_EXISTS, "An account with this email already exists")
+    user = User(email=email, password_hash=hash_password(password), role=role)
+    session.add(user)
+    await session.commit()
+    return user

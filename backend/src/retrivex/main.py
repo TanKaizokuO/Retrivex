@@ -7,11 +7,13 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from retrivex import __version__
-from retrivex.api import health
+from retrivex.api import health, projects
+from retrivex.auth import routes as auth_routes
 from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker
 from retrivex.errors import install_error_handlers, unhandled_error_response
 from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging
+from retrivex.ratelimit import SlidingWindowLimiter
 
 API_PREFIX = "/api/v1"
 
@@ -38,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = create_sessionmaker(engine)
+    app.state.rate_limiter = SlidingWindowLimiter(settings.rate_limit_per_minute)
 
     install_error_handlers(app)
     app.add_middleware(RequestLoggingMiddleware, on_unhandled=unhandled_error_response)
@@ -54,6 +57,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api = APIRouter(prefix=API_PREFIX)
     api.include_router(health.router)
+    api.include_router(auth_routes.router)
+    api.include_router(projects.router)
     app.include_router(api)
 
     @app.get("/", include_in_schema=False)

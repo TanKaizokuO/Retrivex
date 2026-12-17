@@ -1,0 +1,101 @@
+"""Auth endpoints under /api/v1/auth (X-AUTH-01)."""
+
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from retrivex.auth.deps import CurrentUser, DbSession
+from retrivex.auth.security import (
+    SESSION_COOKIE,
+    TOKEN_TTL,
+    create_token,
+    hash_password,
+    password_needs_rehash,
+    verify_password,
+)
+from retrivex.config import Settings
+from retrivex.db.models.user import User
+from retrivex.errors import AppError, ErrorCode
+from retrivex.schemas.common import MessageOut
+from retrivex.services.users import create_user, get_user_by_email
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class Credentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=128)
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    role: Literal["user", "admin"]
+    created_at: datetime
+
+
+class LoginOut(BaseModel):
+    user: UserOut
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+
+
+def _set_cookie(response: Response, settings: Settings, token: str) -> None:
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=int(TOKEN_TTL.total_seconds()),
+        httponly=True,
+        samesite="lax",
+        secure=settings.environment == "production",
+        path="/",
+    )
+
+
+@router.post("/register", response_model=UserOut, status_code=201)
+async def register(body: Credentials, request: Request, session: DbSession) -> User:
+    """Create an account (role `user`). Disabled with RETRIVEX_ALLOW_REGISTRATION=false."""
+    settings: Settings = request.app.state.settings
+    if not settings.allow_registration:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "Registration is disabled")
+    return await create_user(session, body.email, body.password)
+
+
+@router.post("/login", response_model=LoginOut)
+async def login(
+    body: Credentials, request: Request, response: Response, session: DbSession
+) -> LoginOut:
+    """Verify credentials, set the httpOnly `retrivex_session` cookie and return the token too."""
+    settings: Settings = request.app.state.settings
+    user = await get_user_by_email(session, body.email)
+    if not verify_password(body.password, user.password_hash if user else None) or user is None:
+        raise AppError(
+            ErrorCode.INVALID_CREDENTIALS,
+            "Invalid email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if password_needs_rehash(user.password_hash):
+        user.password_hash = hash_password(body.password)
+        await session.commit()
+    token = create_token(settings, user.id)
+    _set_cookie(response, settings, token)
+    return LoginOut(user=UserOut.model_validate(user), access_token=token)
+
+
+@router.post("/logout", response_model=MessageOut)
+async def logout(response: Response) -> MessageOut:
+    """Clear the session cookie. Tokens are stateless: a copied Bearer token lives until expiry."""
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return MessageOut(message="Logged out")
+
+
+@router.get("/me", response_model=UserOut)
+async def me(user: CurrentUser) -> User:
+    return user

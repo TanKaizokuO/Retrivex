@@ -79,3 +79,22 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
         yield http
     await app.state.engine.dispose()
+
+
+@pytest.fixture
+def signup(client: httpx.AsyncClient):  # type: ignore[no-untyped-def]
+    """Register + log in a user; returns Bearer headers (the client's cookie jar is not used)."""
+
+    async def _signup(
+        email: str = "a@example.com", password: str = "password-123"
+    ) -> dict[str, str]:
+        reg = await client.post(
+            "/api/v1/auth/register", json={"email": email, "password": password}
+        )
+        assert reg.status_code == 201, reg.text
+        login = await client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert login.status_code == 200, login.text
+        client.cookies.clear()
+        return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    return _signup

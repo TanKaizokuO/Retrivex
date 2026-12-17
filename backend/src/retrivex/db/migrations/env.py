@@ -7,6 +7,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+import retrivex.db.models  # noqa: F401  (registers every model on Base.metadata)
 from retrivex.config import get_settings
 from retrivex.db.base import Base
 

@@ -41,3 +41,23 @@ One entry per phase, appended by the builder (BUILD_PLAN.md 4.1 step 5).
 - Follow-ups for later phases:
   - Integration conftest provides `database_url` (session, migrated), `app`, `client` fixtures and truncates all public tables except `alembic_version` per test; new phases reuse them.
   - Seeding of presets (F-PRE-01), `/static`, auth and rate limiting are out of scope here (later phases). Startup does not create schema; use `alembic upgrade head` (compose/entrypoint to run it in the deployment phase).
+
+## P02 — Auth, ownership, rate limiting, project CRUD — DONE
+- Features: X-AUTH-01, X-RL-01, F-PRJ-01.
+- Acceptance: `make check` pass (25 backend unit tests, 2 frontend); `make test-int` pass (24 integration tests, none skipped: auth register/login/me/logout with cookie and Bearer, 401 for unauthenticated and bad/expired tokens, 404 for other users' projects on GET/PATCH/DELETE, 101st call in a minute gives 429, pagination and order, invalid status/page/per_page give 422, status `paused` on PATCH gives 400, cascade on delete, CLI `create-user`); `alembic upgrade head` / `downgrade 0001` / `upgrade head` and `alembic check` (no model drift) pass on the dev DB.
+- Deviations/decisions:
+  - Rate-limit error code is `RATE_LIMIT_EXCEEDED` (the P01 envelope code from spec B.5); `details.reason` is `"rate_limited"` and a `Retry-After` header is sent. The plan's `rate_limited` is therefore a detail, not the top-level code.
+  - `limit_model_calls` requires auth (depends on `current_user`) and reads `app.state.rate_limiter`, built in `create_app` from `RETRIVEX_RATE_LIMIT_PER_MINUTE`. The integration test attaches it to a probe route because no model-calling route exists yet.
+  - Empty project names are rejected (422; the spec lists acceptance of "" as a gap). Names are whitespace-stripped. PATCH with an invalid `status` is 400 `BAD_REQUEST` (spec F-PRJ-01 AC3) while the list filter and pagination errors are 422 (plan). `name: null` on PATCH is 400.
+  - Project detail returns `files: []` until documents exist (P05); the list/detail record has the spec fields, `corpus_config`/`analysis_result`/`content_profile` columns exist (detail also returns `corpus_config`).
+  - List: `page` >= 1, `per_page` 1..100 (default 20), newest first by `updated_at` (id as tiebreak), index `(owner_id, updated_at DESC)`.
+  - Auth: argon2id (argon2-cffi default), JWT HS256, 7 days, claims `sub, iat, exp, jti`; role and existence are read from the DB on every request, so removing a user revokes access. Bearer header wins over the cookie. Cookie is `Secure` only in production. Tokens are stateless: logout clears the cookie but a copied Bearer token stays valid until expiry. Login failures are uniform (same message for unknown email and wrong password, with a dummy-hash verify for timing). Register does not log in; login returns `{user, access_token, token_type}` and sets the cookie. Emails are lower-cased; validated by a simple regex (no `email-validator` dependency); password 8-128 chars. Registration disabled gives 403 `PERMISSION_DENIED`.
+  - `owned_or_404(session, Model, id, user, resource=...)` has no admin bypass; admins get 404 on others' resources too. `require_admin`/`AdminUser` exist for preset seeding (P-later).
+  - No updated_at DB trigger; the ORM sets `updated_at` (`onupdate`). Alembic `env.py` now imports `retrivex.db.models` so `alembic check` sees the models.
+  - `DEV_SECRET_PLACEHOLDER` lengthened to `dev-insecure-secret-change-me-in-production` (43 bytes) so PyJWT stops warning about HS256 keys under 32 bytes; `.env.example` updated to match.
+  - `test_migrations_applied` (P01) now compares against the Alembic script head instead of the literal `0001`. Integration conftest gained a `signup` fixture (returns Bearer headers).
+  - No new dependencies (pyjwt, argon2-cffi were already in `pyproject.toml`).
+- Follow-ups for later phases:
+  - Later model-calling routes: add `dependencies=[Depends(limit_model_calls)]`. Later owned resources (documents, pipelines, ...) should carry `owner_id` or hang off a project, and be fetched via `owned_or_404`.
+  - P05 must delete stored files on project delete and fill `files`, `total_files`, `total_chunks`, `dominant_doc_type`.
+  - The first admin is created with `retrivex create-user --email ... --admin` (prompts for the password if omitted).
