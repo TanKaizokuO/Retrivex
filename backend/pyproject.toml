@@ -69,6 +69,10 @@ plugins = ["pydantic.mypy"]
 module = "retrivex.*"
 disallow_untyped_defs = true
 
+[[tool.mypy.overrides]]
+module = "sentence_transformers.*"
+ignore_missing_imports = true  # optional `local` extra
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

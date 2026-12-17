@@ -1,0 +1,81 @@
+"""Local sentence-transformers embedders. Needs the `local` extra; otherwise `ProviderUnavailable`.
+
+Models are loaded once per process and encoded on a worker thread so the event loop is not blocked.
+Vectors are L2-normalised (cosine-ready).
+"""
+
+import importlib.util
+import threading
+from typing import Any
+
+import anyio.to_thread
+
+from retrivex.providers.embeddings.base import EmbeddingModelSpec
+from retrivex.providers.errors import REASON_NOT_INSTALLED, ProviderError, ProviderUnavailable
+
+_MODELS: dict[str, Any] = {}
+_LOAD_LOCK = threading.Lock()
+
+
+def sentence_transformers_installed() -> bool:
+    """Whether the `local` extra is importable (checked without importing torch)."""
+    try:
+        return importlib.util.find_spec("sentence_transformers") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _load_model(name: str) -> Any:
+    """Load (once per process) and cache the sentence-transformers model `name`."""
+    with _LOAD_LOCK:
+        model = _MODELS.get(name)
+        if model is None:
+            from sentence_transformers import SentenceTransformer
+
+            model = SentenceTransformer(name)
+            _MODELS[name] = model
+        return model
+
+
+class LocalEmbedder:
+    provider = "local"
+    batch_size = 64
+    price_per_million_tokens = 0.0
+
+    def __init__(self, spec: EmbeddingModelSpec) -> None:
+        if not sentence_transformers_installed():
+            raise ProviderUnavailable(
+                f"Model '{spec.id}' needs the `local` extra (uv sync --extra local)",
+                reason=REASON_NOT_INSTALLED,
+                model=spec.id,
+            )
+        self.model_id = spec.id
+        self.dim = spec.dimensions
+        self.max_tokens = spec.max_tokens
+        self._name = spec.name
+
+    def _encode(self, texts: list[str]) -> list[list[float]]:
+        model = _load_model(self._name)
+        vectors = model.encode(
+            texts,
+            batch_size=self.batch_size,
+            normalize_embeddings=True,
+            convert_to_numpy=True,
+            show_progress_bar=False,
+        )
+        return [[float(x) for x in row] for row in vectors]
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        try:
+            return await anyio.to_thread.run_sync(self._encode, texts)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ProviderError(
+                f"local model '{self.model_id}' failed ({type(exc).__name__})",
+                provider=self.provider,
+                reason="model_load_or_encode_failed",
+            ) from exc
+
+    async def embed_query(self, text: str) -> list[float]:
+        return (await self.embed_documents([text]))[0]
