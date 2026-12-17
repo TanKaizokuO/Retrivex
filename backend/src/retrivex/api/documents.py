@@ -17,17 +17,12 @@ from retrivex.db.models.project import Project
 from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
 from retrivex.ingest import storage
-from retrivex.ingest.validation import (
-    DOCUMENT_TYPES,
-    UploadRejected,
-    UploadValidator,
-    check_not_legacy_doc,
-    detect_file_type,
-    sanitize_filename,
-)
+from retrivex.ingest.archive import REASON_TOO_LARGE, ArchiveRejected
+from retrivex.ingest.validation import DOCUMENT_TYPES, UploadRejected
 from retrivex.schemas.common import MessageOut, Page
-from retrivex.schemas.documents import DocumentDetail, DocumentOut
-from retrivex.services import project_stats
+from retrivex.schemas.documents import DocumentDetail, DocumentOut, IngestIssue, IngestOut
+from retrivex.schemas.jobs import JobAccepted
+from retrivex.services import ingestion, project_stats
 
 logger = logging.getLogger(__name__)
 
@@ -70,51 +65,107 @@ async def _store_upload(
     upload: UploadFile,
     project: Project | None,
 ) -> Document:
-    """Validate, store and record one uploaded file (status `pending`). Commits."""
-    settings = _settings(request)
-    original = sanitize_filename(upload.filename)
-    if original is None:
-        raise AppError(ErrorCode.BAD_REQUEST, "Filename is required")
-    file_type = detect_file_type(original)
+    """Validate, store and record one uploaded file (status `pending`) and queue its processing."""
     try:
-        check_not_legacy_doc(file_type)
-        stored = await storage.store_stream(
-            settings.upload_dir,
-            owner_id=user.id,
+        document = await ingestion.upload_one(
+            session,
+            _settings(request),
+            user,
             project_id=project.id if project is not None else None,
-            original_filename=original,
+            filename=upload.filename,
             reader=upload,
-            validator=UploadValidator(file_type, settings.max_upload_size_mb * 1024 * 1024),
         )
     except UploadRejected as exc:
         raise _rejection(exc) from exc
-    document = Document(
-        owner_id=user.id,
-        project_id=project.id if project is not None else None,
-        filename=stored.stored_name,
-        original_filename=original,
-        file_path=stored.key,
-        file_type=file_type,
-        file_size_bytes=stored.size,
-        sha256=stored.sha256,
-        status="pending",
-        is_processed=False,
-    )
-    session.add(document)
-    try:
-        await session.flush()
-        if project is not None:
-            await project_stats.recompute(session, project.id)
-        await session.commit()
-    except BaseException:
-        await session.rollback()
-        storage.delete_file(settings.upload_dir, stored.key)
-        raise
     logger.info(
         "document uploaded",
-        extra={"document_id": str(document.id), "file_type": file_type, "size": stored.size},
+        extra={
+            "document_id": str(document.id),
+            "file_type": document.file_type,
+            "size": document.file_size_bytes,
+        },
     )
     return document
+
+
+def _ingest_out(result: ingestion.IngestResult, documents: list[DocumentOut]) -> IngestOut:
+    def issues(items: list[ingestion.Failure]) -> list[IngestIssue]:
+        return [IngestIssue(filename=i.filename, reason=i.reason, message=i.message) for i in items]
+
+    return IngestOut(
+        documents=documents, failed=issues(result.failed), skipped=issues(result.skipped)
+    )
+
+
+async def _ingest_response(session: AsyncSession, result: ingestion.IngestResult) -> IngestOut:
+    """201 body, or 422 (with the same body in `details`) when nothing was ingested."""
+    counts = await project_stats.chunk_counts(session, [d.id for d in result.documents])
+    documents = [
+        DocumentOut.model_validate(d).model_copy(update={"chunk_count": counts.get(d.id, 0)})
+        for d in result.documents
+    ]
+    out = _ingest_out(result, documents)
+    if not documents:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "No file could be ingested",
+            details=out.model_dump(mode="json"),
+        )
+    return out
+
+
+async def _optional_project(
+    session: AsyncSession, user: User, project_id: uuid.UUID | None
+) -> Project | None:
+    if project_id is None:
+        return None
+    return await owned_or_404(session, Project, project_id, user, resource="project")
+
+
+async def _zip_upload(
+    request: Request,
+    session: AsyncSession,
+    user: User,
+    upload: UploadFile,
+    project: Project | None,
+) -> IngestOut:
+    try:
+        result = await ingestion.ingest_zip(
+            session,
+            _settings(request),
+            user,
+            project_id=project.id if project is not None else None,
+            filename=upload.filename,
+            reader=upload,
+        )
+    except UploadRejected as exc:
+        raise _rejection(exc) from exc
+    except ArchiveRejected as exc:
+        status = 413 if exc.reason == REASON_TOO_LARGE else 400
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            exc.message,
+            status_code=status,
+            details={"reason": exc.reason},
+        ) from exc
+    return await _ingest_response(session, result)
+
+
+async def _batch_upload(
+    request: Request,
+    session: AsyncSession,
+    user: User,
+    uploads: list[UploadFile],
+    project: Project | None,
+) -> IngestOut:
+    result = await ingestion.ingest_batch(
+        session,
+        _settings(request),
+        user,
+        project_id=project.id if project is not None else None,
+        files=[(u.filename, u) for u in uploads],
+    )
+    return await _ingest_response(session, result)
 
 
 async def _to_out(session: AsyncSession, document: Document) -> DocumentOut:
@@ -193,6 +244,76 @@ async def upload_document(
     )
     document = await _store_upload(request, session, user, file, project)
     return await _to_out(session, document)
+
+
+@router.post("/projects/{project_id}/documents/zip", response_model=IngestOut, status_code=201)
+async def upload_project_zip(
+    project_id: uuid.UUID,
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
+    file: Annotated[UploadFile, File()],
+) -> IngestOut:
+    """Expand a ZIP into one document per member (F-DOC-04); skipped/failed members are listed."""
+    project = await owned_or_404(session, Project, project_id, user, resource="project")
+    return await _zip_upload(request, session, user, file, project)
+
+
+@router.post("/documents/zip", response_model=IngestOut, status_code=201)
+async def upload_zip(
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
+    file: Annotated[UploadFile, File()],
+    project_id: uuid.UUID | None = None,
+) -> IngestOut:
+    project = await _optional_project(session, user, project_id)
+    return await _zip_upload(request, session, user, file, project)
+
+
+@router.post("/projects/{project_id}/documents/batch", response_model=IngestOut, status_code=201)
+async def upload_project_batch(
+    project_id: uuid.UUID,
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
+    files: Annotated[list[UploadFile], File()],
+) -> IngestOut:
+    """Folder / multi-file upload (F-DOC-05); a file that fails is reported, not dropped."""
+    project = await owned_or_404(session, Project, project_id, user, resource="project")
+    return await _batch_upload(request, session, user, files, project)
+
+
+@router.post("/documents/batch", response_model=IngestOut, status_code=201)
+async def upload_batch(
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
+    files: Annotated[list[UploadFile], File()],
+    project_id: uuid.UUID | None = None,
+) -> IngestOut:
+    project = await _optional_project(session, user, project_id)
+    return await _batch_upload(request, session, user, files, project)
+
+
+@router.post("/documents/{document_id}/reprocess", response_model=JobAccepted, status_code=202)
+async def reprocess_document(
+    document_id: uuid.UUID, user: CurrentUser, session: DbSession
+) -> JobAccepted:
+    """Retry extraction (for example after a failure): resets the state and queues a new job."""
+    document = await owned_or_404(session, Document, document_id, user, resource="document")
+    if document.status == "processing":
+        raise AppError(
+            ErrorCode.ALREADY_EXISTS,
+            "The document is already being processed",
+            details={"resource": "document", "id": str(document_id)},
+        )
+    document.status = "pending"
+    document.is_processed = False
+    document.error = None
+    job_id = await ingestion.enqueue_processing(session, user.id, document.id)
+    await session.commit()
+    return JobAccepted(job_id=job_id)
 
 
 @router.get("/projects/{project_id}/documents", response_model=Page[DocumentOut])

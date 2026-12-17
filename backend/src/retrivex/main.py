@@ -12,6 +12,7 @@ from retrivex.auth import routes as auth_routes
 from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker
 from retrivex.errors import install_error_handlers, unhandled_error_response
+from retrivex.ingest import processing as _processing  # noqa: F401  registers document.process
 from retrivex.jobs import routes as job_routes
 from retrivex.jobs.worker import Worker
 from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging

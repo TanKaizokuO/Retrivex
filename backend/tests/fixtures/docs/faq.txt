@@ -1,0 +1,5 @@
+Q: What is a chunk?
+A: A slice of a document.
+
+Q: Why overlap?
+A: To keep context.

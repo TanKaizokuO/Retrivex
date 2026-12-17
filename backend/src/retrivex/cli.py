@@ -55,6 +55,7 @@ def create_user_command(
 
 
 async def _run_worker(concurrency: int | None, once: bool) -> int:
+    from retrivex.ingest import processing  # noqa: F401  registers document.process
     from retrivex.jobs.worker import Worker
 
     settings = get_settings()

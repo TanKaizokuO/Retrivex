@@ -1,0 +1,107 @@
+"""Background document processing (F-DOC-08): the `document.process` job.
+
+Moves a document pending -> processing -> ready or failed. Extraction runs in a worker thread.
+A deterministic failure (corrupt file, no text layer, missing stored file) marks the document
+`failed` with a user-facing `error` and completes the job; an unexpected exception marks it
+`failed` and is re-raised so the queue retries. No model is called, so there is no `provider`;
+the extractor is recorded as `metadata.extractor`.
+"""
+
+import logging
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+import anyio
+
+from retrivex.db.models.document import Document
+from retrivex.ingest import storage
+from retrivex.ingest.extraction import Extraction, ExtractionError, extract_file
+from retrivex.jobs.worker import JobContext, register
+
+logger = logging.getLogger(__name__)
+
+JOB_KIND = "document.process"
+MISSING_FILE_MESSAGE = "The stored file is missing"
+UNEXPECTED_MESSAGE = "Processing failed unexpectedly"
+
+
+async def _mark(ctx: JobContext, document_id: uuid.UUID, **values: Any) -> bool:
+    """Set columns on the document in a short transaction. False when the document is gone."""
+    async with ctx.sessionmaker() as session:
+        document = await session.get(Document, document_id)
+        if document is None:
+            return False
+        for key, value in values.items():
+            setattr(document, key, value)
+        document.updated_at = datetime.now(UTC)
+        await session.commit()
+        return True
+
+
+async def _fail(ctx: JobContext, document_id: uuid.UUID, message: str) -> dict[str, Any]:
+    await _mark(ctx, document_id, status="failed", is_processed=False, error=message)
+    return {"document_id": str(document_id), "status": "failed", "error": message}
+
+
+async def _extract(upload_dir: str, document: Document) -> Extraction:
+    path = storage.resolve(upload_dir, document.file_path)
+    if not await anyio.Path(path).is_file():
+        raise FileNotFoundError(document.file_path)
+    return await anyio.to_thread.run_sync(
+        extract_file, path, document.file_type, document.original_filename
+    )
+
+
+@register(JOB_KIND)
+async def process_document(ctx: JobContext) -> dict[str, Any] | None:
+    """Payload `{document_id}`. Returns `{document_id, status[, error]}`."""
+    try:
+        document_id = uuid.UUID(str(ctx.payload["document_id"]))
+    except (KeyError, ValueError) as exc:
+        raise ValueError("document.process needs a valid document_id") from exc
+    upload_dir = ctx.settings.upload_dir
+    await ctx.raise_if_cancelled()
+    async with ctx.sessionmaker() as session:
+        document = await session.get(Document, document_id)
+        if document is None:
+            return {"document_id": str(document_id), "status": "missing"}
+        document.status = "processing"
+        document.error = None
+        document.is_processed = False
+        await session.commit()
+        await session.refresh(document)
+        session.expunge(document)
+    await ctx.set_progress(10, "Extracting text")
+    try:
+        try:
+            extraction = await _extract(upload_dir, document)
+        except FileNotFoundError:
+            return await _fail(ctx, document_id, MISSING_FILE_MESSAGE)
+        except ExtractionError as exc:
+            return await _fail(ctx, document_id, str(exc))
+        except ValueError:  # storage.resolve refused the key
+            return await _fail(ctx, document_id, MISSING_FILE_MESSAGE)
+    except Exception:
+        await _fail(ctx, document_id, UNEXPECTED_MESSAGE)
+        raise
+    await ctx.raise_if_cancelled()
+    merged = {**document.doc_metadata, **extraction.metadata}
+    stored = await _mark(
+        ctx,
+        document_id,
+        status="ready",
+        is_processed=True,
+        error=None,
+        extracted_text=extraction.text,
+        page_count=extraction.page_count,
+        doc_metadata=merged,
+    )
+    await ctx.set_progress(100, "Done")
+    if not stored:
+        return {"document_id": str(document_id), "status": "missing"}
+    logger.info(
+        "document processed",
+        extra={"document_id": str(document_id), "chars": len(extraction.text)},
+    )
+    return {"document_id": str(document_id), "status": "ready", "chars": len(extraction.text)}

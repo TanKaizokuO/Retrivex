@@ -40,6 +40,7 @@ class JobContext:
     attempt: int
     worker_id: str
     sessionmaker: SessionMaker
+    settings: Settings
 
     async def set_progress(self, progress: int, message: str | None = None) -> None:
         async with self.sessionmaker() as session:
@@ -116,6 +117,7 @@ class Worker:
                 attempt=job.attempts,
                 worker_id=self.worker_id,
                 sessionmaker=self.sessionmaker,
+                settings=self.settings,
             )
         )
         return True

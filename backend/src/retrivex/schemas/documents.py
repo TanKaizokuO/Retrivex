@@ -31,3 +31,19 @@ class DocumentDetail(DocumentOut):
     """The document plus its full extracted text (null until processed)."""
 
     extracted_text: str | None
+
+
+class IngestIssue(BaseModel):
+    """A file or ZIP member that was not ingested. `reason` is a stable code, `message` is text."""
+
+    filename: str
+    reason: str
+    message: str
+
+
+class IngestOut(BaseModel):
+    """Result of a ZIP or folder upload (F-DOC-04/05)."""
+
+    documents: list[DocumentOut]
+    failed: list[IngestIssue]
+    skipped: list[IngestIssue]
