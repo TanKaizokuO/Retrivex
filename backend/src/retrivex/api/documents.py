@@ -22,7 +22,7 @@ from retrivex.ingest.validation import DOCUMENT_TYPES, UploadRejected
 from retrivex.schemas.common import MessageOut, Page
 from retrivex.schemas.documents import DocumentDetail, DocumentOut, IngestIssue, IngestOut
 from retrivex.schemas.jobs import JobAccepted
-from retrivex.services import ingestion, project_stats
+from retrivex.services import chunking_service, ingestion, project_stats
 
 logger = logging.getLogger(__name__)
 
@@ -311,6 +311,9 @@ async def reprocess_document(
     document.status = "pending"
     document.is_processed = False
     document.error = None
+    await chunking_service.delete_document_chunks(session, document.id)
+    if document.project_id is not None:
+        await project_stats.recompute(session, document.project_id)
     job_id = await ingestion.enqueue_processing(session, user.id, document.id)
     await session.commit()
     return JobAccepted(job_id=job_id)

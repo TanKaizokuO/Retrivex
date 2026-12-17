@@ -7,7 +7,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from retrivex import __version__
-from retrivex.api import documents, health, preview, projects
+from retrivex.api import chunks, documents, embeddings, health, preview, projects
 from retrivex.auth import routes as auth_routes
 from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker
@@ -17,6 +17,7 @@ from retrivex.jobs import routes as job_routes
 from retrivex.jobs.worker import Worker
 from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging
 from retrivex.ratelimit import SlidingWindowLimiter
+from retrivex.services import chunking_service as _chunking_service  # noqa: F401  registers project.chunk
 
 API_PREFIX = "/api/v1"
 
@@ -72,6 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(auth_routes.router)
     api.include_router(projects.router)
     api.include_router(documents.router)
+    api.include_router(chunks.router)
+    api.include_router(embeddings.router)
     api.include_router(job_routes.router)
     api.include_router(preview.router)
     app.include_router(api)

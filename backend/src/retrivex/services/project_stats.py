@@ -4,9 +4,10 @@ import uuid
 from collections import Counter
 from collections.abc import Collection
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from retrivex.db.models.chunk import Chunk
 from retrivex.db.models.document import Document
 from retrivex.db.models.project import Project
 
@@ -14,12 +15,18 @@ from retrivex.db.models.project import Project
 async def chunk_counts(
     session: AsyncSession, document_ids: Collection[uuid.UUID]
 ) -> dict[uuid.UUID, int]:
-    """Chunks per document. The `chunks` table arrives with chunking (P07), so this is 0 until then.
-
-    Replace the body with a grouped count over `chunks.document_id`; callers already use it for
-    both `chunk_count` on documents and `projects.total_chunks`.
-    """
-    return dict.fromkeys(document_ids, 0)
+    """Stored chunks per document (0 for a document without chunks)."""
+    counts = dict.fromkeys(document_ids, 0)
+    if not counts:
+        return counts
+    rows = await session.execute(
+        select(Chunk.document_id, func.count())
+        .where(Chunk.document_id.in_(list(counts)))
+        .group_by(Chunk.document_id)
+    )
+    for document_id, count in rows:
+        counts[document_id] = count
+    return counts
 
 
 async def recompute(session: AsyncSession, project_id: uuid.UUID) -> None:

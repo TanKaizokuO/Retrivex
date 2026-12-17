@@ -4,7 +4,8 @@ Moves a document pending -> processing -> ready or failed. Extraction runs in a 
 A deterministic failure (corrupt file, no text layer, missing stored file) marks the document
 `failed` with a user-facing `error` and completes the job; an unexpected exception marks it
 `failed` and is re-raised so the queue retries. No model is called, so there is no `provider`;
-the extractor is recorded as `metadata.extractor`.
+the extractor is recorded as `metadata.extractor`. Starting (re)processing deletes the document's
+stored chunks and recomputes the project counters.
 """
 
 import logging
@@ -18,6 +19,7 @@ from retrivex.db.models.document import Document
 from retrivex.ingest import storage
 from retrivex.ingest.extraction import Extraction, ExtractionError, extract_file
 from retrivex.jobs.worker import JobContext, register
+from retrivex.services import chunking_service, project_stats
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +71,10 @@ async def process_document(ctx: JobContext) -> dict[str, Any] | None:
         document.status = "processing"
         document.error = None
         document.is_processed = False
+        # Reprocessing may change the text: chunks (and their embeddings) are stale (P09).
+        removed = await chunking_service.delete_document_chunks(session, document_id)
+        if removed and document.project_id is not None:
+            await project_stats.recompute(session, document.project_id)
         await session.commit()
         await session.refresh(document)
         session.expunge(document)
