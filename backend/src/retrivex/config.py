@@ -1,0 +1,107 @@
+"""Application settings. Every setting is read from `RETRIVEX_*` environment variables."""
+
+import json
+from functools import lru_cache
+from typing import Annotated, Literal
+
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+DEV_SECRET_PLACEHOLDER = "dev-insecure-secret-change-me"
+MIN_PRODUCTION_SECRET_LENGTH = 16
+
+
+class Settings(BaseSettings):
+    """Typed settings; defaults mirror `.env.example`."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="RETRIVEX_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    app_name: str = "Retrivex"
+    environment: Literal["development", "test", "production"] = "development"
+    debug: bool = False
+    secret_key: SecretStr = SecretStr(DEV_SECRET_PLACEHOLDER)
+    database_url: str = "postgresql+asyncpg://retrivex:retrivex@localhost:54329/retrivex"
+    test_database_url: str | None = None
+    upload_dir: str = "./uploads"
+    max_upload_size_mb: int = Field(default=100, gt=0)
+    zip_max_total_mb: int = Field(default=500, gt=0)
+    zip_max_entries: int = Field(default=1000, gt=0)
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+    rate_limit_per_minute: int = Field(default=100, gt=0)
+    allow_registration: bool = True
+    run_worker: bool = True
+    worker_concurrency: int = Field(default=2, gt=0)
+    default_embedding_model: str = "retrivex-hash-384"
+    llm_provider: Literal["auto", "fake", "openai_compat"] = "auto"
+    llm_base_url: str | None = None
+    llm_api_key: SecretStr | None = None
+    llm_model: str = "gpt-4o-mini"
+    openai_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("OPENAI_API_KEY", "RETRIVEX_OPENAI_API_KEY")
+    )
+    cohere_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("COHERE_API_KEY", "RETRIVEX_COHERE_API_KEY")
+    )
+    enable_nli: bool = False
+    contextual_max_doc_chars: int = Field(default=24000, gt=0)
+    seed_demo: bool = True
+    db_pool_size: int = Field(default=5, gt=0)
+    db_max_overflow: int = Field(default=10, ge=0)
+    readiness_timeout_seconds: float = Field(default=3.0, gt=0)
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, value: object) -> object:
+        """Accept a comma-separated string (or a JSON-style list) of origins."""
+        if isinstance(value, str):
+            text = value.strip()
+            if text.startswith("["):
+                return _parse_json_list(text)
+            return [item.strip() for item in text.split(",") if item.strip()]
+        return value
+
+    @field_validator("llm_base_url", "llm_api_key", "test_database_url", mode="before")
+    @classmethod
+    def _empty_to_none(cls, value: object) -> object:
+        """`.env.example` leaves optional values empty; treat them as unset."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("openai_api_key", "cohere_api_key", mode="before")
+    @classmethod
+    def _empty_key_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _require_secret_in_production(self) -> "Settings":
+        if self.environment == "production":
+            secret = self.secret_key.get_secret_value()
+            if secret == DEV_SECRET_PLACEHOLDER or len(secret) < MIN_PRODUCTION_SECRET_LENGTH:
+                raise ValueError(
+                    "RETRIVEX_SECRET_KEY must be set to a non-default value of at least "
+                    f"{MIN_PRODUCTION_SECRET_LENGTH} characters when "
+                    "RETRIVEX_ENVIRONMENT=production"
+                )
+        return self
+
+
+def _parse_json_list(text: str) -> list[str]:
+    parsed = json.loads(text)
+    if not isinstance(parsed, list) or not all(isinstance(item, str) for item in parsed):
+        raise ValueError("cors_origins must be a list of strings")
+    return parsed
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Process-wide settings (cached)."""
+    return Settings()

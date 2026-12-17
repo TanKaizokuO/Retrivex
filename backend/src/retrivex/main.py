@@ -1,17 +1,69 @@
 """FastAPI application factory."""
 
-from fastapi import FastAPI
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from retrivex import __version__
+from retrivex.api import health
+from retrivex.config import Settings, get_settings
+from retrivex.db.session import create_engine, create_sessionmaker
+from retrivex.errors import install_error_handlers, unhandled_error_response
+from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging
+
+API_PREFIX = "/api/v1"
 
 
-def create_app() -> FastAPI:
+def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the API application."""
-    app = FastAPI(title="Retrivex", version=__version__)
+    settings = settings or get_settings()
+    configure_logging(settings.debug)
+    engine = create_engine(settings)
 
-    @app.get("/api/v1/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        await engine.dispose()
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=__version__,
+        docs_url="/api/docs",
+        redoc_url="/api/redoc",
+        openapi_url="/api/openapi.json",
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.sessionmaker = create_sessionmaker(engine)
+
+    install_error_handlers(app)
+    app.add_middleware(RequestLoggingMiddleware, on_unhandled=unhandled_error_response)
+    # Added last so that it is outermost: CORS headers also reach error responses.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=[REQUEST_ID_HEADER],
+        max_age=3600,
+    )
+
+    api = APIRouter(prefix=API_PREFIX)
+    api.include_router(health.router)
+    app.include_router(api)
+
+    @app.get("/", include_in_schema=False)
+    async def root() -> dict[str, str]:
+        return {
+            "name": settings.app_name,
+            "version": __version__,
+            "status": "online",
+            "docs": "/api/docs",
+        }
 
     return app
 

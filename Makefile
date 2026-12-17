@@ -30,11 +30,9 @@ db-down:
 	$(COMPOSE_DEV) down
 
 # Starts the dev db, creates the retrivex_test database if missing, runs integration tests.
-# pytest exit code 5 (no tests collected) is tolerated until the first integration test lands (P01).
 test-int: db-up
 	@$(COMPOSE_DEV) exec -T db sh -c 'psql -U "$$POSTGRES_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='"'"'retrivex_test'"'"'" | grep -q 1 || psql -U "$$POSTGRES_USER" -d postgres -c "CREATE DATABASE retrivex_test"'
-	cd backend && RETRIVEX_TEST_DATABASE_URL=$(TEST_DB_URL) uv run pytest -m integration; rc=$$?; \
-		if [ $$rc -eq 5 ]; then echo "no integration tests collected yet (ok before P01)"; exit 0; fi; exit $$rc
+	cd backend && RETRIVEX_TEST_DATABASE_URL=$(TEST_DB_URL) uv run pytest -m integration
 
 dev-api:
 	cd backend && uv run uvicorn retrivex.main:app --reload --host 127.0.0.1 --port 8000
