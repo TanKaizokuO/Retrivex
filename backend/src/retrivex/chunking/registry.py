@@ -15,10 +15,15 @@ from retrivex.chunking.base import (
     ChunkingMethodUnavailable,
     UnknownChunkingMethod,
 )
+from retrivex.chunking.code_aware import chunk_code_aware
+from retrivex.chunking.contextual import chunk_contextual
 from retrivex.chunking.fixed import chunk_fixed
+from retrivex.chunking.heading_based import chunk_heading_based
 from retrivex.chunking.paragraph import chunk_paragraph
 from retrivex.chunking.recursive import chunk_recursive
+from retrivex.chunking.semantic import chunk_semantic
 from retrivex.chunking.sentence import chunk_sentence
+from retrivex.chunking.sentence_window import chunk_sentence_window
 
 Chunker = Callable[[str, ChunkConfig, ChunkingContext | None], list[Chunk]]
 
@@ -75,28 +80,37 @@ _SPECS: dict[str, ChunkerSpec] = {
             "heading_based",
             "One chunk per heading section; long sections are sub-split.",
             ("chunk_size", "overlap"),
+            size_controlled=True,
+            fn=chunk_heading_based,
         ),
         ChunkerSpec(
             "code_aware",
-            "Splits source code at function and class boundaries.",
-            ("chunk_size",),
+            "Keeps fenced code and top-level definitions together; prose by paragraph.",
+            ("chunk_size", "overlap"),
+            size_controlled=True,
+            fn=chunk_code_aware,
         ),
         ChunkerSpec(
             "sentence_window",
-            "Sentence windows with a stride.",
-            ("window_size", "overlap"),
+            "Windows of consecutive sentences that advance by window minus overlap.",
+            ("window_size", "window_overlap"),
+            fn=chunk_sentence_window,
         ),
         ChunkerSpec(
             "semantic",
-            "Splits where embedding similarity between sentences drops.",
-            ("threshold", "min_chunk_size", "window_size"),
+            "Splits where embedding similarity between sentence windows drops.",
+            ("threshold_percentile", "min_chunk_size", "window_size", "chunk_size"),
+            size_controlled=True,
             needs_embedder=True,
+            fn=chunk_semantic,
         ),
         ChunkerSpec(
             "contextual",
-            "A base strategy plus a per-chunk context preamble.",
-            ("chunk_size", "overlap"),
+            "A base strategy plus a per-chunk context for embedding.",
+            ("base_method", "chunk_size", "overlap"),
+            size_controlled=True,
             needs_llm=True,
+            fn=chunk_contextual,
         ),
     )
 }

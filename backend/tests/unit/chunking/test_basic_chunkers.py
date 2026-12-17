@@ -90,10 +90,14 @@ def test_unknown_method() -> None:
         chunk_text("hello world", cfg("agentic"))
 
 
-def test_known_but_unimplemented_method_is_explicit() -> None:
-    spec = get_spec("semantic")
-    if spec.implemented:
-        pytest.skip("implemented in a later phase")
+def test_known_but_unimplemented_method_is_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    from retrivex.chunking import registry
+
+    # All 9 strategies are implemented since P08; simulate a registered name without one.
+    monkeypatch.setitem(registry._SPECS, "semantic", replace(get_spec("semantic"), fn=None))
+    assert "semantic" not in implemented_methods()
     with pytest.raises(ChunkingMethodUnavailable):
         chunk_text("hello world", cfg("semantic"))
 

@@ -21,6 +21,7 @@ from retrivex.providers.llm.base import (
     RawCompletion,
     Usage,
 )
+from retrivex.providers.llm.prompts import deterministic_context, parse_contextualize_hints
 
 FAKE_PROVIDER = "fake"
 FAKE_MODEL = "fake"
@@ -99,6 +100,19 @@ def _answer(messages: list[Message]) -> str:
     users = [m.content for m in messages if m.role == "user"]
     question, context = parse_answer_prompt(users[-1] if users else "")
     return extractive_answer(question, context)
+
+
+CONTEXT_MAX_CHARS = 400  # about 100 tokens
+
+
+@fake_handler(LLMTask.CONTEXTUALIZE_CHUNK)
+def _contextualize_chunk(messages: list[Message]) -> str:
+    """Deterministic context from the prompt hints (title, section path, section lead)."""
+    users = [m.content for m in messages if m.role == "user"]
+    hints = parse_contextualize_hints(users[-1] if users else "")
+    return deterministic_context(
+        hints.get("title", ""), hints.get("section", ""), hints.get("lead", ""), CONTEXT_MAX_CHARS
+    )
 
 
 def _approx_tokens(text: str) -> int:

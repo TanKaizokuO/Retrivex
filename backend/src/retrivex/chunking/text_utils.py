@@ -133,3 +133,18 @@ def apply_overlap(text: str, bases: list[Span], overlap: int) -> list[Span]:
         out.append((start, base_end))
         prev_start = start
     return out
+
+
+def trim_lines(text: str, start: int, end: int) -> Span | None:
+    """Like `trim_span` but keeps the indentation of the first non-blank line (for code)."""
+    while end > start and text[end - 1].isspace():
+        end -= 1
+    if start >= end:
+        return None
+    line_start = start
+    pos = start
+    while pos < end and text[pos].isspace():
+        if text[pos] == "\n":
+            line_start = pos + 1
+        pos += 1
+    return (line_start, end) if pos < end else None

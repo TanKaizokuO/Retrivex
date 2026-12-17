@@ -52,6 +52,11 @@ class SlidingWindowLimiter:
 
 async def limit_model_calls(request: Request, user: Annotated[User, Depends(current_user)]) -> None:
     """Dependency for every model-calling route: 429 `RATE_LIMIT_EXCEEDED` over the limit."""
+    check_model_call_limit(request, user)
+
+
+def check_model_call_limit(request: Request, user: User) -> None:
+    """Count one model call for `user`; used directly by routes that only sometimes call a model."""
     limiter: SlidingWindowLimiter = request.app.state.rate_limiter
     retry_after = limiter.check(user.id)
     if retry_after is not None:

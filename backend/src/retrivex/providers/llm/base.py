@@ -34,6 +34,7 @@ class LLMTask(StrEnum):
 
     GENERIC = "generic"
     ANSWER = "answer"
+    CONTEXTUALIZE_CHUNK = "contextualize_chunk"
 
 
 @dataclass(frozen=True)
