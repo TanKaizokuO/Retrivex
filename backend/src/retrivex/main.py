@@ -12,6 +12,8 @@ from retrivex.auth import routes as auth_routes
 from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker
 from retrivex.errors import install_error_handlers, unhandled_error_response
+from retrivex.jobs import routes as job_routes
+from retrivex.jobs.worker import Worker
 from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging
 from retrivex.ratelimit import SlidingWindowLimiter
 
@@ -26,8 +28,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        yield
-        await engine.dispose()
+        worker: Worker | None = None
+        if settings.run_worker:
+            worker = Worker(app.state.sessionmaker, settings)
+            app.state.worker = worker
+            worker.start()  # requeues stale jobs on its first maintenance pass
+        try:
+            yield
+        finally:
+            if worker is not None:
+                await worker.stop()
+            await engine.dispose()
 
     app = FastAPI(
         title=settings.app_name,
@@ -59,6 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(health.router)
     api.include_router(auth_routes.router)
     api.include_router(projects.router)
+    api.include_router(job_routes.router)
     app.include_router(api)
 
     @app.get("/", include_in_schema=False)

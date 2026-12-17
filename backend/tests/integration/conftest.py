@@ -98,3 +98,31 @@ def signup(client: httpx.AsyncClient):  # type: ignore[no-untyped-def]
         return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
     return _signup
+
+
+@pytest.fixture
+def make_worker(app: FastAPI, database_url: str):  # type: ignore[no-untyped-def]
+    """Build a Worker on the app's sessionmaker with its own (isolated) handler registry."""
+    from retrivex.jobs.worker import Handler, Worker
+
+    def _make(handlers: dict[str, Handler] | None = None, **overrides: float) -> Worker:
+        settings = Settings(
+            database_url=database_url,
+            environment="test",
+            job_backoff_base_seconds=overrides.pop("job_backoff_base_seconds", 0),
+            job_heartbeat_interval_seconds=overrides.pop("job_heartbeat_interval_seconds", 0.2),
+            **overrides,  # type: ignore[arg-type]
+        )
+        return Worker(
+            app.state.sessionmaker, settings, handlers=handlers if handlers is not None else {}
+        )
+
+    return _make
+
+
+@pytest.fixture
+def user_id_of(client: httpx.AsyncClient):  # type: ignore[no-untyped-def]
+    async def _id(headers: dict[str, str]) -> str:
+        return (await client.get("/api/v1/auth/me", headers=headers)).json()["id"]
+
+    return _id

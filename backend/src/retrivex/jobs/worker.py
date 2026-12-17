@@ -1,0 +1,242 @@
+"""Job handlers registry and the asyncio worker (X-JOB-01).
+
+Handlers are `async def handler(ctx: JobContext) -> dict | None` registered with `@register(kind)`.
+They should call `await ctx.raise_if_cancelled()` (or `ctx.is_cancelled()`) between units of work.
+"""
+
+import asyncio
+import contextlib
+import logging
+import os
+import socket
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from retrivex.config import Settings
+from retrivex.jobs import queue
+
+log = logging.getLogger(__name__)
+
+SessionMaker = async_sessionmaker[AsyncSession]
+
+
+class JobCancelledError(Exception):
+    """Raised by `JobContext.raise_if_cancelled` when the job was cancelled."""
+
+
+@dataclass
+class JobContext:
+    """What a handler gets: the job data plus progress, cancel and DB helpers."""
+
+    job_id: uuid.UUID
+    owner_id: uuid.UUID
+    kind: str
+    payload: dict[str, Any]
+    attempt: int
+    worker_id: str
+    sessionmaker: SessionMaker
+
+    async def set_progress(self, progress: int, message: str | None = None) -> None:
+        async with self.sessionmaker() as session:
+            await queue.set_progress(session, self.job_id, self.worker_id, progress, message)
+
+    async def is_cancelled(self) -> bool:
+        async with self.sessionmaker() as session:
+            return await queue.is_cancelled(session, self.job_id)
+
+    async def raise_if_cancelled(self) -> None:
+        if await self.is_cancelled():
+            raise JobCancelledError(str(self.job_id))
+
+
+Handler = Callable[[JobContext], Awaitable[dict[str, Any] | None]]
+HANDLERS: dict[str, Handler] = {}
+
+
+def register(kind: str) -> Callable[[Handler], Handler]:
+    """Register a handler for a job kind (one handler per kind)."""
+
+    def decorator(func: Handler) -> Handler:
+        if kind in HANDLERS and HANDLERS[kind] is not func:
+            raise ValueError(f"A handler is already registered for job kind {kind!r}")
+        HANDLERS[kind] = func
+        return func
+
+    return decorator
+
+
+@register("noop")
+async def _noop(ctx: JobContext) -> dict[str, Any] | None:
+    """Built-in handler that does nothing; useful to smoke-test a worker."""
+    await ctx.set_progress(100, "Done")
+    return {"ok": True}
+
+
+def _default_worker_id() -> str:
+    return f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
+
+
+class Worker:
+    """Claims and runs jobs: `start()` in the background, `run_until_idle()` for tests."""
+
+    def __init__(
+        self,
+        sessionmaker: SessionMaker,
+        settings: Settings,
+        *,
+        worker_id: str | None = None,
+        handlers: dict[str, Handler] | None = None,
+    ) -> None:
+        self.sessionmaker = sessionmaker
+        self.settings = settings
+        self.worker_id = worker_id or _default_worker_id()
+        self.handlers = handlers if handlers is not None else HANDLERS
+        self._tasks: list[asyncio.Task[None]] = []
+        self._stopping = asyncio.Event()
+
+    # -- running one job ---------------------------------------------------------------------
+
+    async def run_one(self) -> bool:
+        """Claim and run a single job. False when nothing was runnable."""
+        async with self.sessionmaker() as session:
+            job = await queue.claim(session, self.worker_id)
+        if job is None:
+            return False
+        await self._execute(
+            JobContext(
+                job_id=job.id,
+                owner_id=job.owner_id,
+                kind=job.kind,
+                payload=dict(job.payload),
+                attempt=job.attempts,
+                worker_id=self.worker_id,
+                sessionmaker=self.sessionmaker,
+            )
+        )
+        return True
+
+    async def _execute(self, ctx: JobContext) -> None:
+        handler = self.handlers.get(ctx.kind)
+        if handler is None:
+            await self._record_failure(
+                ctx, f"No handler registered for job kind {ctx.kind!r}", retry=False
+            )
+            return
+        beat = asyncio.create_task(self._heartbeat_loop(ctx.job_id))
+        try:
+            result = await handler(ctx)
+        except JobCancelledError:
+            log.info("job cancelled", extra={"job_id": str(ctx.job_id), "kind": ctx.kind})
+        except Exception as exc:  # handler code is arbitrary; the failure is recorded on the job
+            log.warning(
+                "job handler failed",
+                extra={
+                    "job_id": str(ctx.job_id),
+                    "kind": ctx.kind,
+                    "attempt": ctx.attempt,
+                    "error_type": type(exc).__name__,
+                },
+            )
+            await self._record_failure(ctx, f"{type(exc).__name__}: {exc}")
+        else:
+            async with self.sessionmaker() as session:
+                done = await queue.complete(session, ctx.job_id, self.worker_id, result)
+            if not done:
+                log.info("job result discarded", extra={"job_id": str(ctx.job_id)})
+        finally:
+            beat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await beat
+
+    async def _record_failure(self, ctx: JobContext, error: str, *, retry: bool = True) -> None:
+        async with self.sessionmaker() as session:
+            await queue.fail(
+                session,
+                ctx.job_id,
+                self.worker_id,
+                error,
+                retry=retry,
+                backoff_base=self.settings.job_backoff_base_seconds,
+            )
+
+    async def _heartbeat_loop(self, job_id: uuid.UUID) -> None:
+        interval = self.settings.job_heartbeat_interval_seconds
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                async with self.sessionmaker() as session:
+                    await queue.heartbeat(session, job_id, self.worker_id)
+            except (SQLAlchemyError, OSError) as exc:
+                log.warning("heartbeat failed", extra={"error_type": type(exc).__name__})
+
+    # -- test helper -------------------------------------------------------------------------
+
+    async def run_until_idle(self, *, max_jobs: int = 1000) -> int:
+        """Run jobs one after another until none is runnable now. Returns how many ran."""
+        ran = 0
+        while ran < max_jobs and await self.run_one():
+            ran += 1
+        return ran
+
+    # -- background loop ---------------------------------------------------------------------
+
+    async def requeue_stale(self) -> int:
+        async with self.sessionmaker() as session:
+            return await queue.requeue_stale(
+                session, stale_after_seconds=self.settings.job_stale_after_seconds
+            )
+
+    async def _loop(self) -> None:
+        poll = self.settings.job_poll_interval_seconds
+        while not self._stopping.is_set():
+            try:
+                ran = await self.run_one()
+            except (SQLAlchemyError, OSError) as exc:
+                log.warning("worker database error", extra={"error_type": type(exc).__name__})
+                ran = False
+            if not ran:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stopping.wait(), timeout=poll)
+
+    async def _maintenance_loop(self) -> None:
+        interval = max(self.settings.job_stale_after_seconds / 2, 1.0)
+        while not self._stopping.is_set():
+            try:
+                await self.requeue_stale()
+            except (SQLAlchemyError, OSError) as exc:
+                log.warning("stale requeue failed", extra={"error_type": type(exc).__name__})
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stopping.wait(), timeout=interval)
+
+    def start(self, concurrency: int | None = None) -> None:
+        """Start the maintenance loop and `concurrency` worker loops as background tasks."""
+        if self._tasks:
+            return
+        self._stopping.clear()
+        count = concurrency or self.settings.worker_concurrency
+        self._tasks = [asyncio.create_task(self._maintenance_loop())]
+        self._tasks += [asyncio.create_task(self._loop()) for _ in range(count)]
+        log.info("worker started", extra={"worker_id": self.worker_id, "concurrency": count})
+
+    async def stop(self) -> None:
+        """Stop the loops. A job still running is cancelled mid-flight and left `running`; its
+        lease expires and `requeue_stale` returns it to the queue."""
+        self._stopping.set()
+        for task in self._tasks:
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks = []
+
+    async def run_forever(self, concurrency: int | None = None) -> None:
+        """Run until the surrounding task is cancelled (the standalone `retrivex worker`)."""
+        await self.requeue_stale()
+        self.start(concurrency)
+        try:
+            await asyncio.gather(*self._tasks)
+        finally:
+            await self.stop()

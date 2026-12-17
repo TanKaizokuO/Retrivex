@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     allow_registration: bool = True
     run_worker: bool = True
     worker_concurrency: int = Field(default=2, gt=0)
+    job_poll_interval_seconds: float = Field(default=1.0, gt=0)
+    job_heartbeat_interval_seconds: float = Field(default=15.0, gt=0)
+    job_stale_after_seconds: float = Field(default=60.0, gt=0)
+    job_backoff_base_seconds: float = Field(default=2.0, ge=0)
     default_embedding_model: str = "retrivex-hash-384"
     llm_provider: Literal["auto", "fake", "openai_compat"] = "auto"
     llm_base_url: str | None = None

@@ -54,5 +54,38 @@ def create_user_command(
     typer.echo(f"created {created}")
 
 
+async def _run_worker(concurrency: int | None, once: bool) -> int:
+    from retrivex.jobs.worker import Worker
+
+    settings = get_settings()
+    engine = create_engine(settings)
+    worker = Worker(create_sessionmaker(engine), settings)
+    try:
+        await worker.requeue_stale()
+        if once:
+            return await worker.run_until_idle()
+        await worker.run_forever(concurrency)
+        return 0
+    finally:
+        await engine.dispose()
+
+
+@app.command("worker")
+def worker_command(
+    concurrency: Annotated[
+        int | None, typer.Option("--concurrency", min=1, help="Parallel jobs (default: settings).")
+    ] = None,
+    once: Annotated[bool, typer.Option("--once", help="Run queued jobs, then exit.")] = False,
+) -> None:
+    """Run the standalone job worker (use with RETRIVEX_RUN_WORKER=false on the API)."""
+    try:
+        ran = asyncio.run(_run_worker(concurrency, once))
+    except KeyboardInterrupt:
+        typer.echo("worker stopped")
+        return
+    if once:
+        typer.echo(f"ran {ran} job(s)")
+
+
 if __name__ == "__main__":
     app()
