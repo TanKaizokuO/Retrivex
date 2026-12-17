@@ -39,16 +39,19 @@ class ProjectOut(BaseModel):
 
 
 class ProjectFileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: uuid.UUID
     filename: str
     original_filename: str
     file_type: str
     file_size_bytes: int
+    status: str
     is_processed: bool
 
 
 class ProjectDetail(ProjectOut):
-    """Project plus its files (newest first); empty until documents arrive in P05."""
+    """Project plus its files (newest first)."""
 
     files: list[ProjectFileOut] = Field(default_factory=list)
     corpus_config: dict[str, Any] = Field(default_factory=dict)

@@ -3,16 +3,34 @@
 import uuid
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+import anyio
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
+from retrivex.config import Settings
+from retrivex.db.models.document import Document
 from retrivex.db.models.project import PROJECT_STATUSES, Project
 from retrivex.errors import AppError, ErrorCode
+from retrivex.ingest import storage
 from retrivex.schemas.common import MessageOut, Page
-from retrivex.schemas.projects import ProjectCreate, ProjectDetail, ProjectOut, ProjectUpdate
+from retrivex.schemas.projects import (
+    ProjectCreate,
+    ProjectDetail,
+    ProjectFileOut,
+    ProjectOut,
+    ProjectUpdate,
+)
 
 router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[Depends(current_user)])
+
+
+def _purge_files(
+    upload_dir: str, owner_id: uuid.UUID, project_id: uuid.UUID, keys: list[str]
+) -> None:
+    for key in keys:
+        storage.delete_file(upload_dir, key)
+    storage.delete_project_dir(upload_dir, owner_id, project_id)
 
 
 class _ListParams:
@@ -68,7 +86,16 @@ async def get_project(
     project_id: uuid.UUID, user: CurrentUser, session: DbSession
 ) -> ProjectDetail:
     project = await owned_or_404(session, Project, project_id, user, resource="project")
-    return ProjectDetail.model_validate(project)
+    documents = (
+        await session.execute(
+            select(Document)
+            .where(Document.project_id == project.id)
+            .order_by(Document.created_at.desc(), Document.id)
+        )
+    ).scalars()
+    detail = ProjectDetail.model_validate(project)
+    detail.files = [ProjectFileOut.model_validate(d) for d in documents]
+    return detail
 
 
 @router.patch("/{project_id}", response_model=ProjectOut)
@@ -93,10 +120,19 @@ async def update_project(
 
 @router.delete("/{project_id}", response_model=MessageOut)
 async def delete_project(
-    project_id: uuid.UUID, user: CurrentUser, session: DbSession
+    project_id: uuid.UUID, request: Request, user: CurrentUser, session: DbSession
 ) -> MessageOut:
-    """Delete the project and, by cascade, its rows. Stored files are cleaned up in P05."""
+    """Delete the project, its rows (by cascade) and every stored file of its documents."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
+    keys = list(
+        (
+            await session.execute(
+                select(Document.file_path).where(Document.project_id == project.id)
+            )
+        ).scalars()
+    )
     await session.delete(project)
     await session.commit()
+    settings: Settings = request.app.state.settings
+    await anyio.to_thread.run_sync(_purge_files, settings.upload_dir, user.id, project_id, keys)
     return MessageOut(message="Project deleted")

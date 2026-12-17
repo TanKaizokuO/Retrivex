@@ -7,7 +7,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from retrivex import __version__
-from retrivex.api import health, projects
+from retrivex.api import documents, health, projects
 from retrivex.auth import routes as auth_routes
 from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker
@@ -70,6 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(health.router)
     api.include_router(auth_routes.router)
     api.include_router(projects.router)
+    api.include_router(documents.router)
     api.include_router(job_routes.router)
     app.include_router(api)
 
