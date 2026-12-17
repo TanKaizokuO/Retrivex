@@ -1,0 +1,81 @@
+[project]
+name = "retrivex"
+version = "0.1.0"
+description = "Retrivex: RAG pipeline builder, recommender and benchmark harness"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi",
+  "uvicorn[standard]",
+  "pydantic-settings",
+  "sqlalchemy[asyncio]",
+  "asyncpg",
+  "alembic",
+  "pgvector",
+  "httpx",
+  "pyjwt",
+  "argon2-cffi",
+  "python-multipart",
+  "pdfplumber",
+  "python-docx",
+  "numpy",
+  "typer",
+  "jinja2",
+  "sse-starlette",
+]
+
+[project.optional-dependencies]
+local = ["sentence-transformers"]
+
+[project.scripts]
+retrivex = "retrivex.cli:app"
+
+[dependency-groups]
+dev = [
+  "pytest",
+  "pytest-asyncio",
+  "hypothesis",
+  "respx",
+  "ruff",
+  "mypy",
+  "reportlab",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/retrivex"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Body", "typer.Option", "typer.Argument"]
+
+[tool.mypy]
+python_version = "3.12"
+strict_optional = true
+warn_unused_ignores = true
+files = ["src"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = "retrivex.*"
+disallow_untyped_defs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "integration: needs a real Postgres + pgvector (make test-int)",
+  "local_models: needs the `local` extra (sentence-transformers)",
+]
+addopts = "--import-mode=importlib -m 'not integration and not local_models'"

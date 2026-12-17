@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+*.egg-info/
+.coverage
+htmlcov/
+dist/
+build/
+# Node
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+coverage/
+playwright-report/
+test-results/
+# Env and runtime data
+.env
+.env.*
+!.env.example
+uploads/
+logs/
+# Benchmark caches
+bench/results/**/cache/
+# Model weights and misc
+*.safetensors
+*.onnx
+.DS_Store
+.idea/
+.vscode/

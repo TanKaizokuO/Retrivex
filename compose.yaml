@@ -1,0 +1,21 @@
+name: retrivex
+# Retrivex stack. P00 provides only the database; later phases add migrate, api and web.
+# The database port is NOT published here; use compose.dev.yaml for host access.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-retrivex}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-retrivex}
+      POSTGRES_DB: ${POSTGRES_DB:-retrivex}
+    volumes:
+      - retrivex_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  retrivex_pgdata:
