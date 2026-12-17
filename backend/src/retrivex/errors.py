@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from retrivex.chunking.base import ChunkingError
 from retrivex.logging import REQUEST_ID_HEADER, get_request_id
 
 GENERIC_500_MESSAGE = "An unexpected error occurred"
@@ -121,6 +122,11 @@ async def _handle_app_error(request: Request, exc: Exception) -> Response:
     )
 
 
+async def _handle_chunking_error(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, ChunkingError)
+    return error_response(400, ErrorCode.BAD_REQUEST, str(exc))
+
+
 async def _handle_http_exception(request: Request, exc: Exception) -> Response:
     assert isinstance(exc, StarletteHTTPException)
     status = exc.status_code
@@ -161,6 +167,7 @@ def _phrase(status: int) -> str:
 def install_error_handlers(app: FastAPI) -> None:
     """Register every handler so all error paths share the envelope."""
     app.add_exception_handler(AppError, _handle_app_error)
+    app.add_exception_handler(ChunkingError, _handle_chunking_error)
     app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
     app.add_exception_handler(HTTPException, _handle_http_exception)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
