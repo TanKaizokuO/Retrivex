@@ -14,6 +14,10 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from retrivex.generation.prompts import (
+    parse_answer_prompt as parse_generation_prompt,
+)
+from retrivex.generation.prompts import parse_chunk_judge_prompt, parse_judge_prompt
 from retrivex.providers.errors import ProviderError
 from retrivex.providers.llm.base import (
     BaseLLM,
@@ -102,11 +106,99 @@ def _generic(messages: list[Message]) -> str:
     return "(no user message)"
 
 
+_CITATION_RE = re.compile(r"\[\d+(?:\s*,\s*\d+)*\]")
+
+
+def cited_answer(passages: list[tuple[int, str]], question: str, k: int = ANSWER_SENTENCES) -> str:
+    """The `k` sentences with the largest word overlap with `question`, in source order, each
+    followed by the number of the passage it came from (`... [2]`)."""
+    sentences = [
+        (number, sentence.strip())
+        for number, passage in passages
+        for sentence in _SENTENCE_RE.split(passage)
+        if sentence.strip()
+    ]
+    if not sentences:
+        return NO_CONTEXT_ANSWER
+    wanted = _tokens(question)
+    scored = sorted(
+        ((len(wanted & _tokens(text)), -i, i) for i, (_, text) in enumerate(sentences)),
+        reverse=True,
+    )
+    chosen = sorted(i for _, _, i in scored[:k])
+    return " ".join(f"{sentences[i][1]} [{sentences[i][0]}]" for i in chosen)
+
+
 @fake_handler(LLMTask.ANSWER)
 def _answer(messages: list[Message]) -> str:
     users = [m.content for m in messages if m.role == "user"]
-    question, context = parse_answer_prompt(users[-1] if users else "")
+    last = users[-1] if users else ""
+    parsed = parse_generation_prompt(last)
+    if parsed is not None:
+        return cited_answer(parsed[1], parsed[0])
+    question, context = parse_answer_prompt(last)
     return extractive_answer(question, context)
+
+
+def _grade(fraction: float) -> int:
+    """A 0-1 share as a 1-5 grade."""
+    return 1 + round(4 * max(0.0, min(1.0, fraction)))
+
+
+@fake_handler(LLMTask.JUDGE_ANSWER)
+def _judge_answer(messages: list[Message]) -> str:
+    """Overlap-based grades (offline, labelled fake): relevance is the share of question words in
+    the answer, faithfulness the share of answer words found in the context, completeness the share
+    of the question words the context has that the answer covers."""
+    users = [m.content for m in messages if m.role == "user"]
+    question, answer, passages = parse_judge_prompt(users[-1] if users else "")
+    asked = _tokens(question)
+    said = _tokens(_CITATION_RE.sub(" ", answer))
+    known = _tokens(" ".join(text for _, text in passages))
+    relevance = len(asked & said) / len(asked) if asked else 0.0
+    faithfulness = len(said & known) / len(said) if said else 0.0
+    available = asked & known
+    completeness = len(available & said) / len(available) if available else 0.0
+    scores = [_grade(relevance), _grade(faithfulness), _grade(completeness)]
+    mean = sum(scores) / 3
+    verdict = "good" if mean >= 4 else "acceptable" if mean >= 3 else "poor"
+    reasoning = (
+        f"Offline overlap grading: {len(asked & said)} of {len(asked)} question terms appear in "
+        f"the answer; {len(said & known)} of {len(said)} answer terms appear in the context."
+    )
+    return json.dumps(
+        {
+            "relevance": scores[0],
+            "faithfulness": scores[1],
+            "completeness": scores[2],
+            "verdict": verdict,
+            "reasoning": reasoning,
+        }
+    )
+
+
+@fake_handler(LLMTask.JUDGE_CHUNKS)
+def _judge_chunks(messages: list[Message]) -> str:
+    """Per-chunk relevance from the share of query words the chunk contains."""
+    users = [m.content for m in messages if m.role == "user"]
+    query, chunks = parse_chunk_judge_prompt(users[-1] if users else "")
+    wanted = _tokens(query)
+    graded = [
+        {
+            "index": index,
+            "relevance": _grade(len(wanted & _tokens(text)) / len(wanted) if wanted else 0.0),
+            "reasoning": f"{len(wanted & _tokens(text))} of {len(wanted)} query terms appear.",
+        }
+        for index, text in chunks
+    ]
+    overall = round(sum(int(str(g["relevance"])) for g in graded) / len(graded)) if graded else 1
+    return json.dumps(
+        {
+            "overall_grade": overall,
+            "chunks": graded,
+            "feedback": "Offline overlap grading (fake model): query terms found in each chunk.",
+        }
+    )
 
 
 CONTEXT_MAX_CHARS = 400  # about 100 tokens

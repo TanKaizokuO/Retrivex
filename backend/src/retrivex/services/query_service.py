@@ -25,6 +25,8 @@ from retrivex.providers.embeddings import catalogue
 from retrivex.providers.embeddings.base import Embedder, get_embedder
 from retrivex.providers.errors import ProviderError
 from retrivex.providers.llm.base import LLM, get_llm
+from retrivex.rerank import registry as rerank_registry
+from retrivex.rerank.base import RerankResult
 from retrivex.retrieval import registry
 from retrivex.retrieval.augment import AUGMENTED_STRATEGIES, Augmenter, TTLCache, run_augmented
 from retrivex.retrieval.base import (
@@ -45,6 +47,16 @@ APPROX_CHARS_PER_TOKEN = 4
 
 
 @dataclass(frozen=True)
+class RerankParams:
+    """A reranker to run on the retrieved candidates (`top_k` is the number kept)."""
+
+    method: str
+    model: str | None = None
+    parameters: dict[str, Any] = field(default_factory=dict)
+    top_k: int = 5
+
+
+@dataclass(frozen=True)
 class QueryParams:
     query: str
     method: str = "hybrid"
@@ -60,6 +72,7 @@ class QueryParams:
     window: int = 3
     parent_size: int = 2000
     rrf_k: int = 60
+    rerank: RerankParams | None = None
 
 
 @dataclass
@@ -74,10 +87,18 @@ class QueryOutcome:
     embedding_provider: str
     dim: int
     filenames: dict[uuid.UUID, str] = field(default_factory=dict)
+    rerank: RerankResult | None = None
+    rerank_method: str | None = None
+
+    @property
+    def candidates(self) -> list[RetrievedChunk]:
+        """What retrieval returned, before any reranking."""
+        return self.result.chunks
 
     @property
     def chunks(self) -> list[RetrievedChunk]:
-        return self.result.chunks
+        """The final ranking: the reranked chunks when a reranker ran, else the retrieved ones."""
+        return self.rerank.items if self.rerank is not None else self.result.chunks
 
 
 def _tokens(texts: Sequence[str]) -> int:
@@ -162,6 +183,15 @@ async def run_query(
     model_id, dim = resolve_model(project, params.embedding_model, settings)
     embedder = get_embedder(model_id, settings)
     augmenter = Augmenter(llm or get_llm(settings), cache=cache) if kind is not None else None
+    reranker = None
+    if params.rerank is not None:  # built first so a bad method or parameters fail before any call
+        reranker = rerank_registry.build(
+            params.rerank.method,
+            params.rerank.model,
+            params.rerank.parameters,
+            rerank_registry.BuildContext(settings=settings, llm=llm),
+        )
+    reranked: RerankResult | None = None
 
     with Trace() as trace:
         with trace.stage("embed", target="query", dim=dim) as stage:
@@ -228,7 +258,35 @@ async def run_query(
             if result.status == "degraded":
                 stage.status = "degraded"
 
-    names = await _filenames(session, {c.document_id for c in result.chunks})
+        if reranker is not None and params.rerank is not None:
+            with trace.stage(
+                "rerank",
+                method=rerank_registry.get_info(params.rerank.method).name,
+                candidates=len(result.chunks),
+                top_k=params.rerank.top_k,
+            ) as stage:
+                reranked = await reranker.rerank(params.query, result.chunks, params.rerank.top_k)
+                usage = reranked.usage
+                stage.model_call(
+                    provider=reranked.provider,
+                    model=reranked.model,
+                    tokens=usage.prompt_tokens + usage.completion_tokens,
+                    cost_usd=usage.cost_usd,
+                )
+                stage.detail.update(
+                    status=reranked.status,
+                    implementation=reranked.implementation,
+                    score_kind=reranked.score_kind,
+                    results=len(reranked.items),
+                    calls=usage.calls,
+                )
+                if reranked.status == "partial":
+                    stage.status = "degraded"
+                    stage.detail["error"] = reranked.error
+
+    names = await _filenames(
+        session, {c.document_id for c in [*result.chunks, *(reranked.items if reranked else [])]}
+    )
     return QueryOutcome(
         project_id=project.id,
         query=params.query,
@@ -240,6 +298,10 @@ async def run_query(
         embedding_provider=embedder.provider,
         dim=dim,
         filenames=names,
+        rerank=reranked,
+        rerank_method=(
+            rerank_registry.get_info(params.rerank.method).name if params.rerank else None
+        ),
     )
 
 

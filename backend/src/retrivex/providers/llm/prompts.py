@@ -8,6 +8,7 @@ that the offline `fake` model can read them without parsing the document body.
 import re
 
 from retrivex.chunking.context_text import deterministic_context, one_line
+from retrivex.generation.prompts import GENERATION_PROMPTS
 from retrivex.providers.llm.base import Message
 
 CONTEXTUALIZE_SYSTEM = (
@@ -186,6 +187,7 @@ PROMPTS: dict[str, str] = {
     "rerank_listwise.system": RERANK_LISTWISE_SYSTEM,
     "rerank_listwise.user_template": RERANK_LISTWISE_USER_TEMPLATE,
     "rerank_listwise.passage_template": RERANK_LISTWISE_PASSAGE_TEMPLATE,
+    **GENERATION_PROMPTS,
 }
 
 

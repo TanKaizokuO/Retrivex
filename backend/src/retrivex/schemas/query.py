@@ -36,6 +36,18 @@ class QueryFilters(BaseModel):
     min_chunk_size: int | None = Field(default=None, ge=0, le=100_000)
 
 
+class RerankSpec(BaseModel):
+    """A reranker run on the retrieved candidates; `top_k` of them are kept. Methods and their
+    parameters are those of `POST /rerank` (`GET /rerank/methods`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    method: str = Field(min_length=1, max_length=40)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    top_k: int = Field(default=DEFAULT_TOP_K, ge=1, le=100)
+
+
 class QueryRequest(BaseModel):
     """Body of `POST /projects/{id}/query`. `method` is a registry key (`semantic`, `keyword`,
     `hybrid`, `mmr`, ...; `vector` is an alias of `semantic`). Unknown or unavailable methods are
@@ -57,6 +69,7 @@ class QueryRequest(BaseModel):
     window: int = Field(default=DEFAULT_WINDOW, ge=0, le=MAX_WINDOW)
     parent_size: int = Field(default=DEFAULT_PARENT_SIZE, ge=1, le=100_000)
     rrf_k: int = Field(default=RRF_K, ge=1, le=1000)
+    rerank: RerankSpec | None = None  # run after retrieval; adds a `rerank` stage to the trace
 
     @model_validator(mode="after")
     def _query_has_text(self) -> Self:
@@ -102,6 +115,21 @@ class AugmentationOut(BaseModel):
     metadata: dict[str, Any]
 
 
+class RerankInfoOut(BaseModel):
+    """What the reranker did (present only when `rerank` was requested). `results` of the
+    response are the reranked chunks; `candidates` is how many it was given."""
+
+    method: str
+    implementation: str  # what actually ran (flashrank -> bm25)
+    status: Literal["ok", "partial"]
+    error: str | None
+    score_kind: str
+    provider: str  # who computed the scores; `retrivex` for the lexical and rank methods
+    model: str | None
+    candidates: int
+    notes: list[str]
+
+
 class StageOut(BaseModel):
     name: str
     started: str
@@ -131,6 +159,7 @@ class QueryOut(BaseModel):
     embedding: EmbeddingUsedOut
     results: list[QueryResultOut]
     augmentation: AugmentationOut | None
+    rerank: RerankInfoOut | None = None
     trace: TraceOut
 
 

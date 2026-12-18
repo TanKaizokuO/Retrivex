@@ -40,6 +40,8 @@ class LLMTask(StrEnum):
     QUERY_EXPANSION = "query_expansion"
     RERANK_POINTWISE = "rerank_pointwise"
     RERANK_LISTWISE = "rerank_listwise"
+    JUDGE_ANSWER = "judge_answer"
+    JUDGE_CHUNKS = "judge_chunks"
 
 
 @dataclass(frozen=True)
