@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from retrivex.chunking.base import ChunkingError
+from retrivex.cost.pricing import UnknownModelError
 from retrivex.logging import REQUEST_ID_HEADER, get_request_id
 from retrivex.rerank.base import RerankerError
 from retrivex.retrieval.base import RetrievalError
@@ -136,6 +137,16 @@ async def _handle_retrieval_error(request: Request, exc: Exception) -> Response:
     )
 
 
+async def _handle_unknown_model(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, UnknownModelError)
+    return error_response(
+        422,
+        ErrorCode.VALIDATION_ERROR,
+        str(exc),
+        details={"kind": exc.kind, "model": exc.model, "known_models": exc.known},
+    )
+
+
 async def _handle_reranker_error(request: Request, exc: Exception) -> Response:
     assert isinstance(exc, RerankerError)
     code = ErrorCode.EXTERNAL_SERVICE_ERROR if exc.status_code >= 500 else ErrorCode.BAD_REQUEST
@@ -187,6 +198,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ChunkingError, _handle_chunking_error)
     app.add_exception_handler(RetrievalError, _handle_retrieval_error)
     app.add_exception_handler(RerankerError, _handle_reranker_error)
+    app.add_exception_handler(UnknownModelError, _handle_unknown_model)
     app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
     app.add_exception_handler(HTTPException, _handle_http_exception)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)

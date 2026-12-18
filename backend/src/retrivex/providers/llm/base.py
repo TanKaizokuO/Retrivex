@@ -15,6 +15,7 @@ from typing import Any, Literal, Protocol, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from retrivex.config import Settings, get_settings
+from retrivex.cost.pricing import CHAT_PRICES
 from retrivex.providers.errors import (
     REASON_NOT_CONFIGURED,
     EmptyReplyError,
@@ -72,12 +73,8 @@ class LLMResult:
     latency_ms: float
 
 
-# (input, output) USD per 1M tokens. Dated and not verified against the providers (D11).
-CHAT_PRICES_PER_MILLION: dict[str, tuple[float, float]] = {
-    "gpt-4o-mini": (0.15, 0.60),
-    "gpt-4o": (2.50, 10.00),
-    "fake": (0.0, 0.0),
-}
+# One dated price table lives in `cost.pricing` (D11); re-exported here for `estimate_cost`.
+CHAT_PRICES_PER_MILLION = CHAT_PRICES
 
 
 def estimate_cost(model: str, usage: Usage) -> float | None:

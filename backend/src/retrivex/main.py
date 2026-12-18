@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from retrivex import __version__
 from retrivex.api import (
     chunks,
+    cost,
     documents,
     embeddings,
     evaluate,
@@ -90,6 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(query.router)
     api.include_router(rerank.router)
     api.include_router(evaluate.router)
+    api.include_router(cost.router)
     app.include_router(api)
 
     @app.get("/", include_in_schema=False)
