@@ -25,6 +25,8 @@ from retrivex.providers.llm.base import (
 from retrivex.providers.llm.prompts import (
     deterministic_context,
     parse_contextualize_hints,
+    parse_listwise_prompt,
+    parse_pointwise_prompt,
     parse_query_prompt,
 )
 
@@ -189,6 +191,27 @@ def _query_expansion(messages: list[Message]) -> str:
     present = set(_WORD_RE.findall(query.lower()))
     terms = [t for t in dict.fromkeys(extra) if t not in present][:MAX_EXPANSION_TERMS]
     return " ".join([query.strip(), *terms]).strip()
+
+
+@fake_handler(LLMTask.RERANK_POINTWISE)
+def _rerank_pointwise(messages: list[Message]) -> str:
+    """0-10 from the share of the query's words that the document contains (token overlap)."""
+    users = [m.content for m in messages if m.role == "user"]
+    query, document = parse_pointwise_prompt(users[-1] if users else "")
+    wanted = _tokens(query)
+    if not wanted:
+        return "0"
+    return str(round(10 * len(wanted & _tokens(document)) / len(wanted)))
+
+
+@fake_handler(LLMTask.RERANK_LISTWISE)
+def _rerank_listwise(messages: list[Message]) -> str:
+    """Passage numbers (1-based) sorted by token overlap with the query, ties in prompt order."""
+    users = [m.content for m in messages if m.role == "user"]
+    query, passages = parse_listwise_prompt(users[-1] if users else "")
+    wanted = _tokens(query)
+    order = sorted(range(len(passages)), key=lambda i: (-len(wanted & _tokens(passages[i])), i))
+    return json.dumps([i + 1 for i in order])
 
 
 def _approx_tokens(text: str) -> int:

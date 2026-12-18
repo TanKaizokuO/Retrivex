@@ -38,6 +38,8 @@ class LLMTask(StrEnum):
     MULTI_QUERY = "multi_query"
     HYDE = "hyde"
     QUERY_EXPANSION = "query_expansion"
+    RERANK_POINTWISE = "rerank_pointwise"
+    RERANK_LISTWISE = "rerank_listwise"
 
 
 @dataclass(frozen=True)

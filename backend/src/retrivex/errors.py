@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from retrivex.chunking.base import ChunkingError
 from retrivex.logging import REQUEST_ID_HEADER, get_request_id
+from retrivex.rerank.base import RerankerError
 from retrivex.retrieval.base import RetrievalError
 
 GENERIC_500_MESSAGE = "An unexpected error occurred"
@@ -135,6 +136,14 @@ async def _handle_retrieval_error(request: Request, exc: Exception) -> Response:
     )
 
 
+async def _handle_reranker_error(request: Request, exc: Exception) -> Response:
+    assert isinstance(exc, RerankerError)
+    code = ErrorCode.EXTERNAL_SERVICE_ERROR if exc.status_code >= 500 else ErrorCode.BAD_REQUEST
+    return error_response(
+        exc.status_code, code, exc.message, details={"reason": exc.reason, **exc.details}
+    )
+
+
 async def _handle_http_exception(request: Request, exc: Exception) -> Response:
     assert isinstance(exc, StarletteHTTPException)
     status = exc.status_code
@@ -177,6 +186,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, _handle_app_error)
     app.add_exception_handler(ChunkingError, _handle_chunking_error)
     app.add_exception_handler(RetrievalError, _handle_retrieval_error)
+    app.add_exception_handler(RerankerError, _handle_reranker_error)
     app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
     app.add_exception_handler(HTTPException, _handle_http_exception)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
