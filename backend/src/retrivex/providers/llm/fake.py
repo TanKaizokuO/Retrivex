@@ -8,6 +8,7 @@ Answer prompt convention (see `build_answer_prompt`): the last user message hold
 section and a `Question:` section.
 """
 
+import json
 import math
 import re
 from collections.abc import Callable
@@ -21,7 +22,11 @@ from retrivex.providers.llm.base import (
     RawCompletion,
     Usage,
 )
-from retrivex.providers.llm.prompts import deterministic_context, parse_contextualize_hints
+from retrivex.providers.llm.prompts import (
+    deterministic_context,
+    parse_contextualize_hints,
+    parse_query_prompt,
+)
 
 FAKE_PROVIDER = "fake"
 FAKE_MODEL = "fake"
@@ -113,6 +118,77 @@ def _contextualize_chunk(messages: list[Message]) -> str:
     return deterministic_context(
         hints.get("title", ""), hints.get("section", ""), hints.get("lead", ""), CONTEXT_MAX_CHARS
     )
+
+
+_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "cost": ("price", "expense"),
+    "price": ("cost", "charge"),
+    "fast": ("quick", "speed"),
+    "slow": ("delay", "latency"),
+    "error": ("failure", "bug"),
+    "fix": ("repair", "resolve"),
+    "start": ("begin", "launch"),
+    "make": ("create", "build"),
+    "show": ("display", "present"),
+    "big": ("large", "huge"),
+    "small": ("tiny", "compact"),
+    "buy": ("purchase", "order"),
+    "help": ("assist", "support"),
+    "store": ("save", "keep"),
+    "cook": ("prepare", "heat"),
+    "boil": ("simmer", "heat"),
+    "grow": ("plant", "cultivate"),
+}
+MAX_EXPANSION_TERMS = 8
+
+
+def _keywords(query: str) -> list[str]:
+    """The query's words without stop words, in order and without repeats."""
+    seen: dict[str, None] = {}
+    for word in _WORD_RE.findall(query.lower()):
+        if word not in _STOPWORDS:
+            seen.setdefault(word)
+    return list(seen)
+
+
+@fake_handler(LLMTask.MULTI_QUERY)
+def _multi_query(messages: list[Message]) -> str:
+    """Rule-based variants of the query (keywords only, 'information about', 'explained',
+    'how does ... work'), as a JSON array."""
+    users = [m.content for m in messages if m.role == "user"]
+    query, count = parse_query_prompt(users[-1] if users else "")
+    keywords = " ".join(_keywords(query)) or query.strip()
+    candidates = [
+        keywords,
+        f"information about {keywords}",
+        f"{keywords} explained",
+        f"how does {keywords} work",
+        f"details on {keywords}",
+    ]
+    variants = [c for c in candidates if c.lower() != query.lower() and len(c) > 3]
+    return json.dumps(variants[: count if count > 0 else 3])
+
+
+@fake_handler(LLMTask.HYDE)
+def _hyde(messages: list[Message]) -> str:
+    """A passage built from the query's own keywords. It is not an answer; it is labelled fake."""
+    users = [m.content for m in messages if m.role == "user"]
+    query, _ = parse_query_prompt(users[-1] if users else "")
+    keywords = " ".join(_keywords(query)) or query.strip() or "the topic"
+    return f"{keywords.capitalize()}. This passage is about {keywords}."
+
+
+@fake_handler(LLMTask.QUERY_EXPANSION)
+def _query_expansion(messages: list[Message]) -> str:
+    """The query plus keywords from a small synonym table (and the keywords themselves)."""
+    users = [m.content for m in messages if m.role == "user"]
+    query, _ = parse_query_prompt(users[-1] if users else "")
+    extra: list[str] = []
+    for word in _keywords(query):
+        extra.extend(_SYNONYMS.get(word, ()))
+    present = set(_WORD_RE.findall(query.lower()))
+    terms = [t for t in dict.fromkeys(extra) if t not in present][:MAX_EXPANSION_TERMS]
+    return " ".join([query.strip(), *terms]).strip()
 
 
 def _approx_tokens(text: str) -> int:

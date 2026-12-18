@@ -108,7 +108,10 @@ async def test_vector_search_uses_the_partial_hnsw_index(
 ) -> None:
     """The query's predicate and expression match the per-dimension index (D16)."""
     literal = "[" + ",".join(["0.1"] * contract.DIM) + "]"
-    await session.execute(text("SET LOCAL enable_seqscan = off"))
+    # Once the test table has statistics the planner prefers a btree scan plus a sort on 50 rows;
+    # turn those off so that the only ordered access path left is the HNSW index.
+    for setting in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+        await session.execute(text(f"SET LOCAL {setting} = off"))
     plan = (
         await session.execute(
             text(

@@ -45,7 +45,10 @@ from retrivex.retrieval.strategies import hybrid, mmr_order, normalise_minmax, s
 def env() -> contract.ContractEnv:
     corpus = contract.build_corpus()
     return contract.ContractEnv(
-        corpus, lambda project_id: MemorySearchBackend(corpus.chunks, project_id)
+        corpus,
+        lambda project_id: MemorySearchBackend(
+            corpus.chunks, project_id, documents=corpus.document_texts()
+        ),
     )
 
 
@@ -77,7 +80,9 @@ def test_registry_lists_all_17_spec_keys_plus_the_base_methods() -> None:
     assert {i.name for i in list_strategies() if i.status == "deferred"} == L1
     assert set(available_names()) == {
         "semantic", "keyword", "hybrid", "mmr", "parent_document", "metadata_filter",
+        "hyde", "multi_query", "query_expansion", "sentence_window", "ensemble",
     }  # fmt: skip
+    assert not [i for i in list_strategies() if i.status == "planned"]  # P11 built them all
     for info in list_strategies():
         assert info.available == (info.name in available_names())
         assert (info.reason is None) == info.available
@@ -88,7 +93,7 @@ def test_registry_unknown_and_unavailable_are_explicit_errors() -> None:
     with pytest.raises(RetrievalError) as unknown:
         get_strategy("nonsense")
     assert unknown.value.reason == "strategy_unknown"
-    for name in L1 | {"hyde", "ensemble"}:
+    for name in L1:
         with pytest.raises(RetrievalError) as unavailable:
             get_strategy(name)
         assert unavailable.value.reason == "strategy_unavailable"

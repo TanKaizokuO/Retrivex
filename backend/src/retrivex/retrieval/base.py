@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
@@ -24,6 +24,53 @@ DEFAULT_PARENT_SIZE = 2000
 MAX_TOP_K = 100
 MAX_FETCH_K = 200
 RRF_K = 60
+DEFAULT_WINDOW = 3  # sentences on each side of the best sentence (F-RET-06)
+MAX_WINDOW = 10
+DEFAULT_VARIANTS = 3  # queries including the original (F-QRY-05)
+MAX_VARIANTS = 5
+
+# Turns texts into vectors (the query's embedding model). Raise `EmbedFailure` when it cannot.
+EmbedFn = Callable[[Sequence[str]], Awaitable[list[list[float]]]]
+
+AugmentationKind = Literal["multi_query", "hyde", "expansion"]
+
+
+class EmbedFailure(Exception):
+    """An embedding call failed. Strategies catch it, say so in `notes` and degrade."""
+
+
+@dataclass(frozen=True)
+class AugmentationResult:
+    """Outcome of one query augmentation. A failure is never hidden: `status="failed"` says so,
+    `error` says why, and `queries` is then just the original query (never the prompt text).
+
+    `queries` are the texts to retrieve with: the original plus variants (multi_query), the
+    hypothetical answer (hyde) or the expanded query (expansion). `source` is `fake` for the
+    offline model, else `llm`.
+    """
+
+    kind: AugmentationKind
+    status: Literal["ok", "failed"]
+    queries: tuple[str, ...]
+    error: str | None = None
+    source: Literal["llm", "fake"] = "llm"
+    provider: str | None = None
+    model: str | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cost_usd: float | None = 0.0
+    cached: bool = False
+    latency_ms: float = 0.0
+    calls: int = 0  # LLM calls made (0 for a cache hit or when none was needed)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+class QueryAugmenter(Protocol):
+    """Writes the augmented queries for one request (`retrieval.augment.Augmenter`)."""
+
+    async def generate(
+        self, kind: AugmentationKind, query: str, variants: int = DEFAULT_VARIANTS
+    ) -> AugmentationResult: ...
 
 
 class RetrievalError(ValueError):
@@ -106,6 +153,15 @@ class RetrievalRequest:
     mmr_lambda: float = DEFAULT_MMR_LAMBDA
     filters: RetrievalFilters | None = None
     parent_size: int = DEFAULT_PARENT_SIZE
+    window: int = DEFAULT_WINDOW  # sentence_window: sentences each side of the best one
+    variants: int = DEFAULT_VARIANTS  # multi_query: queries including the original
+    children: tuple[str, ...] | None = None  # ensemble: child strategies (default semantic+keyword)
+    rrf_k: int = RRF_K
+    base_method: str = "hybrid"  # multi_query / hyde / query_expansion: the strategy they wrap
+    # Services the strategies may need. Without them a strategy degrades (and says so) or, for
+    # augmentation, raises `llm_required`.
+    embed: EmbedFn | None = field(default=None, compare=False, repr=False)
+    augmenter: QueryAugmenter | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if not 1 <= self.top_k <= MAX_TOP_K:
@@ -120,6 +176,12 @@ class RetrievalRequest:
             raise RetrievalError("invalid_mmr_lambda", "mmr_lambda must be between 0 and 1")
         if self.parent_size < 1:
             raise RetrievalError("invalid_parent_size", "parent_size must be positive")
+        if not 0 <= self.window <= MAX_WINDOW:
+            raise RetrievalError("invalid_window", f"window must be 0-{MAX_WINDOW}")
+        if not 1 <= self.variants <= MAX_VARIANTS:
+            raise RetrievalError("invalid_variants", f"variants must be 1-{MAX_VARIANTS}")
+        if self.rrf_k < 1:
+            raise RetrievalError("invalid_rrf_k", "rrf_k must be positive")
 
     @property
     def has_vector(self) -> bool:
@@ -139,7 +201,7 @@ class RetrievalResult:
 
 
 class SearchBackend(Protocol):
-    """The four operations every strategy is written against. All of them are scoped to one
+    """The operations every strategy is written against. All of them are scoped to one
     project (and one embedding model for the vector leg); filters apply before ranking."""
 
     async def vector_search(
@@ -169,6 +231,11 @@ class SearchBackend(Protocol):
     async def neighbors(self, chunk_id: uuid.UUID, before: int, after: int) -> list[RetrievedChunk]:
         """Up to `before` previous and `after` next chunks of the same document, by chunk index,
         excluding the chunk itself, in document order. `score` is 0."""
+        ...
+
+    async def document_texts(self, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """The extracted text of these documents of the project. Documents whose text is not
+        available are left out (callers then work from the chunk text)."""
         ...
 
 

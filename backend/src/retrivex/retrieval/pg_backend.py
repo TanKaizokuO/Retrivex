@@ -208,3 +208,13 @@ class PgSearchBackend:
         }
         rows = (await self.session.execute(text(sql), params)).all()
         return [_record(row, 0.0, {}) for row in rows]
+
+    async def document_texts(self, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
+        if not ids:
+            return {}
+        statement = text(
+            "SELECT d.id AS id, d.extracted_text AS body FROM documents d "
+            "WHERE d.project_id = :p AND d.id = ANY(:ids) AND d.extracted_text IS NOT NULL"
+        ).bindparams(bindparam("ids", [*ids], type_=ARRAY(Uuid(as_uuid=True))))
+        rows = (await self.session.execute(statement, {"p": self.project_id})).all()
+        return {row.id: row.body for row in rows}

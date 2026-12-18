@@ -46,10 +46,60 @@ def parse_contextualize_hints(user_message: str) -> dict[str, str]:
     return hints
 
 
+QUERY_MARKER = "Query: "
+
+MULTI_QUERY_SYSTEM = (
+    "You rewrite a search query. Reply with only a JSON array of strings, each a different way to "
+    "ask for the same information, using different words. No explanation."
+)
+HYDE_SYSTEM = (
+    "You write a short passage (two or three sentences) that plausibly answers the question, in "
+    "the style of a reference document. Reply with the passage only."
+)
+EXPANSION_SYSTEM = (
+    "You expand a search query. Reply with one line: the original query followed by up to eight "
+    "related keywords or synonyms, separated by spaces. No explanation."
+)
+
+
+def _query_message(system: str, lead: str, query: str) -> list[Message]:
+    # The query comes last so that everything after the marker is the query, even when it spans
+    # several lines; the offline model relies on that.
+    return [Message("system", system), Message("user", f"{lead}\n{QUERY_MARKER}{query}")]
+
+
+def build_multi_query_messages(query: str, alternatives: int) -> list[Message]:
+    lead = f"Write {alternatives} alternative phrasings of the query."
+    return _query_message(MULTI_QUERY_SYSTEM, lead, query)
+
+
+def build_hyde_messages(query: str) -> list[Message]:
+    return _query_message(HYDE_SYSTEM, "Write the passage for this question.", query)
+
+
+def build_expansion_messages(query: str) -> list[Message]:
+    return _query_message(EXPANSION_SYSTEM, "Expand this query.", query)
+
+
+def parse_query_prompt(user_message: str) -> tuple[str, int]:
+    """(query, number of alternatives asked for, 0 when not stated) of a prompt built above."""
+    head, _, query = user_message.partition(QUERY_MARKER)
+    count = 0
+    for word in head.split():
+        if word.isdigit():
+            count = int(word)
+            break
+    return query.strip(), count
+
+
 __all__ = [
     "CONTEXTUALIZE_INSTRUCTION",
     "CONTEXTUALIZE_SYSTEM",
     "build_contextualize_messages",
+    "build_expansion_messages",
+    "build_hyde_messages",
+    "build_multi_query_messages",
     "deterministic_context",
     "parse_contextualize_hints",
+    "parse_query_prompt",
 ]

@@ -35,6 +35,9 @@ class LLMTask(StrEnum):
     GENERIC = "generic"
     ANSWER = "answer"
     CONTEXTUALIZE_CHUNK = "contextualize_chunk"
+    MULTI_QUERY = "multi_query"
+    HYDE = "hyde"
+    QUERY_EXPANSION = "query_expansion"
 
 
 @dataclass(frozen=True)

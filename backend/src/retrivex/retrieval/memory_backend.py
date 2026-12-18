@@ -12,7 +12,7 @@ import math
 import re
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -115,8 +115,14 @@ def matches(chunk: MemoryChunk, filters: RetrievalFilters | None) -> bool:
 class MemorySearchBackend:
     """A `SearchBackend` over chunk objects held in memory, scoped to one project."""
 
-    def __init__(self, chunks: Iterable[MemoryChunk], project_id: uuid.UUID) -> None:
+    def __init__(
+        self,
+        chunks: Iterable[MemoryChunk],
+        project_id: uuid.UUID,
+        documents: Mapping[uuid.UUID, str] | None = None,
+    ) -> None:
         self.project_id = project_id
+        self._documents = dict(documents or {})  # document id -> full text (sentence_window)
         self._chunks = sorted(
             (c for c in chunks if c.project_id == project_id),
             key=lambda c: (str(c.document_id), c.chunk_index),
@@ -247,3 +253,7 @@ class MemorySearchBackend:
         ]
         near.sort(key=lambda c: c.chunk_index)
         return [self._record(c, 0.0, {}) for c in near]
+
+    async def document_texts(self, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
+        owned = {c.document_id for c in self._chunks}
+        return {i: self._documents[i] for i in ids if i in owned and i in self._documents}

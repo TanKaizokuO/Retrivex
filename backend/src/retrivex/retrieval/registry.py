@@ -1,10 +1,12 @@
 """The one strategy table every caller uses (F-RET-17, decision D9/D10).
 
 All 17 spec registry keys are listed, plus the two base methods the query endpoint accepts
-(`semantic`, `keyword`). Each entry says whether it can run now: `available`, or `planned` for a
-later phase, or `deferred` (L1, advanced LLM retrievers). Asking for anything that cannot run
-raises `RetrievalError` (HTTP 400): `strategy_unavailable` for a known key, `strategy_unknown` for
-a name that is not in the table; nothing is silently treated as semantic.
+(`semantic`, `keyword`). Each entry says whether it can run now: `available`, `planned` (none at
+present) or `deferred` (L1, advanced LLM retrievers). The LLM-based ones (`hyde`, `multi_query`,
+`query_expansion`) need `RetrievalRequest.augmenter`; `sentence_window` uses `request.embed`.
+Asking for anything that cannot run raises `RetrievalError` (HTTP 400): `strategy_unavailable`
+for a known key, `strategy_unknown` for a name that is not in the table; nothing is silently
+treated as semantic.
 """
 
 from __future__ import annotations
@@ -12,14 +14,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from retrivex.retrieval import strategies
+from retrivex.retrieval import augment, strategies
 from retrivex.retrieval.base import RetrievalError
+from retrivex.retrieval.ensemble import ensemble
+from retrivex.retrieval.sentence_window import sentence_window
 from retrivex.retrieval.strategies import Strategy
 
 Status = Literal["available", "planned", "deferred"]
 
 _DEFERRED = "Deferred (L1): advanced LLM retriever, not built in this release."
-_PLANNED_QUERY = "Planned for the query phase (P11); not available yet."
 
 
 @dataclass(frozen=True)
@@ -56,18 +59,6 @@ def _deferred(name: str, label: str, description: str) -> StrategyInfo:
     return _entry(name, label, description, status="deferred", reason=_DEFERRED, needs_llm=True)
 
 
-def _planned(name: str, label: str, description: str, *, needs_llm: bool = False) -> StrategyInfo:
-    return _entry(
-        name,
-        label,
-        description,
-        status="planned",
-        reason=_PLANNED_QUERY,
-        needs_vector=True,
-        needs_llm=needs_llm,
-    )
-
-
 INFOS: tuple[StrategyInfo, ...] = (
     _entry(
         "semantic",
@@ -101,18 +92,39 @@ INFOS: tuple[StrategyInfo, ...] = (
         "Hybrid retrieval with metadata filters applied before ranking.",
         needs_vector=True,
     ),
-    _planned("hyde", "HyDE", "Searches with an LLM-written hypothetical answer.", needs_llm=True),
-    _planned(
-        "multi_query",
-        "Multi-query",
-        "Retrieves for LLM-written query variants and fuses them.",
+    _entry(
+        "hyde",
+        "HyDE",
+        "Searches with an LLM-written hypothetical answer.",
+        needs_vector=True,
         needs_llm=True,
     ),
-    _planned(
-        "query_expansion", "Query expansion", "Adds related terms to the query.", needs_llm=True
+    _entry(
+        "multi_query",
+        "Multi-query",
+        "Retrieves for LLM-written query variants and fuses them (RRF).",
+        needs_vector=True,
+        needs_llm=True,
     ),
-    _planned("sentence_window", "Sentence window", "Expands each hit by surrounding sentences."),
-    _planned("ensemble", "Ensemble", "Reciprocal-rank fusion over several strategies."),
+    _entry(
+        "query_expansion",
+        "Query expansion",
+        "Adds related terms to the query.",
+        needs_vector=True,
+        needs_llm=True,
+    ),
+    _entry(
+        "sentence_window",
+        "Sentence window",
+        "Finds the best sentence of each hit and returns it with the sentences around it.",
+        needs_vector=True,
+    ),
+    _entry(
+        "ensemble",
+        "Ensemble",
+        "Reciprocal-rank fusion (k 60) over child strategies, run one after the other.",
+        needs_vector=True,
+    ),
     _deferred(
         "contextual_compression", "Contextual compression", "Compresses each hit to what matters."
     ),
@@ -135,6 +147,11 @@ _IMPLEMENTATIONS: dict[str, Strategy] = {
     "mmr": strategies.mmr,
     "parent_document": strategies.parent_document,
     "metadata_filter": strategies.metadata_filter,
+    "hyde": augment.hyde,
+    "multi_query": augment.multi_query,
+    "query_expansion": augment.query_expansion,
+    "sentence_window": sentence_window,
+    "ensemble": ensemble,
 }
 
 _BY_NAME = {info.name: info for info in INFOS}

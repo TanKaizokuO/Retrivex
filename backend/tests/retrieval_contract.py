@@ -1,6 +1,7 @@
 """Shared retrieval contract: the same cases run against the memory and the Postgres backend.
 
-covers: F-RET-01, F-RET-02, F-RET-03, F-RET-04, F-RET-05, F-RET-09, F-RET-17
+covers: F-RET-01, F-RET-02, F-RET-03, F-RET-04, F-RET-05, F-RET-06, F-RET-09, F-RET-11, F-RET-17,
+F-QRY-05, F-QRY-06, F-QRY-07
 
 `build_corpus()` is a small deterministic corpus (hash-384 embeddings, no model): project A has a
 cooking, an astronomy and a gardening document (chunks are overlapping sentence pairs, so parent
@@ -12,13 +13,19 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
+import pytest
 
 from retrivex.providers.embeddings.hash import hash_embed
+from retrivex.providers.errors import ProviderError
+from retrivex.providers.llm.fake import FakeLLM
+from retrivex.retrieval.augment import Augmenter, TTLCache
 from retrivex.retrieval.base import (
+    EmbedFailure,
+    RetrievalError,
     RetrievalFilters,
     RetrievalRequest,
     RetrievedChunk,
@@ -98,6 +105,9 @@ class Corpus:
 
     def ids(self, project_id: uuid.UUID) -> set[uuid.UUID]:
         return {c.chunk_id for c in self.of(project_id)}
+
+    def document_texts(self) -> dict[uuid.UUID, str]:
+        return {d.document_id: d.text for d in self.docs.values()}
 
 
 def _add_document(
@@ -183,8 +193,19 @@ class ContractEnv:
         return self.backend_for(PROJECT_A)
 
 
+async def embed_texts(texts: Sequence[str]) -> list[list[float]]:
+    """The offline embedder as the `embed` service strategies may call."""
+    return [hash_embed(t, DIM) for t in texts]
+
+
+AUGMENTER = Augmenter(FakeLLM(), cache=TTLCache())
+
+
 def request(query: str = QUERY, **kwargs: object) -> RetrievalRequest:
-    return RetrievalRequest(query=query, query_vector=hash_embed(query, DIM), **kwargs)  # type: ignore[arg-type]
+    """A request with the query embedded, the offline embedder and the fake-LLM augmenter."""
+    options: dict[str, object] = {"embed": embed_texts, "augmenter": AUGMENTER}
+    options.update(kwargs)
+    return RetrievalRequest(query=query, query_vector=hash_embed(query, DIM), **options)  # type: ignore[arg-type]
 
 
 def _unit(vector: list[float] | tuple[float, ...] | None) -> np.ndarray:
@@ -495,6 +516,149 @@ async def case_get_chunks_and_neighbors(env: ContractEnv) -> None:
     assert await env.a.get_chunks([]) == []
 
 
+async def case_sentence_window_returns_the_best_sentence_with_its_window(env: ContractEnv) -> None:
+    """The best-matching sentence plus `window` sentences each side, cut from the document;
+    `score` is the sentence's similarity, not the chunk's (F-RET-06)."""
+    cooking = SENTENCES["cooking.txt"]
+    doc = env.corpus.docs[_uid(PROJECT_A, "cooking.txt")]
+    strategy = get_strategy("sentence_window")
+
+    exact = await strategy(env.a, request(cooking[0], top_k=3, window=0))
+    top = exact.chunks[0]
+    assert top.text == cooking[0] and top.metadata["best_sentence"] == cooking[0]
+    assert top.metadata["sentence_index"] == 0 and top.metadata["window_source"] == "document"
+    assert top.score == pytest.approx(1.0, abs=1e-6)  # the sentence is the query
+    assert top.scores["chunk"] < top.score  # the chunk's own score is kept, not used
+
+    query = "grate parmesan cheese hot plate basil leaves"
+    got = await strategy(env.a, request(query, top_k=3, window=2))
+    assert got.status == "ok" and got.legs == ("vector",)
+    best = got.chunks[0]
+    assert env.corpus.filename(best.chunk_id) == "cooking.txt"
+    assert best.metadata["best_sentence"] == cooking[5] and best.metadata["sentence_index"] == 5
+    assert best.text == " ".join(cooking[3:8])  # best sentence +- 2 sentences, from the document
+    assert doc.text[best.start_char : best.end_char] == best.text
+    assert best.metadata["window_sentences"] == 5
+    windows: dict[uuid.UUID, list[tuple[int, int]]] = {}
+    for chunk in got.chunks:  # overlapping windows of one document were merged
+        for lo, hi in windows.get(chunk.document_id, []):
+            assert chunk.end_char <= lo or hi <= chunk.start_char
+        windows.setdefault(chunk.document_id, []).append((chunk.start_char, chunk.end_char))
+    assert [c.score for c in got.chunks] == sorted((c.score for c in got.chunks), reverse=True)
+    assert len(env.corpus.of(PROJECT_B)) > 0 and not (
+        {c.chunk_id for c in got.chunks} & env.corpus.ids(PROJECT_B)
+    )
+
+    # An edge sentence has a shorter window (no sentences before the first one).
+    first = await strategy(env.a, request(cooking[0], top_k=1, window=3))
+    assert first.chunks[0].text == " ".join(cooking[0:4])
+
+
+async def case_sentence_window_survives_an_embedding_failure(env: ContractEnv) -> None:
+    """Embedding failure is reported, never fatal: hits keep their own text and score (bug fix)."""
+
+    async def failing(texts: Sequence[str]) -> list[list[float]]:
+        raise EmbedFailure("upstream_error")
+
+    got = await get_strategy("sentence_window")(env.a, request(top_k=3, embed=failing))
+    assert got.status == "degraded" and got.chunks and got.notes
+    own = {c.chunk_id: c.text for c in env.corpus.chunks}
+    assert all(c.text == own[c.chunk_id] for c in got.chunks)
+    none = await get_strategy("sentence_window")(env.a, request(top_k=3, embed=None))
+    assert none.status == "degraded" and none.chunks
+
+
+async def case_ensemble_is_rrf_over_its_children(env: ContractEnv) -> None:
+    """Reciprocal rank fusion, k 60, children run in turn, de-duplicated by chunk id (F-RET-11)."""
+    from retrivex.retrieval.strategies import keyword, semantic
+
+    req = request(top_k=5)
+    pool = request(top_k=20)  # the ensemble asks each child for max(top_k, fetch_k)
+    expected: dict[uuid.UUID, float] = {}
+    for child in (semantic, keyword):
+        for rank, chunk in enumerate((await child(env.a, pool)).chunks, start=1):
+            expected[chunk.chunk_id] = expected.get(chunk.chunk_id, 0.0) + 1.0 / (60 + rank)
+    order = sorted(expected, key=lambda cid: (-expected[cid], cid.int))[:5]
+    got = await get_strategy("ensemble")(env.a, req)
+    assert _ids(got.chunks) == order
+    assert [c.score for c in got.chunks] == pytest.approx([expected[i] for i in order])
+    assert len(set(_ids(got.chunks))) == len(got.chunks)
+    assert {"rrf", "rank:semantic"} <= set(got.chunks[0].scores)
+    assert got.status == "ok" and set(got.legs) == {"vector", "keyword"}
+
+    other = await get_strategy("ensemble")(env.a, request(top_k=5, children=("hybrid", "mmr")))
+    assert other.chunks and env.corpus.filename(other.chunks[0].chunk_id) == "cooking.txt"
+    smaller_k = await get_strategy("ensemble")(env.a, request(top_k=5, rrf_k=1))
+    assert smaller_k.chunks[0].score > got.chunks[0].score  # 1 / (1 + rank) is larger
+
+    for bad, reason in (
+        (("ensemble",), "invalid_ensemble_child"),
+        (("hyde",), "invalid_ensemble_child"),
+        (("contextual_compression",), "strategy_unavailable"),
+        (("nope",), "strategy_unknown"),
+    ):
+        try:
+            await get_strategy("ensemble")(env.a, request(children=bad))
+        except RetrievalError as exc:
+            assert exc.reason == reason, bad
+        else:
+            raise AssertionError(f"children {bad} must be rejected")
+
+    degraded = await get_strategy("ensemble")(
+        env.a, RetrievalRequest(query=QUERY, query_vector=None)
+    )
+    assert degraded.status == "degraded" and degraded.chunks  # the keyword child still answers
+
+
+class _FailingLLM:
+    provider = "openai_compat"
+    default_model = "gpt-4o-mini"
+
+    async def complete(self, *args: object, **kwargs: object) -> object:
+        raise ProviderError("upstream", provider=self.provider, reason="http_500")
+
+
+async def case_augmented_strategies(env: ContractEnv) -> None:
+    """multi_query, hyde and query_expansion retrieve over the augmented queries; an LLM failure is
+    reported and the original query is used (F-QRY-05, F-QRY-06, F-QRY-07)."""
+    plain = await get_strategy("hybrid")(env.a, request(top_k=5))
+    for name in ("multi_query", "hyde", "query_expansion"):
+        got = await get_strategy(name)(env.a, request(top_k=5))
+        assert got.status == "ok" and got.chunks, (name, got.notes)
+        assert {c.stage for c in got.chunks} == {name}
+        assert len(set(_ids(got.chunks))) == len(got.chunks) <= 5
+        assert env.corpus.filename(got.chunks[0].chunk_id) == "cooking.txt", name
+        try:
+            await get_strategy(name)(env.a, request(top_k=5, augmenter=None))
+        except RetrievalError as exc:
+            assert exc.reason == "llm_required"
+        else:
+            raise AssertionError(f"{name} without an LLM must be refused")
+
+    single = await get_strategy("multi_query")(env.a, request(top_k=5, variants=1))
+    assert _ids(single.chunks) == _ids(plain.chunks)  # the original query alone
+
+    failing = Augmenter(_FailingLLM(), cache=TTLCache())  # type: ignore[arg-type]
+    for name in ("multi_query", "hyde", "query_expansion"):
+        got = await get_strategy(name)(env.a, request(top_k=5, augmenter=failing))
+        assert got.status == "degraded" and any("augmentation failed" in n for n in got.notes)
+        assert _ids(got.chunks) == _ids(plain.chunks), name  # results from the original query
+
+    try:
+        await get_strategy("hyde")(env.a, request(top_k=5, base_method="multi_query"))
+    except RetrievalError as exc:
+        assert exc.reason == "invalid_base_method"
+    else:
+        raise AssertionError("an augmented strategy cannot wrap another one")
+
+    async def failing_embed(texts: Sequence[str]) -> list[list[float]]:
+        raise EmbedFailure("upstream_error")
+
+    for name in ("multi_query", "hyde", "query_expansion"):
+        got = await get_strategy(name)(env.a, request(top_k=5, embed=failing_embed))
+        assert got.status == "degraded" and got.chunks and got.notes, name
+
+
 CASES: list[Callable[[ContractEnv], Awaitable[None]]] = [
     case_every_available_strategy_ranks_results,
     case_semantic_matches_brute_force_cosine,
@@ -508,4 +672,8 @@ CASES: list[Callable[[ContractEnv], Awaitable[None]]] = [
     case_chunks_without_a_vector_are_excluded_from_vector_legs,
     case_missing_embedding_is_reported_not_hidden,
     case_get_chunks_and_neighbors,
+    case_sentence_window_returns_the_best_sentence_with_its_window,
+    case_sentence_window_survives_an_embedding_failure,
+    case_ensemble_is_rrf_over_its_children,
+    case_augmented_strategies,
 ]
