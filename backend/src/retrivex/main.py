@@ -7,7 +7,9 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from retrivex import __version__
+from retrivex.analysis import service as _analysis_service  # noqa: F401  registers project.analyze
 from retrivex.api import (
+    analyze,
     bench,
     chunks,
     cost,
@@ -21,6 +23,7 @@ from retrivex.api import (
     projects,
     query,
     rerank,
+    suggest,
 )
 from retrivex.auth import routes as auth_routes
 from retrivex.config import Settings, get_settings
@@ -99,6 +102,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(cost.router)
     api.include_router(datasets.router)
     api.include_router(evaluations.router)
+    api.include_router(analyze.router)
+    api.include_router(suggest.router)
     api.include_router(bench.router)
     api.include_router(bench.authed)
     app.include_router(api)

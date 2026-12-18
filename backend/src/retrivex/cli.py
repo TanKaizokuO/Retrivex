@@ -57,6 +57,7 @@ def create_user_command(
 
 
 async def _run_worker(concurrency: int | None, once: bool) -> int:
+    from retrivex.analysis import service as analysis_service  # noqa: F401  project.analyze
     from retrivex.ingest import processing  # noqa: F401  registers document.process
     from retrivex.jobs.worker import Worker
     from retrivex.services import (  # noqa: F401  register the other job kinds

@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI
 
+from retrivex.analysis import service as analysis_service
 from retrivex.config import Settings
 from retrivex.ingest.processing import JOB_KIND as PROCESS_KIND
 from retrivex.ingest.processing import process_document
@@ -39,6 +40,7 @@ def make_worker(app: FastAPI, settings: Settings) -> Worker:
         handlers={
             PROCESS_KIND: process_document,
             chunking_service.JOB_KIND: chunking_service.run_project_chunking,
+            analysis_service.JOB_KIND: analysis_service.analyze_project_job,
             evaluation_runs.EVALUATION_KIND: evaluation_runs.run_evaluation,
             evaluation_runs.BENCHMARK_KIND: evaluation_runs.run_benchmark,
         },

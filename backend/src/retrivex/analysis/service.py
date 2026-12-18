@@ -1,0 +1,325 @@
+"""Analysis orchestration: uploads, corpora and projects (F-ANL-05, PQ-11, PQ-12).
+
+Uploaded files are streamed to a private, short-lived file (same validator and size cap as
+ingestion), extracted in a worker thread, analysed and deleted. A ZIP is expanded and each entry is
+analysed on its own; when every file fails the result has ``status: "failed"``. Heavy text work
+always runs through ``anyio.to_thread``. A project analysis is stored on the project.
+"""
+
+import logging
+import uuid
+import zipfile
+from typing import Any
+
+import anyio
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from retrivex.analysis import report
+from retrivex.analysis.profile import profile_text
+from retrivex.config import Settings
+from retrivex.db.models.document import Document
+from retrivex.db.models.project import Project
+from retrivex.db.models.user import User, utcnow
+from retrivex.errors import AppError, ErrorCode
+from retrivex.ingest import archive, storage
+from retrivex.ingest.extraction import ExtractionError, extract_file
+from retrivex.ingest.validation import (
+    UploadRejected,
+    UploadValidator,
+    check_not_legacy_doc,
+    detect_file_type,
+    file_extension,
+    sanitize_filename,
+)
+from retrivex.jobs import queue
+from retrivex.jobs.worker import JobContext, register
+
+logger = logging.getLogger(__name__)
+
+JOB_KIND = "project.analyze"
+INLINE_MAX_DOCUMENTS = 5  # more documents than this run as a job
+MB = 1024 * 1024
+
+
+# -- uploads --------------------------------------------------------------------------------------
+
+
+async def _extract_stored(
+    settings: Settings,
+    user: User,
+    name: str,
+    file_type: str,
+    reader: storage.ChunkReader,
+    *,
+    strict: bool = False,
+) -> report.Source:
+    """Store one file privately, extract its text, delete it.
+
+    Extraction failures become the source's error. A rejected upload (legacy .doc, too large, bad
+    content) is raised as `UploadRejected` when `strict`, otherwise it becomes the error too."""
+    try:
+        check_not_legacy_doc(file_type)
+        stored = await storage.store_stream(
+            settings.upload_dir,
+            owner_id=user.id,
+            project_id=None,
+            original_filename=name,
+            reader=reader,
+            validator=UploadValidator(file_type, settings.max_upload_size_mb * MB),
+        )
+    except UploadRejected as exc:
+        if strict:
+            raise
+        return report.Source(name, error=exc.message)
+    try:
+        path = storage.resolve(settings.upload_dir, stored.key)
+        extraction = await anyio.to_thread.run_sync(extract_file, path, file_type, name)
+        return report.Source(name, text=extraction.text)
+    except ExtractionError as exc:
+        return report.Source(name, error=str(exc))
+    except (OSError, ValueError):
+        logger.warning("analysis extraction failed", extra={"file_type": file_type})
+        return report.Source(name, error="The file could not be read")
+    finally:
+        await anyio.to_thread.run_sync(storage.delete_file, settings.upload_dir, stored.key)
+
+
+async def _expand_zip(
+    settings: Settings, user: User, zip_name: str, reader: storage.ChunkReader
+) -> list[report.Source]:
+    """One source per ZIP entry (PQ-11); unreadable entries are failed sources."""
+    stored = await storage.store_stream(
+        settings.upload_dir,
+        owner_id=user.id,
+        project_id=None,
+        original_filename=zip_name,
+        reader=reader,
+        validator=UploadValidator("zip", settings.max_upload_size_mb * MB),
+    )
+    sources: list[report.Source] = []
+    try:
+        path = storage.resolve(settings.upload_dir, stored.key)
+        try:
+            zf = await anyio.to_thread.run_sync(zipfile.ZipFile, path)
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise archive.ArchiveRejected(
+                "invalid_zip", "File is not a readable ZIP archive"
+            ) from exc
+        with zf:
+            plan = archive.plan_archive(
+                zf,
+                max_entries=settings.zip_max_entries,
+                max_total_bytes=settings.zip_max_total_mb * MB,
+            )
+            sources.extend(
+                report.Source(f"{zip_name}/{s.path}", error=f"Skipped: {s.message}")
+                for s in plan.skipped
+            )
+            budget = archive.ByteBudget(settings.zip_max_total_mb * MB)
+            for member in plan.members:
+                label = f"{zip_name}/{member.path}"
+                try:
+                    stream = await anyio.to_thread.run_sync(archive.open_member, zf, member)
+                except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError):
+                    sources.append(report.Source(label, error="Entry is corrupt or cannot be read"))
+                    continue
+                try:
+                    sources.append(
+                        (
+                            await _extract_stored(
+                                settings,
+                                user,
+                                member.name,
+                                detect_file_type(member.name),
+                                archive.MemberReader(stream, budget),
+                            )
+                        ).renamed(label)
+                    )
+                except (zipfile.BadZipFile, EOFError, RuntimeError, OSError):
+                    sources.append(report.Source(label, error="Entry is corrupt or cannot be read"))
+                finally:
+                    await anyio.to_thread.run_sync(stream.close)
+    finally:
+        await anyio.to_thread.run_sync(storage.delete_file, settings.upload_dir, stored.key)
+    return sources
+
+
+async def sources_from_upload(
+    settings: Settings, user: User, filename: str | None, reader: storage.ChunkReader
+) -> list[report.Source]:
+    """Sources for one uploaded file (a ZIP gives one per entry). Raises `UploadRejected` for an
+    unusable name; other per-file problems become failed sources."""
+    name = sanitize_filename(filename)
+    if name is None:
+        raise UploadRejected(400, "missing_filename", "Filename is required")
+    if file_extension(name) == ".zip":
+        return await _expand_zip(settings, user, name, reader)
+    return [
+        await _extract_stored(settings, user, name, detect_file_type(name), reader, strict=True)
+    ]
+
+
+# -- results --------------------------------------------------------------------------------------
+
+
+async def analyze_sources(
+    settings: Settings,
+    sources: list[report.Source],
+    *,
+    priority: str,
+    budget: str,
+    file_count: int | None = None,
+) -> dict[str, Any]:
+    """The corpus result for ``sources``, computed in a worker thread."""
+    result: dict[str, Any] = await anyio.to_thread.run_sync(
+        lambda: report.analyze_corpus(
+            sources,
+            enable_nli=settings.enable_nli,
+            embedding_model=settings.default_embedding_model,
+            file_count=file_count,
+            priority=priority,
+            budget=budget,
+        )
+    )
+    return result
+
+
+async def analyze_single(
+    settings: Settings, source: report.Source, *, priority: str, budget: str
+) -> dict[str, Any]:
+    """The single-file result. A file without text is a 422-style failure for the caller."""
+    if source.error is not None or not source.text.strip():
+        return report.failed_file(source.name, source.error or report.NO_TEXT_MESSAGE)
+    result: dict[str, Any] = await anyio.to_thread.run_sync(
+        lambda: report.analyze_text(
+            source.name,
+            source.text,
+            enable_nli=settings.enable_nli,
+            embedding_model=settings.default_embedding_model,
+            priority=priority,
+            budget=budget,
+        )
+    )
+    return result
+
+
+async def profile(settings: Settings, text: str, doc_type: str | None) -> dict[str, Any]:
+    result: dict[str, Any] = await anyio.to_thread.run_sync(
+        lambda: profile_text(text, doc_type, enable_nli=settings.enable_nli)
+    )
+    return result
+
+
+# -- projects -------------------------------------------------------------------------------------
+
+
+async def project_sources(session: AsyncSession, project_id: uuid.UUID) -> list[report.Source]:
+    """The project's documents in upload order; a document without text is a failed source."""
+    rows = (
+        await session.execute(
+            select(
+                Document.original_filename,
+                Document.status,
+                Document.extracted_text,
+                Document.error,
+            )
+            .where(Document.project_id == project_id)
+            .order_by(Document.created_at, Document.id)
+        )
+    ).all()
+    sources: list[report.Source] = []
+    for name, status, text, error in rows:
+        if status == "ready" and text and text.strip():
+            sources.append(report.Source(name, text=text))
+        elif status == "failed":
+            sources.append(report.Source(name, error=error or "Text extraction failed"))
+        elif status in ("pending", "processing"):
+            sources.append(report.Source(name, error="The document is still being processed"))
+        else:
+            sources.append(report.Source(name, error=report.NO_TEXT_MESSAGE))
+    return sources
+
+
+async def analyze_project(
+    session: AsyncSession,
+    settings: Settings,
+    project: Project,
+    *,
+    priority: str,
+    budget: str,
+) -> dict[str, Any]:
+    """Analyse every document of the project with its real size and the caller's priority and
+    budget; store the result on the project unless every document failed."""
+    sources = await project_sources(session, project.id)
+    if not sources:
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            "The project has no documents to analyse",
+            details={"reason": "no_documents"},
+        )
+    result = await analyze_sources(
+        settings, sources, priority=priority, budget=budget, file_count=len(sources)
+    )
+    result["project_id"] = str(project.id)
+    if result["status"] != "failed":
+        project.analysis_result = {
+            "corpus_fingerprint": result["corpus_fingerprint"],
+            "document_type": result["document_type"],
+            "corpus_size": result["corpus_size"],
+            "recommendation": result["pipeline_recommendation"],
+            "recommended_config": result["recommended_config"],
+            "content_signals": result["content_signals"],
+            "status": result["status"],
+            "analyzed_count": result["analyzed_count"],
+            "failed_count": result["failed_count"],
+            "analyzed_at": result["analyzed_at"],
+        }
+        project.dominant_doc_type = result["document_type"]
+        project.updated_at = utcnow()
+        await session.commit()
+    return result
+
+
+async def document_count(session: AsyncSession, project_id: uuid.UUID) -> int:
+    count = (
+        await session.execute(
+            select(func.count()).select_from(Document).where(Document.project_id == project_id)
+        )
+    ).scalar_one()
+    return int(count)
+
+
+async def enqueue_project_analysis(
+    session: AsyncSession, user: User, project: Project, *, priority: str, budget: str
+) -> uuid.UUID:
+    job = await queue.enqueue(
+        session,
+        owner_id=user.id,
+        kind=JOB_KIND,
+        payload={"project_id": str(project.id), "priority": priority, "budget": budget},
+        max_attempts=1,
+    )
+    return job.id
+
+
+@register(JOB_KIND)
+async def analyze_project_job(ctx: JobContext) -> dict[str, Any] | None:
+    """Payload `{project_id, priority, budget}`; the result is the project analysis."""
+    project_id = uuid.UUID(str(ctx.payload["project_id"]))
+    await ctx.raise_if_cancelled()
+    await ctx.set_progress(10, "Loading documents")
+    async with ctx.sessionmaker() as session:
+        project = await session.get(Project, project_id)
+        if project is None or project.owner_id != ctx.owner_id:
+            raise AppError(ErrorCode.NOT_FOUND, "Project not found")
+        await ctx.set_progress(30, "Analysing")
+        result = await analyze_project(
+            session,
+            ctx.settings,
+            project,
+            priority=str(ctx.payload.get("priority", report.DEFAULT_PRIORITY)),
+            budget=str(ctx.payload.get("budget", report.DEFAULT_BUDGET)),
+        )
+    await ctx.raise_if_cancelled()
+    return result
