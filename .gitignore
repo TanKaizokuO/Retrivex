@@ -35,3 +35,7 @@ bench/results/**/cache/
 .idea/
 .vscode/
 bench/results/.cache/
+# Agent tooling and OS files
+.omp/
+.claude/
+Thumbs.db

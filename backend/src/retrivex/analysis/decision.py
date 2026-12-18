@@ -58,7 +58,7 @@ class ChunkingDecision:
         }
 
 
-def _margin_confidence(value: float, threshold: float) -> float:
+def margin_confidence(value: float, threshold: float) -> float:
     """0.6 at the threshold, rising to 0.95 when the value is double it or more."""
     if threshold <= 0:
         return 0.6
@@ -107,7 +107,7 @@ def decide_chunking(
         )  # fmt: skip
     if s("code_ratio") > 0.3:
         return done(
-            "code_aware", 400, 0, _margin_confidence(s("code_ratio"), 0.3), "code_heavy",
+            "code_aware", 400, 0, margin_confidence(s("code_ratio"), 0.3), "code_heavy",
             f"{s('code_ratio'):.0%} of lines are code, so code-aware chunks keep definitions.",
         )  # fmt: skip
     if doc_type == "support":
@@ -118,24 +118,24 @@ def decide_chunking(
     if s("heading_depth") >= 3 and s("avg_paragraph_sentences") > 3:
         return done(
             "heading_based", 700, 100,
-            _margin_confidence(s("avg_paragraph_sentences"), 3), "hierarchical_headings",
+            margin_confidence(s("avg_paragraph_sentences"), 3), "hierarchical_headings",
             f"Headings nest {s('heading_depth'):.0f} levels deep with long paragraphs, so sections "
             "are split on headings (the hierarchical rule maps to heading_based).",
         )  # fmt: skip
     if s("heading_density") > 0.03 and s("avg_paragraph_sentences") > 2:
         return done(
-            "heading_based", 600, 75, _margin_confidence(s("heading_density"), 0.03), "headings",
+            "heading_based", 600, 75, margin_confidence(s("heading_density"), 0.03), "headings",
             "Clear headings with multi-sentence paragraphs, so sections follow the headings.",
         )  # fmt: skip
     if s("question_density") > 0.05:
         return done(
-            "sentence_window", 300, 40, _margin_confidence(s("question_density"), 0.05),
+            "sentence_window", 300, 40, margin_confidence(s("question_density"), 0.05),
             "questions",
             "Many lines are questions, so small sentence windows keep each answer close.",
         )  # fmt: skip
     if s("avg_sentence_length") > 25:
         return done(
-            "semantic", 400, 80, _margin_confidence(s("avg_sentence_length"), 25), "long_sentences",
+            "semantic", 400, 80, margin_confidence(s("avg_sentence_length"), 25), "long_sentences",
             "Sentences are long and dense, so chunks are split where the meaning shifts.",
         )  # fmt: skip
     if s("avg_paragraph_sentences") < 3 and s("avg_sentence_length") < 15:
@@ -145,7 +145,7 @@ def decide_chunking(
         )  # fmt: skip
     if s("table_ratio") > 0.1:
         return done(
-            "recursive", 800, 100, _margin_confidence(s("table_ratio"), 0.1), "tables",
+            "recursive", 800, 100, margin_confidence(s("table_ratio"), 0.1), "tables",
             "Tables are common, so larger recursive chunks keep rows together.",
         )  # fmt: skip
     return done(

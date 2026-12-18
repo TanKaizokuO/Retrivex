@@ -1,0 +1,264 @@
+"""The recommendation engine (F-REC-01 .. F-REC-08).
+
+``recommend`` takes content signals (the profile path) or, when none are given, the stated
+requirements (the F-REC-08 path); both run the same four stage functions and produce the same
+`Recommendation`: stages (primary, augmentations, skipped), margin-based confidence with its
+published scale, a summary, a why-not entry for every technique that was not chosen, alternatives
+and numeric cost / latency estimates (via ``cost.estimate``). Deterministic: the same inputs and
+environment give the same output. Pure: no FastAPI or database imports.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from retrivex.cost import estimate as cost_estimate
+from retrivex.cost.pricing import UnknownModelError
+from retrivex.recommend import confidence as conf
+from retrivex.recommend import why_not as why_not_mod
+from retrivex.recommend.stages import STAGE_FUNCTIONS, Inputs, StageResult
+from retrivex.recommend.vocabulary import STAGES, Stage, Vocabulary
+
+CHARS_PER_WORD = 6  # corpus size estimate when only word counts are known
+BASE_LATENCY_MS = 200
+SLOW_RETRIEVAL_MS = 800
+LLM_RERANK_MS = 2000
+MODERATE_RERANK_MS = 300
+LLM_RERANKERS = frozenset({"llm_pointwise", "llm_listwise"})
+MODERATE_RERANKERS = frozenset({"cross_encoder", "bge", "cascade"})
+ALTERNATIVE_CHAINS: dict[Stage, tuple[str, ...]] = {
+    "chunking": ("recursive", "heading_based", "semantic", "sentence_window"),
+    "retrieval": ("hybrid", "semantic", "mmr"),
+    "reranking": ("flashrank", "cross_encoder", "llm_pointwise"),
+    "embedding": (),
+}
+MAX_ALTERNATIVES_PER_STAGE = 2
+COST_AUGMENTATIONS = {"hyde": "hyde", "multi_query": "multi_query", "query_expansion": "expansion"}
+
+
+@dataclass(frozen=True)
+class Recommendation:
+    inputs: Inputs
+    stages: dict[Stage, StageResult]
+    overall_confidence: float
+    summary: str
+    why_not: list[dict[str, Any]]
+    alternatives: list[dict[str, Any]]
+    estimates: dict[str, Any]
+
+    def as_dict(self) -> dict[str, Any]:
+        i = self.inputs
+        return {
+            "status": "ok",
+            "source": "rule_based",
+            "provider": "rule_based",
+            "mode": i.mode,
+            "inputs": {
+                "doc_type": i.doc_type,
+                "corpus_size": i.corpus_size,
+                "priority": i.priority,
+                "budget": i.budget,
+                "has_gpu": i.has_gpu,
+                "has_metadata": i.has_metadata,
+                "query_type": i.query_type,
+                "signals": dict(i.signals) if i.signals is not None else None,
+            },
+            "corpus_size": i.corpus_size,
+            "priority": i.priority,
+            "budget": i.budget,
+            "stages": {name: self.stages[name].as_dict() for name in STAGES},
+            "confidence": {
+                "overall": self.overall_confidence,
+                "per_stage": {n: self.stages[n].primary.confidence for n in STAGES},
+                "scale": conf.scale(),
+            },
+            "summary": self.summary,
+            "why_not": self.why_not,
+            "alternatives": self.alternatives,
+            "estimates": self.estimates,
+        }
+
+
+def format_cost(usd: float) -> str:
+    """`<$0.001` below a tenth of a cent, otherwise `~$X.XXX` (spec F-REC-08)."""
+    return "<$0.001" if usd < 0.001 else f"~${usd:.3f}"
+
+
+def _alternatives(
+    vocab: Vocabulary, results: dict[Stage, StageResult], reasons: dict[tuple[str, str], str]
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for stage in STAGES:
+        result = results[stage]
+        chosen = set(result.chosen_ids())
+        chain = (
+            list(result.extra.get("ranking", []))
+            if stage == "embedding"
+            else list(ALTERNATIVE_CHAINS[stage])
+        )
+        count = 0
+        for tid in chain:
+            tech = vocab.get(stage, tid)
+            if tech is None or not tech.available or tech.id in chosen:
+                continue
+            out.append(
+                {
+                    "stage": stage,
+                    "technique": tech.id,
+                    "reason": reasons.get((stage, tech.id))
+                    or f"Next best available {stage} option after {result.primary.id}.",
+                }
+            )
+            count += 1
+            if count >= MAX_ALTERNATIVES_PER_STAGE:
+                break
+    return out
+
+
+def _estimates(
+    inputs: Inputs, results: dict[Stage, StageResult], llm_model: str | None
+) -> dict[str, Any]:
+    emb = results["embedding"].primary.id
+    retrieval_ids = results["retrieval"].chosen_ids()
+    rerank_ids = results["reranking"].chosen_ids()
+    cascade_methods = [
+        s["method"]
+        for s in results["reranking"].primary.params.get("parameters", {}).get("stages", [])
+    ]
+    latency = BASE_LATENCY_MS
+    if any(t in retrieval_ids for t in ("hyde", "multi_query", "query_expansion", "sub_query")):
+        latency += SLOW_RETRIEVAL_MS
+    primary_rerank = results["reranking"].primary.id
+    if LLM_RERANKERS & {primary_rerank, *cascade_methods}:
+        latency += LLM_RERANK_MS
+    elif primary_rerank in MODERATE_RERANKERS:
+        latency += MODERATE_RERANK_MS
+    basis = (
+        "Per query: query embedding, generation of a 5-chunk answer, a rerank fee, plus LLM "
+        "augmentations; per corpus: embedding (and contextual) tokens. Prices are the dated, "
+        "unverified table in cost.pricing. Latency: 200 ms base, +800 ms for LLM query rewrites, "
+        "+2000 ms for an LLM reranker, +300 ms for a model reranker."
+    )
+    out: dict[str, Any] = {
+        "status": "ok",
+        "latency_ms": latency,
+        "latency_text": f"~{latency}ms",
+        "basis": basis,
+        "prices_verified": False,
+    }
+    augmentations = [COST_AUGMENTATIONS[t] for t in retrieval_ids if t in COST_AUGMENTATIONS]
+    try:
+        query = cost_estimate.query(
+            embedding_model=emb,
+            rerank=True,
+            augmentation=augmentations,
+            llm_model=llm_model or cost_estimate.DEFAULT_LLM_MODEL,
+        )
+        out["cost_per_query_usd"] = query.per_query_cost
+        out["cost_per_query_text"] = format_cost(query.per_query_cost)
+        out["cost_breakdown"] = query.breakdown
+        words = inputs.sig("total_words")
+        if inputs.signals is not None and words > 0:
+            params = results["chunking"].primary.params
+            contextual = params.get("method") == "contextual" or "contextual_retrieval" in (
+                retrieval_ids
+            )
+            ingestion = cost_estimate.ingestion(
+                int(words * CHARS_PER_WORD),
+                chunk_size=int(params["chunk_size"]),
+                overlap=int(params["overlap"]),
+                embedding_model=emb,
+                contextual=contextual,
+                llm_model=llm_model or cost_estimate.DEFAULT_LLM_MODEL,
+            )
+            out["ingestion_cost_usd"] = ingestion.total_ingestion_cost
+            out["estimated_chunks"] = ingestion.estimated_chunks
+            out["contextual_in_cost"] = contextual
+        else:
+            out["ingestion_cost_usd"] = None
+    except UnknownModelError as exc:
+        out.update(
+            status="partial",
+            error=f"A price is missing: {exc}",
+            cost_per_query_usd=None,
+            cost_per_query_text=None,
+            ingestion_cost_usd=None,
+        )
+    return out
+
+
+def _summary(inputs: Inputs, results: dict[Stage, StageResult], overall: float) -> str:
+    parts = [f"{inputs.doc_type.capitalize()} content"]
+    clauses: list[str] = []
+    if inputs.signals is not None:
+        if inputs.sig("heading_density") > 0.02:
+            clauses.append("clear headings")
+        if inputs.sig("code_ratio") > 0.1:
+            clauses.append("code blocks")
+        if inputs.sig("total_words") > 0:
+            clauses.append(f"{inputs.sig('total_words'):,.0f} words")
+    if clauses:
+        parts.append(" with " + ", ".join(clauses))
+    parts.append(
+        f" in a {inputs.corpus_size} corpus ({inputs.priority} priority, {inputs.budget} budget)."
+    )
+    sentences = ["".join(parts)]
+    for stage in STAGES:
+        result = results[stage]
+        p = result.primary
+        text = f"{stage.capitalize()}: {p.id}"
+        size = p.params.get("chunk_size")
+        if stage == "chunking" and size is not None:
+            text += f" {size}/{p.params.get('overlap')}"
+        if result.augmentations:
+            text += " with " + ", ".join(a.id for a in result.augmentations)
+        if p.fallback_from:
+            text += f" (substituted for {p.fallback_from}, which cannot run here)"
+        sentences.append(text + ".")
+    sentences.append(f"Overall confidence {overall:.2f}.")
+    return " ".join(sentences)
+
+
+def recommend(
+    vocab: Vocabulary,
+    *,
+    signals: Mapping[str, float] | None = None,
+    doc_type: str = "general",
+    corpus_size: str = "medium",
+    priority: str = "accuracy",
+    budget: str = "moderate",
+    has_gpu: bool = False,
+    has_metadata: bool = False,
+    query_type: str = "factoid",
+    llm_model: str | None = None,
+) -> Recommendation:
+    """Recommend a pipeline.
+
+    With ``signals`` the profile path runs (rules over the content signals); without them the
+    requirements path runs (F-REC-08). The embedding default is the configured one.
+    """
+    inputs = Inputs(
+        doc_type=doc_type,
+        corpus_size=corpus_size,
+        priority=priority,
+        budget=budget,
+        signals=signals,
+        has_gpu=has_gpu,
+        has_metadata=has_metadata,
+        query_type=query_type,
+        default_embedding=vocab.settings.default_embedding_model,
+    )
+    results: dict[Stage, StageResult] = {s: STAGE_FUNCTIONS[s](inputs, vocab) for s in STAGES}
+    chosen = [c.confidence for s in STAGES for c in (results[s].primary, *results[s].augmentations)]
+    overall = conf.overall(chosen)
+    why = why_not_mod.build(vocab, inputs, results)
+    reasons = {(w["stage"], w["technique"]): w["reason"] for w in why}
+    return Recommendation(
+        inputs=inputs,
+        stages=results,
+        overall_confidence=overall,
+        summary=_summary(inputs, results, overall),
+        why_not=why,
+        alternatives=_alternatives(vocab, results, reasons),
+        estimates=_estimates(inputs, results, llm_model),
+    )
