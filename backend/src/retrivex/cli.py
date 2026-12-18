@@ -6,11 +6,13 @@ from typing import Annotated
 import typer
 
 from retrivex import __version__
+from retrivex.bench.cli import app as bench_app
 from retrivex.config import get_settings
 from retrivex.db.session import create_engine, create_sessionmaker
 from retrivex.errors import AppError
 
 app = typer.Typer(help="Retrivex command line.", no_args_is_help=True)
+app.add_typer(bench_app, name="bench")
 
 
 @app.callback()

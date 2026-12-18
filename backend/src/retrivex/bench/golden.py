@@ -247,17 +247,44 @@ def dump_jsonl(items: Iterable[GoldenItem]) -> str:
     )
 
 
-def load_corpus_texts(corpus_dir: Path) -> dict[str, str]:
-    """Extracted text of every document in the corpus manifest (filename -> text)."""
+@dataclass(frozen=True)
+class CorpusDoc:
+    """One extracted corpus document: filename, manifest group and title, text and the
+    extractor's structure metadata (headings, pages) that chunkers may use."""
+
+    name: str
+    group: str
+    title: str
+    text: str
+    metadata: dict[str, object] = field(default_factory=dict)
+
+
+def load_corpus(corpus_dir: Path) -> list[CorpusDoc]:
+    """Extract every document of the corpus manifest once, in manifest order, with the same
+    extractor the API uses."""
     from retrivex.ingest.extraction import extract_file
     from retrivex.ingest.validation import detect_file_type
 
     manifest = json.loads((corpus_dir / MANIFEST_NAME).read_text(encoding="utf-8"))
-    texts: dict[str, str] = {}
+    docs: list[CorpusDoc] = []
     for entry in manifest["documents"]:
         name = str(entry["file"])
-        texts[name] = extract_file(corpus_dir / name, detect_file_type(name), name).text
-    return texts
+        extraction = extract_file(corpus_dir / name, detect_file_type(name), name)
+        docs.append(
+            CorpusDoc(
+                name=name,
+                group=str(entry["group"]),
+                title=str(entry.get("title") or name),
+                text=extraction.text,
+                metadata=dict(extraction.metadata),
+            )
+        )
+    return docs
+
+
+def load_corpus_texts(corpus_dir: Path) -> dict[str, str]:
+    """Extracted text of every document in the corpus manifest (filename -> text)."""
+    return {doc.name: doc.text for doc in load_corpus(corpus_dir)}
 
 
 def corpus_groups(corpus_dir: Path) -> dict[str, str]:

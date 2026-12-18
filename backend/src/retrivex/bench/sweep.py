@@ -1,0 +1,651 @@
+"""The sweep: chunk, embed, index, retrieve, rerank and score every cell of a `SweepSpec`.
+
+Every cell runs the same code as the API: the chunker registry (`chunk_text`), the embedders, the
+retrieval strategy registry against a `MemorySearchBackend` (decision D18) and the reranker
+registry's `build`. Relevance is span based (`bench.golden.is_relevant`, 50% overlap, D20) so
+chunkers with different boundaries compare fairly. Unanswerable items (no evidence, so no span)
+never enter the hit, MRR, nDCG or recall averages: they are scored separately by the top-1 score
+of the final ranking.
+
+Metrics per cell (over the answerable items): hit@k for each k, MRR@10, nDCG@10 and recall@5.
+An item that no chunk of the cell can satisfy (`unreachable_items`) counts as 0, never dropped.
+Latency covers retrieval plus reranking for one query and excludes the query embedding, which is
+computed once per model (and cached on disk with the chunk embeddings).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+import time
+import uuid
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import anyio.to_thread
+import numpy as np
+
+from retrivex.bench.config import SweepConfig, SweepError, SweepSpec
+from retrivex.bench.golden import (
+    ChunkRange,
+    CorpusDoc,
+    GoldenItem,
+    Span,
+    is_relevant,
+    resolve_items,
+)
+from retrivex.chunking.base import Chunk, ChunkConfig, ChunkingContext
+from retrivex.chunking.bridges import build_context
+from retrivex.chunking.registry import chunk_text, get_spec
+from retrivex.config import Settings, get_settings
+from retrivex.cost import estimate as cost_estimate
+from retrivex.cost.pricing import UnknownModelError
+from retrivex.errors import AppError
+from retrivex.evaluation.metrics import hit_rate_at_k, ndcg_at_k, reciprocal_rank
+from retrivex.providers.embeddings.base import Embedder, batched, get_embedder
+from retrivex.providers.errors import ProviderError
+from retrivex.providers.llm.base import LLM
+from retrivex.providers.llm.fake import FakeLLM
+from retrivex.rerank import registry as rerank_registry
+from retrivex.rerank.base import Reranker, RerankerError
+from retrivex.retrieval import registry as retrieval_registry
+from retrivex.retrieval.augment import Augmenter
+from retrivex.retrieval.base import (
+    EmbedFailure,
+    RetrievalError,
+    RetrievalRequest,
+    RetrievedChunk,
+)
+from retrivex.retrieval.memory_backend import MemoryChunk, MemorySearchBackend
+
+NAMESPACE = uuid.UUID("0b6f4d3e-7a1c-4c52-9d0e-3f5a8b2c1e77")
+RECALL_K = 5
+NDCG_K = 10
+MRR_K = 10
+QUERY_COST_TOP_K = 5
+COST_QUERIES = 1000  # the per-cell cost compares ingest plus this many queries
+
+Progress = Callable[["SweepProgress"], None]
+
+
+@dataclass(frozen=True)
+class SweepProgress:
+    done: int
+    total: int
+    label: str
+
+
+# -- embedding cache -----------------------------------------------------------------------------
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class EmbeddingCache:
+    """Embeddings on disk keyed by `sha256(text)` per model (`<dir>/<model>.npz`).
+
+    With no directory the cache lives in memory for the run. Float64 is stored so a cached run is
+    bit-identical to an uncached one.
+    """
+
+    def __init__(self, directory: Path | None = None) -> None:
+        self.directory = directory
+        self._vectors: dict[str, dict[str, list[float]]] = {}
+        self._dirty: set[str] = set()
+        self.hits = 0
+        self.misses = 0
+
+    @staticmethod
+    def _file_name(model: str) -> str:
+        return re.sub(r"[^A-Za-z0-9._-]+", "_", model) + ".npz"
+
+    def _load(self, model: str) -> dict[str, list[float]]:
+        if model in self._vectors:
+            return self._vectors[model]
+        store: dict[str, list[float]] = {}
+        if self.directory is not None:
+            path = self.directory / self._file_name(model)
+            if path.is_file():
+                with np.load(path, allow_pickle=False) as data:
+                    keys = [str(k) for k in data["keys"]]
+                    matrix = data["vectors"]
+                    store = {k: matrix[i].tolist() for i, k in enumerate(keys)}
+        self._vectors[model] = store
+        return store
+
+    def get(self, model: str, key: str) -> list[float] | None:
+        return self._load(model).get(key)
+
+    def put(self, model: str, key: str, vector: list[float]) -> None:
+        self._load(model)[key] = vector
+        self._dirty.add(model)
+
+    def save(self) -> None:
+        if self.directory is None:
+            return
+        self.directory.mkdir(parents=True, exist_ok=True)
+        for model in sorted(self._dirty):
+            store = self._vectors[model]
+            keys = sorted(store)
+            np.savez_compressed(
+                self.directory / self._file_name(model),
+                keys=np.asarray(keys),
+                vectors=np.asarray([store[k] for k in keys], dtype=np.float64),
+            )
+        self._dirty.clear()
+
+    async def embed_documents(self, embedder: Embedder, texts: Sequence[str]) -> list[list[float]]:
+        """Vectors for `texts` (in order); only texts not yet cached reach the embedder."""
+        keys = [_digest(t) for t in texts]
+        missing: dict[str, str] = {}
+        for key, text in zip(keys, texts, strict=True):
+            if self.get(embedder.model_id, key) is None:
+                missing.setdefault(key, text)
+        self.hits += len(texts) - len(missing)
+        self.misses += len(missing)
+        pending = list(missing.items())
+        for batch in batched(pending, max(embedder.batch_size, 1)):
+            vectors = await embedder.embed_documents([text for _, text in batch])
+            for (key, _), vector in zip(batch, vectors, strict=True):
+                self.put(embedder.model_id, key, [float(v) for v in vector])
+        return [self._load(embedder.model_id)[k] for k in keys]
+
+    async def embed_query(self, embedder: Embedder, text: str) -> list[float]:
+        key = "q:" + _digest(text)
+        cached = self.get(embedder.model_id, key)
+        if cached is not None:
+            self.hits += 1
+            return cached
+        self.misses += 1
+        vector = [float(v) for v in await embedder.embed_query(text)]
+        self.put(embedder.model_id, key, vector)
+        return vector
+
+
+# -- result records ------------------------------------------------------------------------------
+
+
+@dataclass
+class ConfigResult:
+    """The scores of one cell. `status` is `ok` or `failed` (then `error` says why and the
+    metric fields are empty); a cell never disappears from the results."""
+
+    id: str
+    label: str
+    chunker: dict[str, Any]
+    embedding_model: str
+    retriever: dict[str, Any]
+    reranker: dict[str, Any]
+    status: str = "ok"
+    error: str | None = None
+    metrics: dict[str, float] = field(default_factory=dict)
+    per_group: dict[str, dict[str, float]] = field(default_factory=dict)
+    latency_ms: dict[str, float] = field(default_factory=dict)
+    chunks: dict[str, float] = field(default_factory=dict)
+    cost: dict[str, float | None] = field(default_factory=dict)
+    unanswerable: dict[str, float | int | None] = field(default_factory=dict)
+    quality: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class SweepRun:
+    spec: SweepSpec
+    configs: list[ConfigResult]
+    documents: list[str]
+    corpus_chars: int
+    golden_counts: dict[str, int]
+    providers: dict[str, Any]
+    cache_hits: int = 0
+    cache_misses: int = 0
+
+
+# -- scoring (pure) ------------------------------------------------------------------------------
+
+
+def percentile(values: Sequence[float], q: float) -> float:
+    """Nearest-rank percentile (`q` in 0-100); 0.0 for no values."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = max(1, math.ceil(q / 100.0 * len(ordered)))
+    return ordered[min(rank, len(ordered)) - 1]
+
+
+def mean(values: Sequence[float]) -> float:
+    return sum(values) / len(values) if values else 0.0
+
+
+def ranking_labels(
+    ranking: Sequence[RetrievedChunk], names: Mapping[uuid.UUID, str], spans: Sequence[Span]
+) -> list[bool]:
+    """Relevance of each ranked chunk, by span overlap (chunks wrapped as `ChunkRange`)."""
+    return [
+        is_relevant(ChunkRange(names.get(c.document_id, ""), c.start_char, c.end_char), spans)
+        for c in ranking
+    ]
+
+
+def span_recall(
+    ranking: Sequence[RetrievedChunk], names: Mapping[uuid.UUID, str], spans: Sequence[Span], k: int
+) -> float:
+    """Share of the item's evidence spans that some chunk of the first `k` satisfies."""
+    top = [ChunkRange(names.get(c.document_id, ""), c.start_char, c.end_char) for c in ranking[:k]]
+    if not spans:
+        return 0.0
+    return sum(1 for span in spans if any(is_relevant(c, [span]) for c in top)) / len(spans)
+
+
+def item_metrics(
+    labels: Sequence[bool], relevant_chunks: int, k_values: Sequence[int]
+) -> dict[str, float]:
+    """hit@k, MRR@10 and nDCG@10 of one answerable item.
+
+    `relevant_chunks` is how many chunks of the whole index satisfy the item (the nDCG ideal);
+    nDCG is 0 when it is 0 (an item that cell cannot satisfy).
+    """
+    out = {f"hit@{k}": hit_rate_at_k(list(labels), k) for k in k_values}
+    out[f"mrr@{MRR_K}"] = reciprocal_rank(list(labels), MRR_K)
+    top = list(labels[:NDCG_K])
+    top += [False] * (NDCG_K - len(top))
+    padded = top + [True] * max(relevant_chunks - sum(top), 0)
+    ndcg = ndcg_at_k(padded, NDCG_K) if relevant_chunks > 0 else None
+    out[f"ndcg@{NDCG_K}"] = 0.0 if ndcg is None else ndcg
+    return out
+
+
+# -- corpus and golden ---------------------------------------------------------------------------
+
+
+def prepare_items(
+    spec: SweepSpec, docs: Sequence[CorpusDoc], items: Sequence[GoldenItem]
+) -> tuple[list[CorpusDoc], list[GoldenItem]]:
+    """The corpus documents and golden items selected by the spec, with spans resolved.
+
+    Raises `SweepError` when a quote of a selected item is not in its document's text.
+    """
+    selected = [d for d in docs if spec.documents is None or d.name in spec.documents]
+    if spec.documents is not None:
+        unknown = sorted(set(spec.documents) - {d.name for d in docs})
+        if unknown:
+            raise SweepError(f"sweep documents not in the corpus: {unknown}")
+    names = {d.name for d in selected}
+    kept = [
+        i
+        for i in items
+        if (spec.groups is None or i.group in spec.groups) and (i.doc is None or i.doc in names)
+    ]
+    resolution = resolve_items(kept, {d.name: d.text for d in selected})
+    if not resolution.ok:
+        missing = ", ".join(f"{item}#{index}" for item, index in resolution.unresolved[:10])
+        raise SweepError(
+            f"{len(resolution.unresolved)} evidence quote(s) not found in the corpus: {missing}"
+        )
+    if not any(i.answerable for i in resolution.items):
+        raise SweepError("the golden set has no answerable item for this sweep")
+    return selected, resolution.items
+
+
+def golden_counts(items: Sequence[GoldenItem]) -> dict[str, int]:
+    counts = {"total": len(items), "answerable": 0, "unanswerable": 0, "curated": 0, "synthetic": 0}
+    for item in items:
+        counts["answerable" if item.answerable else "unanswerable"] += 1
+        counts[item.source] += 1
+    return counts
+
+
+# -- the sweep -----------------------------------------------------------------------------------
+
+
+@dataclass
+class _Index:
+    backend: MemorySearchBackend
+    names: dict[uuid.UUID, str]
+    ranges: list[ChunkRange]
+    count: int
+    avg_chars: float
+
+
+def _doc_id(seed: int, name: str) -> uuid.UUID:
+    return uuid.uuid5(NAMESPACE, f"{seed}:doc:{name}")
+
+
+async def _chunk_corpus(
+    docs: Sequence[CorpusDoc],
+    config: ChunkConfig,
+    embedder: Embedder,
+    llm: LLM,
+) -> dict[str, list[Chunk]]:
+    spec = get_spec(config.method)
+    base = get_spec(config.base_method) if config.method == "contextual" else None
+    needs_embedder = spec.needs_embedder or (base is not None and base.needs_embedder)
+    out: dict[str, list[Chunk]] = {}
+    for doc in docs:
+        if spec.needs_llm or needs_embedder:
+            context = build_context(
+                embedder=embedder if needs_embedder else None,
+                llm=llm if spec.needs_llm else None,
+                llm_model=llm.default_model if spec.needs_llm else None,
+                title=doc.title,
+            )
+        else:
+            context = ChunkingContext(title=doc.title)
+        context.metadata = dict(doc.metadata)
+        context.doc_sha = _digest(doc.text)
+        out[doc.name] = await anyio.to_thread.run_sync(chunk_text, doc.text, config, context)
+    return out
+
+
+async def _build_index(
+    spec: SweepSpec,
+    docs: Sequence[CorpusDoc],
+    chunks: Mapping[str, list[Chunk]],
+    embedder: Embedder,
+    cache: EmbeddingCache,
+) -> _Index:
+    project_id = uuid.uuid5(NAMESPACE, f"{spec.seed}:project")
+    rows: list[tuple[CorpusDoc, Chunk, str]] = []
+    for doc in docs:
+        for chunk in chunks[doc.name]:
+            embed_text = str(chunk.metadata.get("embed_text") or chunk.text)
+            rows.append((doc, chunk, embed_text))
+    vectors = await cache.embed_documents(embedder, [text for _, _, text in rows])
+    memory: list[MemoryChunk] = []
+    ranges: list[ChunkRange] = []
+    for (doc, chunk, embed_text), vector in zip(rows, vectors, strict=True):
+        metadata = {k: v for k, v in chunk.metadata.items() if k != "embed_text"}
+        memory.append(
+            MemoryChunk(
+                chunk_id=uuid.uuid5(NAMESPACE, f"{spec.seed}:chunk:{doc.name}:{chunk.index}"),
+                project_id=project_id,
+                document_id=_doc_id(spec.seed, doc.name),
+                chunk_index=chunk.index,
+                text=chunk.text,
+                start_char=chunk.start_char,
+                end_char=chunk.end_char,
+                vector=vector,
+                embed_text=embed_text if embed_text != chunk.text else None,
+                metadata=metadata,
+                file_type=doc.name.rsplit(".", 1)[-1].lower(),
+            )
+        )
+        ranges.append(ChunkRange(doc.name, chunk.start_char, chunk.end_char))
+    backend = MemorySearchBackend(
+        memory,
+        project_id,
+        documents={_doc_id(spec.seed, d.name): d.text for d in docs},
+    )
+    return _Index(
+        backend=backend,
+        names={_doc_id(spec.seed, d.name): d.name for d in docs},
+        ranges=ranges,
+        count=len(memory),
+        avg_chars=mean([len(m.text) for m in memory]),
+    )
+
+
+def _embed_function(embedder: Embedder) -> Callable[[Sequence[str]], Any]:
+    async def embed(texts: Sequence[str]) -> list[list[float]]:
+        try:
+            return await embedder.embed_documents(list(texts))
+        except ProviderError as exc:
+            raise EmbedFailure(exc.reason) from exc
+
+    return embed
+
+
+def _estimate_cost(config: SweepConfig, corpus_chars: int) -> dict[str, float | None]:
+    try:
+        ingest = cost_estimate.ingestion(
+            corpus_chars, config.chunker.chunk_size, config.chunker.overlap, config.embedding_model
+        ).total_ingestion_cost
+        per_query = cost_estimate.query(
+            top_k=QUERY_COST_TOP_K,
+            embedding_model=config.embedding_model,
+            rerank=config.reranker.enabled,
+            generate=False,
+        ).per_query_cost
+    except UnknownModelError:
+        return {"ingest_usd": None, "per_query_usd": None, "total_usd": None}
+    return {
+        "ingest_usd": ingest,
+        "per_query_usd": per_query,
+        "total_usd": round(ingest + per_query * COST_QUERIES, 6),
+    }
+
+
+async def _run_cell(
+    spec: SweepSpec,
+    config: SweepConfig,
+    index: _Index,
+    items: Sequence[GoldenItem],
+    query_vectors: Mapping[str, list[float]],
+    embedder: Embedder,
+    llm: LLM,
+    settings: Settings,
+    corpus_chars: int,
+    relevant_chunks: Mapping[str, int],
+) -> ConfigResult:
+    result = ConfigResult(
+        id=config.config_id,
+        label=config.label,
+        chunker=config.chunker.model_dump(mode="json"),
+        embedding_model=config.embedding_model,
+        retriever=config.retriever.model_dump(mode="json"),
+        reranker=config.reranker.model_dump(mode="json"),
+    )
+    try:
+        info = retrieval_registry.get_info(config.retriever.name)
+        strategy = retrieval_registry.get_strategy(config.retriever.name)
+        reranker: Reranker | None = None
+        if config.reranker.enabled:
+            reranker = rerank_registry.build(
+                config.reranker.name,
+                config.reranker.model,
+                dict(config.reranker.parameters),
+                rerank_registry.BuildContext(settings=settings, llm=llm),
+            )
+    except (RetrievalError, RerankerError, AppError) as exc:
+        result.status = "failed"
+        result.error = f"{type(exc).__name__}: {getattr(exc, 'message', str(exc))}"
+        return result
+
+    params = dict(config.retriever.params)
+    top_k = spec.candidates if reranker is not None else spec.depth
+    fetch_k = max(int(params.pop("fetch_k", spec.fetch_k)), top_k)
+    augmenter = Augmenter(llm) if info.needs_llm else None
+    embed = _embed_function(embedder)
+
+    per_item: list[tuple[GoldenItem, dict[str, float], float]] = []
+    top1_unanswerable: list[float] = []
+    top1_answerable: list[float] = []
+    latencies: list[float] = []
+    degraded = failed = 0
+    for item in items:
+        started = time.perf_counter()
+        try:
+            request = RetrievalRequest(
+                query=item.question,
+                query_vector=query_vectors[item.id],
+                top_k=top_k,
+                fetch_k=fetch_k,
+                embed=embed,
+                augmenter=augmenter,
+                **params,
+            )
+            retrieved = await strategy(index.backend, request)
+            ranking = list(retrieved.chunks)
+            degraded += retrieved.status == "degraded"
+            if reranker is not None:
+                reranked = await reranker.rerank(item.question, ranking, spec.depth)
+                ranking = list(reranked.items)
+                degraded += reranked.status == "partial"
+            ranking = ranking[: spec.depth]
+        except (RetrievalError, RerankerError, ProviderError, EmbedFailure):
+            ranking = []
+            failed += 1
+        latencies.append((time.perf_counter() - started) * 1000.0)
+        top1 = ranking[0].score if ranking else 0.0
+        if not item.answerable:
+            top1_unanswerable.append(top1)
+            continue
+        top1_answerable.append(top1)
+        labels = ranking_labels(ranking, index.names, item.spans)
+        metrics = item_metrics(labels, relevant_chunks[item.id], spec.k_values)
+        metrics[f"recall@{RECALL_K}"] = span_recall(ranking, index.names, item.spans, RECALL_K)
+        per_item.append((item, metrics, top1))
+
+    names = [
+        *(f"hit@{k}" for k in spec.k_values),
+        f"mrr@{MRR_K}",
+        f"ndcg@{NDCG_K}",
+        f"recall@{RECALL_K}",
+    ]
+    result.metrics = {n: mean([m[n] for _, m, _ in per_item]) for n in names}
+    grouped: dict[str, list[dict[str, float]]] = defaultdict(list)
+    for item, metrics, _ in per_item:
+        grouped[item.group].append(metrics)
+    result.per_group = {
+        group: {"items": float(len(rows)), **{n: mean([m[n] for m in rows]) for n in names}}
+        for group, rows in sorted(grouped.items())
+    }
+    result.latency_ms = {
+        "p50": percentile(latencies, 50),
+        "p95": percentile(latencies, 95),
+        "mean": mean(latencies),
+    }
+    result.chunks = {"count": index.count, "avg_chars": index.avg_chars}
+    result.cost = _estimate_cost(config, corpus_chars)
+    result.unanswerable = {
+        "count": len(top1_unanswerable),
+        "top1_score_mean": mean(top1_unanswerable) if top1_unanswerable else None,
+        "top1_score_max": max(top1_unanswerable) if top1_unanswerable else None,
+        "answerable_top1_score_mean": mean(top1_answerable) if top1_answerable else None,
+    }
+    result.quality = {
+        "answerable_items": len(per_item),
+        "unreachable_items": sum(1 for i, _, _ in per_item if relevant_chunks[i.id] == 0),
+        "degraded_queries": degraded,
+        "failed_queries": failed,
+    }
+    return result
+
+
+def _failed_cell(config: SweepConfig, error: str) -> ConfigResult:
+    return ConfigResult(
+        id=config.config_id,
+        label=config.label,
+        chunker=config.chunker.model_dump(mode="json"),
+        embedding_model=config.embedding_model,
+        retriever=config.retriever.model_dump(mode="json"),
+        reranker=config.reranker.model_dump(mode="json"),
+        status="failed",
+        error=error,
+    )
+
+
+async def run_sweep(
+    spec: SweepSpec,
+    docs: Sequence[CorpusDoc],
+    items: Sequence[GoldenItem],
+    *,
+    settings: Settings | None = None,
+    llm: LLM | None = None,
+    cache: EmbeddingCache | None = None,
+    progress: Progress | None = None,
+) -> SweepRun:
+    """Run every cell of `spec`. `items` must be resolved (`prepare_items`).
+
+    `llm` defaults to the offline `FakeLLM`, so a sweep is deterministic and free unless the
+    caller passes a real model; the run records which one was used.
+    """
+    cfg = settings or get_settings()
+    model_llm: LLM = llm or FakeLLM()
+    embedding_cache = cache or EmbeddingCache()
+    selected, resolved = prepare_items(spec, docs, items)
+    corpus_chars = sum(len(d.text) for d in selected)
+    total = spec.size
+    done = 0
+    results: list[ConfigResult] = []
+    providers: dict[str, Any] = {
+        "embedding": {},
+        "llm": {"provider": model_llm.provider, "model": model_llm.default_model},
+    }
+
+    def tick(label: str, count: int = 1) -> None:
+        nonlocal done
+        done += count
+        if progress is not None:
+            progress(SweepProgress(done, total, label))
+
+    embedders: dict[str, Embedder | str] = {}
+    for model in spec.embedding_models:
+        try:
+            embedders[model] = get_embedder(model, cfg)
+            providers["embedding"][model] = embedders[model].provider  # type: ignore[union-attr]
+        except AppError as exc:
+            embedders[model] = f"embedding model unavailable: {exc.message}"
+            providers["embedding"][model] = None
+
+    query_vectors: dict[str, dict[str, list[float]]] = {}
+    for model, embedder in embedders.items():
+        if isinstance(embedder, str):
+            continue
+        query_vectors[model] = {
+            item.id: await embedding_cache.embed_query(embedder, item.question) for item in resolved
+        }
+
+    cells_per_index = len(spec.retrievers) * len(spec.rerankers)
+    configs = list(spec.configs())
+    for start in range(0, len(configs), cells_per_index):
+        group = configs[start : start + cells_per_index]
+        head = group[0]
+        embedder_or_error = embedders[head.embedding_model]
+        if isinstance(embedder_or_error, str):
+            results.extend(_failed_cell(c, embedder_or_error) for c in group)
+            tick(head.label, len(group))
+            continue
+        try:
+            chunks = await _chunk_corpus(selected, head.chunker, embedder_or_error, model_llm)
+            index = await _build_index(spec, selected, chunks, embedder_or_error, embedding_cache)
+        except (SweepError, ProviderError, AppError, ValueError) as exc:
+            error = f"{type(exc).__name__}: {getattr(exc, 'message', str(exc))}"
+            results.extend(_failed_cell(c, error) for c in group)
+            tick(head.label, len(group))
+            continue
+        relevant = {
+            i.id: sum(1 for r in index.ranges if is_relevant(r, i.spans))
+            for i in resolved
+            if i.answerable
+        }
+        for config in group:
+            results.append(
+                await _run_cell(
+                    spec,
+                    config,
+                    index,
+                    resolved,
+                    query_vectors[config.embedding_model],
+                    embedder_or_error,
+                    model_llm,
+                    cfg,
+                    corpus_chars,
+                    relevant,
+                )
+            )
+            tick(config.label)
+    embedding_cache.save()
+    return SweepRun(
+        spec=spec,
+        configs=results,
+        documents=[d.name for d in selected],
+        corpus_chars=corpus_chars,
+        golden_counts=golden_counts(resolved),
+        providers=providers,
+        cache_hits=embedding_cache.hits,
+        cache_misses=embedding_cache.misses,
+    )

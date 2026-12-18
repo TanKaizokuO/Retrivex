@@ -1,0 +1,22 @@
+{
+  "name": "default",
+  "chunkers": [
+    {"method": "fixed", "chunk_size": 512, "overlap": 50},
+    {"method": "recursive", "chunk_size": 512, "overlap": 50},
+    {"method": "recursive", "chunk_size": 1024, "overlap": 100},
+    {"method": "sentence", "chunk_size": 512, "overlap": 50},
+    {"method": "heading_based", "chunk_size": 1024, "overlap": 100},
+    {"method": "semantic", "chunk_size": 512, "overlap": 50}
+  ],
+  "embedding_models": ["retrivex-hash-384"],
+  "retrievers": [
+    {"name": "semantic"},
+    {"name": "keyword"},
+    {"name": "hybrid", "params": {"alpha": 0.7}},
+    {"name": "mmr", "params": {"mmr_lambda": 0.5}}
+  ],
+  "rerankers": ["none", "bm25", "llm_pointwise"],
+  "k_values": [1, 3, 5, 10],
+  "groups": null,
+  "seed": 42
+}
