@@ -1,0 +1,266 @@
+"""Golden set: load, resolve evidence quotes to character spans, decide chunk relevance (D20).
+
+A golden item names the document and quotes the evidence verbatim. The quotes are resolved to
+`spans` in the **extracted** text of that document (the text every chunker works on), with
+whitespace-normalised matching and an offset map, so a quote that wraps over lines or pages still
+resolves. Relevance is span based, so chunkers with different boundaries compare fairly:
+
+    a chunk is relevant when its overlap with any span is at least 50% of that span's length
+
+(`RELEVANCE_THRESHOLD`; documented in docs/decisions.md D20). An item with no evidence (an
+unanswerable question) has no spans and no chunk is relevant to it. The labels in
+`samples/golden/acme.jsonl` are agent-curated, not human labels; reports say so.
+"""
+
+import json
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+MIN_EVIDENCE_CHARS = 25
+RELEVANCE_THRESHOLD = 0.5
+MANIFEST_NAME = "manifest.json"
+
+Source = Literal["curated", "synthetic"]
+
+
+class GoldenError(ValueError):
+    """A golden file or item that cannot be used; the message names the item, never its text."""
+
+
+class Span(BaseModel):
+    """A half-open character range `[start, end)` in the extracted text of `doc`."""
+
+    model_config = ConfigDict(frozen=True)
+
+    doc: str
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "Span":
+        if self.end <= self.start:
+            raise ValueError("span end must be greater than start")
+        return self
+
+    @property
+    def length(self) -> int:
+        return self.end - self.start
+
+
+class GoldenItem(BaseModel):
+    """One question with its expected answer and verbatim evidence quotes.
+
+    `doc` is the document's filename (None for an unanswerable question). `kind` is a free tag
+    (lookup, multi_sentence, table, code, cross_section, unanswerable). `spans` is filled by
+    `resolve_item` and is empty until then.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=100)
+    group: str = Field(min_length=1, max_length=50)
+    question: str = Field(min_length=1)
+    answer: str = ""
+    evidence: list[str] = Field(default_factory=list)
+    doc: str | None = None
+    source: Source = "curated"
+    kind: str | None = None
+    spans: list[Span] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self) -> "GoldenItem":
+        for quote in self.evidence:
+            if len(quote.strip()) < MIN_EVIDENCE_CHARS:
+                raise ValueError(f"evidence quotes need at least {MIN_EVIDENCE_CHARS} characters")
+        if self.evidence and not self.doc:
+            raise ValueError("an item with evidence must name its doc")
+        return self
+
+    @property
+    def answerable(self) -> bool:
+        return bool(self.evidence)
+
+
+# -- whitespace-normalised matching ------------------------------------------------------------
+
+
+def normalize_with_map(text: str) -> tuple[str, list[int]]:
+    """Collapse every whitespace run to one space and strip the ends.
+
+    Returns the normalised text and `offsets`, where `offsets[i]` is the index in `text` of the
+    character at index `i` of the normalised text.
+    """
+    chars: list[str] = []
+    offsets: list[int] = []
+    pending_space: int | None = None
+    for index, char in enumerate(text):
+        if char.isspace():
+            if chars and pending_space is None:
+                pending_space = index
+            continue
+        if pending_space is not None:
+            chars.append(" ")
+            offsets.append(pending_space)
+            pending_space = None
+        chars.append(char)
+        offsets.append(index)
+    return "".join(chars), offsets
+
+
+def resolve_quote(text: str, quote: str, *, doc: str = "") -> Span | None:
+    """The span of the first occurrence of `quote` in `text` (whitespace-normalised), or None."""
+    haystack, offsets = normalize_with_map(text)
+    needle, _ = normalize_with_map(quote)
+    if not needle:
+        return None
+    found = haystack.find(needle)
+    if found < 0:
+        return None
+    return Span(doc=doc, start=offsets[found], end=offsets[found + len(needle) - 1] + 1)
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """The outcome of resolving a set of items: the items with `spans`, and what did not match."""
+
+    items: list[GoldenItem]
+    unresolved: list[tuple[str, int]] = field(default_factory=list)  # (item id, quote index)
+
+    @property
+    def ok(self) -> bool:
+        return not self.unresolved
+
+
+def resolve_item(item: GoldenItem, texts: Mapping[str, str]) -> tuple[GoldenItem, list[int]]:
+    """`item` with `spans`, and the indexes of the quotes that were not found in its document."""
+    if not item.evidence:
+        return item.model_copy(update={"spans": []}), []
+    text = texts.get(item.doc or "")
+    spans: list[Span] = []
+    missing: list[int] = []
+    for index, quote in enumerate(item.evidence):
+        span = None if text is None else resolve_quote(text, quote, doc=item.doc or "")
+        if span is None:
+            missing.append(index)
+        else:
+            spans.append(span)
+    return item.model_copy(update={"spans": spans}), missing
+
+
+def resolve_items(items: Iterable[GoldenItem], texts: Mapping[str, str]) -> Resolution:
+    """Resolve every item against `texts` (filename -> extracted text); never raises."""
+    resolved: list[GoldenItem] = []
+    unresolved: list[tuple[str, int]] = []
+    for item in items:
+        done, missing = resolve_item(item, texts)
+        resolved.append(done)
+        unresolved.extend((item.id, index) for index in missing)
+    return Resolution(items=resolved, unresolved=unresolved)
+
+
+# -- relevance -----------------------------------------------------------
+
+
+class ChunkLike(Protocol):
+    """What `is_relevant` reads from a chunk: its document filename and character range."""
+
+    @property
+    def doc(self) -> str: ...
+    @property
+    def start_char(self) -> int: ...
+    @property
+    def end_char(self) -> int: ...
+
+
+@dataclass(frozen=True)
+class ChunkRange:
+    """A minimal `ChunkLike` for callers that only have offsets."""
+
+    doc: str
+    start_char: int
+    end_char: int
+
+
+def overlap(start: int, end: int, span: Span) -> int:
+    """Characters shared by `[start, end)` and `span`."""
+    return max(0, min(end, span.end) - max(start, span.start))
+
+
+def is_relevant(
+    chunk: ChunkLike, spans: Sequence[Span], threshold: float = RELEVANCE_THRESHOLD
+) -> bool:
+    """True when `chunk` overlaps some span of its own document by at least `threshold` of that
+    span's length. No spans (an unanswerable question) means nothing is relevant."""
+    return any(
+        span.doc == chunk.doc
+        and overlap(chunk.start_char, chunk.end_char, span) >= threshold * span.length
+        for span in spans
+    )
+
+
+# -- loading -----------------------------------------------------------
+
+
+def parse_jsonl(content: str, *, default_source: Source = "curated") -> list[GoldenItem]:
+    """Parse JSONL text into items. Blank lines are skipped; a bad line raises `GoldenError` that
+    names the line number and the invalid fields only. Ids must be unique."""
+    items: list[GoldenItem] = []
+    seen: set[str] = set()
+    for number, line in enumerate(content.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise GoldenError(f"line {number}: not valid JSON") from exc
+        if not isinstance(data, dict):
+            raise GoldenError(f"line {number}: expected a JSON object")
+        data.setdefault("source", default_source)
+        try:
+            item = GoldenItem.model_validate(data)
+        except ValidationError as exc:
+            fields = ", ".join(
+                sorted({".".join(str(p) for p in e["loc"]) or "item" for e in exc.errors()})
+            )
+            raise GoldenError(f"line {number}: invalid item ({fields})") from exc
+        if item.id in seen:
+            raise GoldenError(f"line {number}: duplicate id {item.id!r}")
+        seen.add(item.id)
+        items.append(item)
+    return items
+
+
+def load_golden(path: Path) -> list[GoldenItem]:
+    """Read a golden JSONL file (UTF-8)."""
+    return parse_jsonl(path.read_text(encoding="utf-8"))
+
+
+def dump_jsonl(items: Iterable[GoldenItem]) -> str:
+    """JSONL for `items` without the derived `spans`."""
+    return "".join(
+        json.dumps(item.model_dump(mode="json", exclude={"spans"}), ensure_ascii=False) + "\n"
+        for item in items
+    )
+
+
+def load_corpus_texts(corpus_dir: Path) -> dict[str, str]:
+    """Extracted text of every document in the corpus manifest (filename -> text)."""
+    from retrivex.ingest.extraction import extract_file
+    from retrivex.ingest.validation import detect_file_type
+
+    manifest = json.loads((corpus_dir / MANIFEST_NAME).read_text(encoding="utf-8"))
+    texts: dict[str, str] = {}
+    for entry in manifest["documents"]:
+        name = str(entry["file"])
+        texts[name] = extract_file(corpus_dir / name, detect_file_type(name), name).text
+    return texts
+
+
+def corpus_groups(corpus_dir: Path) -> dict[str, str]:
+    """Filename -> group, from the corpus manifest."""
+    manifest = json.loads((corpus_dir / MANIFEST_NAME).read_text(encoding="utf-8"))
+    return {str(entry["file"]): str(entry["group"]) for entry in manifest["documents"]}

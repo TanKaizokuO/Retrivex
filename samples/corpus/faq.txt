@@ -1,0 +1,31 @@
+ACME VECTOR STORE - FREQUENTLY ASKED QUESTIONS
+
+Q: How do I reset my API key?
+A: Open the dashboard, choose Settings and then API keys, and press Rotate. The old key stays valid for 24 hours so that you can update your services without downtime. After 24 hours the old key stops working.
+
+Q: Why does my search return fewer results than the limit I asked for?
+A: A collection with fewer points than the limit can only return the points it has. If you use a filter, only points that match the filter are counted. Check the point count of the collection and the filter before you contact support.
+
+Q: Can I change the dimension of a collection?
+A: No. The dimension is fixed when the collection is created. To use a different embedding model, create a new collection with the new dimension and copy your documents into it.
+
+Q: How long are snapshots kept?
+A: Snapshots are kept for 7 days by default. You can change this with the server option --snapshot-retention. Snapshots of deleted collections are removed together with the collection.
+
+Q: Does Acme Vector Store log my queries?
+A: The server logs the request time, the status code and the duration. It never writes the text or the vector of a query to its logs.
+
+Q: What happens when I send more than 600 requests per minute?
+A: The API answers with status 429 and a Retry-After header. Wait for the number of seconds in that header and try again. Clients that use the retry helper in our Python package do this automatically.
+
+Q: How can I make ingestion faster?
+A: Send batches close to the 500 point limit, lower ef_construction to 100, and create the collection before you start the upload. Avoid sending the same point twice in one batch.
+
+Q: Which support plan includes a named engineer?
+A: Only the Enterprise plan includes a named support engineer. The Team plan has e-mail support with a first answer within one business day, and the Free plan relies on the community forum.
+
+Q: Where can I see how much storage I use?
+A: The dashboard shows storage per collection on the Usage page. The same numbers are available from the endpoint GET /v2/collections, which returns the point count of each collection.
+
+Q: How do I report a security problem?
+A: Write to security@acme.example with a description of the problem. We acknowledge every report within 2 business days and we do not take legal action against people who report problems in good faith.

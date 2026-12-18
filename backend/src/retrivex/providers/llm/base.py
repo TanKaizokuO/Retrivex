@@ -45,6 +45,7 @@ class LLMTask(StrEnum):
     JUDGE_CHUNKS = "judge_chunks"
     EXTRACT_CLAIMS = "extract_claims"
     VERIFY_CLAIM = "verify_claim"
+    SYNTH_QA = "synth_qa"
 
 
 @dataclass(frozen=True)

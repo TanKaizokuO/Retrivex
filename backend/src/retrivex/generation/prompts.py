@@ -55,7 +55,9 @@ CHUNK_JUDGE_SYSTEM = (
 CHUNK_JUDGE_CHUNK_TEMPLATE = '<chunk index="{index}" score="{score}">\n{text}\n</chunk>'
 CHUNK_JUDGE_USER_TEMPLATE = "<query>\n{query}\n</query>\n\nChunks:\n{chunks}\n\nGrade the chunks."
 
-_TAG_RE = re.compile(r"<(/?)(question|answer|context|query|chunk|text|claim)\b", re.IGNORECASE)
+_TAG_RE = re.compile(
+    r"<(/?)(question|answer|context|query|chunk|text|claim|passage)\b", re.IGNORECASE
+)
 
 
 def neutralize(text: str) -> str:

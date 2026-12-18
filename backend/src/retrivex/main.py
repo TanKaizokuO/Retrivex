@@ -10,6 +10,7 @@ from retrivex import __version__
 from retrivex.api import (
     chunks,
     cost,
+    datasets,
     documents,
     embeddings,
     evaluate,
@@ -29,6 +30,7 @@ from retrivex.jobs.worker import Worker
 from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging
 from retrivex.ratelimit import SlidingWindowLimiter
 from retrivex.services import chunking_service as _chunking_service  # noqa: F401  registers project.chunk
+from retrivex.services import dataset_service as _dataset_service  # noqa: F401  registers dataset.synthesize
 
 API_PREFIX = "/api/v1"
 
@@ -92,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(rerank.router)
     api.include_router(evaluate.router)
     api.include_router(cost.router)
+    api.include_router(datasets.router)
     app.include_router(api)
 
     @app.get("/", include_in_schema=False)

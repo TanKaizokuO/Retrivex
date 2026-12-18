@@ -1,0 +1,16 @@
+{
+  "name": "Acme sample corpus",
+  "description": "Original documents written for Retrivex (no copied text). Used by the demo, the golden set and the benchmark.",
+  "groups": ["technical", "code", "policy", "support"],
+  "documents": [
+    {"file": "acme_vector_store_guide.md", "group": "technical", "title": "Acme Vector Store user guide", "format": "markdown"},
+    {"file": "acme_api_reference.md", "group": "technical", "title": "Acme Vector Store API reference", "format": "markdown"},
+    {"file": "retry_utils.py", "group": "code", "title": "Retry helpers", "format": "python"},
+    {"file": "rate_limiter.ts", "group": "code", "title": "Sliding-window rate limiter", "format": "typescript"},
+    {"file": "data_retention_policy.txt", "group": "policy", "title": "Data Retention Policy", "format": "text"},
+    {"file": "onboarding_handbook.docx", "group": "policy", "title": "Onboarding handbook", "format": "docx"},
+    {"file": "faq.txt", "group": "support", "title": "Frequently asked questions", "format": "text"},
+    {"file": "release_notes.md", "group": "support", "title": "Release notes", "format": "markdown"},
+    {"file": "incident_report.pdf", "group": "support", "title": "Incident report IR-2026-031", "format": "pdf"}
+  ]
+}

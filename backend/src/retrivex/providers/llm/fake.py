@@ -14,6 +14,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from retrivex.bench.prompts import parse_synth_prompt
+from retrivex.bench.synth import fake_reply
 from retrivex.evaluation.prompts import parse_extract_claims_prompt, parse_verify_claim_prompt
 from retrivex.generation.prompts import (
     parse_answer_prompt as parse_generation_prompt,
@@ -223,6 +225,14 @@ def _verify_claim(messages: list[Message]) -> str:
         return "no"
     share = len(wanted & _tokens(" ".join(passages))) / len(wanted)
     return "yes" if share >= CLAIM_SUPPORT_THRESHOLD else "no"
+
+
+@fake_handler(LLMTask.SYNTH_QA)
+def _synth_qa(messages: list[Message]) -> str:
+    """The offline generator's best sentences of the passage as a JSON array of pairs."""
+    users = [m.content for m in messages if m.role == "user"]
+    passage, count = parse_synth_prompt(users[-1] if users else "")
+    return json.dumps(fake_reply(passage, count))
 
 
 CONTEXT_MAX_CHARS = 400  # about 100 tokens

@@ -7,6 +7,7 @@ that the offline `fake` model can read them without parsing the document body.
 
 import re
 
+from retrivex.bench.prompts import BENCH_PROMPTS
 from retrivex.chunking.context_text import deterministic_context, one_line
 from retrivex.evaluation.prompts import EVALUATION_PROMPTS
 from retrivex.generation.prompts import GENERATION_PROMPTS
@@ -190,6 +191,7 @@ PROMPTS: dict[str, str] = {
     "rerank_listwise.passage_template": RERANK_LISTWISE_PASSAGE_TEMPLATE,
     **GENERATION_PROMPTS,
     **EVALUATION_PROMPTS,
+    **BENCH_PROMPTS,
 }
 
 
