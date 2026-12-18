@@ -42,6 +42,8 @@ class LLMTask(StrEnum):
     RERANK_LISTWISE = "rerank_listwise"
     JUDGE_ANSWER = "judge_answer"
     JUDGE_CHUNKS = "judge_chunks"
+    EXTRACT_CLAIMS = "extract_claims"
+    VERIFY_CLAIM = "verify_claim"
 
 
 @dataclass(frozen=True)

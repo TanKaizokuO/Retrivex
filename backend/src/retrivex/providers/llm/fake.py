@@ -14,6 +14,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from retrivex.evaluation.prompts import parse_extract_claims_prompt, parse_verify_claim_prompt
 from retrivex.generation.prompts import (
     parse_answer_prompt as parse_generation_prompt,
 )
@@ -199,6 +200,29 @@ def _judge_chunks(messages: list[Message]) -> str:
             "feedback": "Offline overlap grading (fake model): query terms found in each chunk.",
         }
     )
+
+
+CLAIM_SUPPORT_THRESHOLD = 0.5
+
+
+@fake_handler(LLMTask.EXTRACT_CLAIMS)
+def _extract_claims(messages: list[Message]) -> str:
+    """The text split into sentences, as a JSON array (offline stand-in for claim extraction)."""
+    users = [m.content for m in messages if m.role == "user"]
+    text = parse_extract_claims_prompt(users[-1] if users else "")
+    return json.dumps([s.strip() for s in _SENTENCE_RE.split(text) if s.strip()])
+
+
+@fake_handler(LLMTask.VERIFY_CLAIM)
+def _verify_claim(messages: list[Message]) -> str:
+    """`yes` when at least half of the claim's content words appear in the context."""
+    users = [m.content for m in messages if m.role == "user"]
+    claim, passages = parse_verify_claim_prompt(users[-1] if users else "")
+    wanted = _tokens(claim)
+    if not wanted:
+        return "no"
+    share = len(wanted & _tokens(" ".join(passages))) / len(wanted)
+    return "yes" if share >= CLAIM_SUPPORT_THRESHOLD else "no"
 
 
 CONTEXT_MAX_CHARS = 400  # about 100 tokens
