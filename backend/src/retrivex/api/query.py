@@ -9,7 +9,7 @@ from retrivex.config import Settings
 from retrivex.db.models.project import Project
 from retrivex.providers.llm.base import LLM
 from retrivex.ratelimit import limit_model_calls
-from retrivex.retrieval.base import AugmentationResult, RetrievalFilters, RetrievedChunk
+from retrivex.retrieval.base import AugmentationResult, RetrievedChunk
 from retrivex.schemas.pipeline_test import (
     AnswerOut,
     ChunkJudgeOut,
@@ -26,7 +26,6 @@ from retrivex.schemas.query import (
     EmbeddingUsedOut,
     EnrichedQueryOut,
     IndexStats,
-    QueryFilters,
     QueryMetrics,
     QueryOut,
     QueryRequest,
@@ -37,23 +36,10 @@ from retrivex.schemas.query import (
     TraceOut,
 )
 from retrivex.services import pipeline_test, query_service
-from retrivex.services.pipeline_test import GenerationParams, PipelineOutcome, PipelineParams
+from retrivex.services.pipeline_test import PipelineOutcome
 from retrivex.services.query_service import QueryOutcome, QueryParams, RerankParams
 
 router = APIRouter(tags=["query"], dependencies=[Depends(current_user)])
-
-
-def _filters(filters: QueryFilters | None) -> RetrievalFilters | None:
-    if filters is None:
-        return None
-    return RetrievalFilters(
-        document_ids=tuple(filters.document_ids) if filters.document_ids else None,
-        file_type=filters.file_type,
-        metadata=filters.metadata,
-        date_after=filters.date_after,
-        date_before=filters.date_before,
-        min_chunk_size=filters.min_chunk_size,
-    )
 
 
 def query_params(body: QueryRequest) -> QueryParams:
@@ -66,7 +52,7 @@ def query_params(body: QueryRequest) -> QueryParams:
         fetch_k=body.fetch_k,
         augmentation=body.augmentation,
         variants=body.variants,
-        filters=_filters(body.filters),
+        filters=pipeline_test.retrieval_filters(body.filters),
         embedding_model=body.embedding_model,
         children=tuple(body.children) if body.children else None,
         window=body.window,
@@ -238,41 +224,6 @@ async def query_project_enriched(
 # --- pipeline test and chunk judge (F-QRY-03, F-EVL-11, F-PRJ-05) ---------------------------------
 
 
-def _pipeline_params(body: PipelineTestRequest) -> PipelineParams:
-    cfg = body.config
-    r, rr, g = cfg.retrieval, cfg.rerank, cfg.generation
-    rerank = (
-        RerankParams(method=rr.method, model=rr.model, parameters=rr.parameters, top_k=rr.top_k)
-        if rr.method
-        else None
-    )
-    query = QueryParams(
-        query=body.query,
-        method=r.method,
-        top_k=pipeline_test.default_top_k(r.top_k, rr.top_k if rerank else None),
-        alpha=r.alpha,
-        mmr_lambda=r.mmr_lambda,
-        fetch_k=r.fetch_k,
-        augmentation=r.augmentation,
-        variants=r.variants,
-        filters=_filters(r.filters),
-        embedding_model=r.embedding_model,
-        children=tuple(r.children) if r.children else None,
-        window=r.window,
-        parent_size=r.parent_size,
-        rrf_k=r.rrf_k,
-        rerank=rerank,
-    )
-    generation = GenerationParams(
-        model=g.model,
-        temperature=g.temperature,
-        max_tokens=g.max_tokens,
-        context_chunks=g.context_chunks,
-        context_chars=g.context_chars,
-    )
-    return PipelineParams(query=query, generation=generation, judge=cfg.judge)
-
-
 def _pipeline_out(outcome: PipelineOutcome) -> PipelineTestOut:
     q = outcome.query
     ans, jd = outcome.answer, outcome.judge
@@ -374,7 +325,11 @@ async def pipeline_test_project(
     settings: Settings = request.app.state.settings
     llm: LLM | None = getattr(request.app.state, "llm", None)
     outcome = await pipeline_test.run_pipeline_test(
-        session, settings, project, _pipeline_params(body), llm=llm
+        session,
+        settings,
+        project,
+        pipeline_test.params_from_config(body.query, body.config),
+        llm=llm,
     )
     return _pipeline_out(outcome)
 

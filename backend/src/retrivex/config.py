@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://retrivex:retrivex@localhost:54329/retrivex"
     test_database_url: str | None = None
     upload_dir: str = "./uploads"
+    bench_results_dir: str | None = None  # default: <repo>/bench/results/default
     max_upload_size_mb: int = Field(default=100, gt=0)
     zip_max_total_mb: int = Field(default=500, gt=0)
     zip_max_entries: int = Field(default=1000, gt=0)
@@ -70,7 +71,9 @@ class Settings(BaseSettings):
             return [item.strip() for item in text.split(",") if item.strip()]
         return value
 
-    @field_validator("llm_base_url", "llm_api_key", "test_database_url", mode="before")
+    @field_validator(
+        "llm_base_url", "llm_api_key", "test_database_url", "bench_results_dir", mode="before"
+    )
     @classmethod
     def _empty_to_none(cls, value: object) -> object:
         """`.env.example` leaves optional values empty; treat them as unset."""

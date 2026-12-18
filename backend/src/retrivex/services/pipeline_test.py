@@ -23,9 +23,16 @@ from retrivex.generation.answer import AnswerResult, generate_answer
 from retrivex.generation.judge import ChunkJudgement, JudgeResult, judge_answer, judge_chunks
 from retrivex.providers.errors import ProviderError
 from retrivex.providers.llm.base import LLM, get_llm
-from retrivex.retrieval.base import RetrievedChunk
+from retrivex.retrieval.base import RetrievalFilters, RetrievedChunk
+from retrivex.schemas.pipeline_test import (
+    PipelineConfig,
+    PipelineGeneration,
+    PipelineRerank,
+    PipelineRetrieval,
+)
+from retrivex.schemas.query import QueryFilters
 from retrivex.services import query_service
-from retrivex.services.query_service import QueryOutcome, QueryParams
+from retrivex.services.query_service import QueryOutcome, QueryParams, RerankParams
 
 MAX_JUDGE_CHUNKS = 20
 CANDIDATES_FOR_RERANK = 20  # default retrieval depth when a reranker will pick from it
@@ -68,6 +75,67 @@ def default_top_k(requested: int | None, rerank_top_k: int | None) -> int:
     if rerank_top_k is None:
         return 5
     return max(CANDIDATES_FOR_RERANK, rerank_top_k)
+
+
+def retrieval_filters(filters: QueryFilters | None) -> RetrievalFilters | None:
+    if filters is None:
+        return None
+    return RetrievalFilters(
+        document_ids=tuple(filters.document_ids) if filters.document_ids else None,
+        file_type=filters.file_type,
+        metadata=filters.metadata,
+        date_after=filters.date_after,
+        date_before=filters.date_before,
+        min_chunk_size=filters.min_chunk_size,
+    )
+
+
+def query_params_from_config(
+    query: str, retrieval: PipelineRetrieval, rr: PipelineRerank
+) -> QueryParams:
+    """The retrieval (and rerank) parameters for one question."""
+    r = retrieval
+    rerank = (
+        RerankParams(method=rr.method, model=rr.model, parameters=rr.parameters, top_k=rr.top_k)
+        if rr.method
+        else None
+    )
+    return QueryParams(
+        query=query,
+        method=r.method,
+        top_k=default_top_k(r.top_k, rr.top_k if rerank else None),
+        alpha=r.alpha,
+        mmr_lambda=r.mmr_lambda,
+        fetch_k=r.fetch_k,
+        augmentation=r.augmentation,
+        variants=r.variants,
+        filters=retrieval_filters(r.filters),
+        embedding_model=r.embedding_model,
+        children=tuple(r.children) if r.children else None,
+        window=r.window,
+        parent_size=r.parent_size,
+        rrf_k=r.rrf_k,
+        rerank=rerank,
+    )
+
+
+def generation_params(g: PipelineGeneration) -> GenerationParams:
+    return GenerationParams(
+        model=g.model,
+        temperature=g.temperature,
+        max_tokens=g.max_tokens,
+        context_chunks=g.context_chunks,
+        context_chars=g.context_chars,
+    )
+
+
+def params_from_config(query: str, cfg: PipelineConfig) -> PipelineParams:
+    """The service parameters for one question under a pipeline config."""
+    return PipelineParams(
+        query=query_params_from_config(query, cfg.retrieval, cfg.rerank),
+        generation=generation_params(cfg.generation),
+        judge=cfg.judge,
+    )
 
 
 async def run_pipeline_test(

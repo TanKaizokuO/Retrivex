@@ -8,12 +8,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from retrivex import __version__
 from retrivex.api import (
+    bench,
     chunks,
     cost,
     datasets,
     documents,
     embeddings,
     evaluate,
+    evaluations,
     health,
     preview,
     projects,
@@ -31,6 +33,7 @@ from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, config
 from retrivex.ratelimit import SlidingWindowLimiter
 from retrivex.services import chunking_service as _chunking_service  # noqa: F401  registers project.chunk
 from retrivex.services import dataset_service as _dataset_service  # noqa: F401  registers dataset.synthesize
+from retrivex.services import evaluation_runs as _evaluation_runs  # noqa: F401  registers evaluation.run, benchmark.run
 
 API_PREFIX = "/api/v1"
 
@@ -95,6 +98,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(evaluate.router)
     api.include_router(cost.router)
     api.include_router(datasets.router)
+    api.include_router(evaluations.router)
+    api.include_router(bench.router)
+    api.include_router(bench.authed)
     app.include_router(api)
 
     @app.get("/", include_in_schema=False)

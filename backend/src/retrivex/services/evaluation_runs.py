@@ -1,0 +1,705 @@
+"""Stored evaluation runs (F-EVL-09) and benchmark runs (X-BEN-03): records, jobs and runners.
+
+`evaluation.run` scores one pipeline config (and optionally a comparison config on the same items)
+against a dataset: every item goes through the query service on the Postgres backend (optionally
+generation and the answer judge), is scored by `evaluation.runner` (span-based relevance, the same
+item metrics as the sweep) and stored as an `EvaluationResult`. `benchmark.run` runs
+`bench.sweep.run_sweep` over the project's ready documents and stores the results document.
+
+A request that cannot run at all (unknown method, unavailable reranker or model) fails the whole
+evaluation with that error; a provider failure on one item is recorded on that item and the run
+continues. Nothing here logs questions, answers or chunk text.
+"""
+
+import asyncio
+import logging
+import time
+import uuid
+from concurrent.futures import Future
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+import anyio.to_thread
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from retrivex.bench import report
+from retrivex.bench.config import RerankerSpec, RetrieverSpec, SweepError, SweepSpec
+from retrivex.bench.golden import ChunkRange, CorpusDoc, GoldenItem, is_relevant, resolve_items
+from retrivex.bench.sweep import EmbeddingCache, SweepProgress, prepare_items, run_sweep
+from retrivex.chunking.base import ChunkConfig
+from retrivex.db.models.chunk import Chunk
+from retrivex.db.models.dataset import TestDataset
+from retrivex.db.models.document import Document
+from retrivex.db.models.evaluation import Evaluation, EvaluationResult
+from retrivex.db.models.job import TERMINAL_STATUSES, Job
+from retrivex.db.models.project import Project
+from retrivex.db.models.user import User
+from retrivex.errors import AppError, ErrorCode
+from retrivex.evaluation import runner
+from retrivex.evaluation.schemas import MetricResult
+from retrivex.jobs import queue
+from retrivex.jobs.worker import JobCancelledError, JobContext, register
+from retrivex.providers.errors import ProviderError
+from retrivex.providers.llm.base import get_llm
+from retrivex.rerank.base import RerankerError
+from retrivex.retrieval.base import RetrievalError
+from retrivex.schemas.evaluate import ContextChunk, EvaluateItem
+from retrivex.schemas.evaluations import BenchmarkCreate, EvaluationConfig, EvaluationCreate
+from retrivex.schemas.pipeline_test import PipelineConfig
+from retrivex.services import evaluation_service, pipeline_test, query_service
+from retrivex.services.dataset_service import project_texts, stored_items
+from retrivex.services.evaluation_service import Tools
+
+logger = logging.getLogger(__name__)
+
+EVALUATION_KIND = "evaluation.run"
+BENCHMARK_KIND = "benchmark.run"
+MAX_ERROR_CHARS = 2000
+ANSWER_METRICS = ("faithfulness", "answer_relevancy")
+DEFAULT_SWEEP_NAME = "project-default"
+
+
+def default_sweep() -> SweepSpec:
+    """The sweep run when a benchmark request names none: one chunker, three retrievers."""
+    return SweepSpec(
+        name=DEFAULT_SWEEP_NAME,
+        chunkers=[ChunkConfig(method="recursive", chunk_size=512, overlap=50)],
+        retrievers=[RetrieverSpec(name=n) for n in ("semantic", "keyword", "hybrid")],
+        rerankers=[RerankerSpec()],
+    )
+
+
+def _describe(exc: BaseException) -> str:
+    message = getattr(exc, "message", None) or str(exc)
+    return f"{type(exc).__name__}: {message}"[:MAX_ERROR_CHARS]
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+# -- creating runs ------------------------------------------------------------------------------
+
+
+async def _check_dataset(session: AsyncSession, project: Project, dataset: TestDataset) -> None:
+    if dataset.project_id is not None and dataset.project_id != project.id:
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            "The dataset belongs to another project",
+            details={"reason": "dataset_project_mismatch"},
+        )
+    if not dataset.items:
+        raise AppError(
+            ErrorCode.BAD_REQUEST, "The dataset has no items", details={"reason": "empty_dataset"}
+        )
+
+
+async def _check_project_ready(session: AsyncSession, project: Project) -> None:
+    chunks = (
+        await session.execute(
+            select(func.count()).select_from(Chunk).where(Chunk.project_id == project.id)
+        )
+    ).scalar_one()
+    if not chunks:
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            "The project has no chunks: chunk and embed its documents first",
+            details={"reason": "no_chunks"},
+        )
+
+
+async def _create_run(
+    session: AsyncSession,
+    user: User,
+    run: Evaluation,
+    kind: str,
+    total: int,
+) -> Evaluation:
+    """Persist `run` and its job in one transaction (the job id is stored on the row)."""
+    session.add(run)
+    await session.flush()
+    job = await queue.enqueue(
+        session,
+        owner_id=user.id,
+        kind=kind,
+        payload={"evaluation_id": str(run.id)},
+        max_attempts=1,
+        commit=False,
+    )
+    run.job_id = job.id
+    run.total_queries = total
+    await session.commit()
+    return run
+
+
+async def enqueue_evaluation(
+    session: AsyncSession,
+    user: User,
+    project: Project,
+    dataset: TestDataset,
+    body: EvaluationCreate,
+) -> Evaluation:
+    """Create a `pending` evaluation and queue `evaluation.run`. 400 when the dataset is empty or
+    belongs to another project, or the project has no chunks."""
+    await _check_dataset(session, project, dataset)
+    await _check_project_ready(session, project)
+    sides = 2 if body.comparison_config is not None else 1
+    run = Evaluation(
+        owner_id=user.id,
+        project_id=project.id,
+        dataset_id=dataset.id,
+        name=body.name,
+        kind="evaluation",
+        status="pending",
+        config=body.config.model_dump(mode="json"),
+        comparison_config=(
+            body.comparison_config.model_dump(mode="json") if body.comparison_config else None
+        ),
+    )
+    return await _create_run(session, user, run, EVALUATION_KIND, len(dataset.items) * sides)
+
+
+async def enqueue_benchmark(
+    session: AsyncSession,
+    user: User,
+    project: Project,
+    dataset: TestDataset,
+    body: BenchmarkCreate,
+) -> Evaluation:
+    """Create a `pending` benchmark and queue `benchmark.run`. The dataset's evidence is resolved
+    against the project's documents here, so a golden set that does not fit is a 400, not a failed
+    run."""
+    await _check_dataset(session, project, dataset)
+    spec = body.sweep or default_sweep()
+    docs = await _corpus_docs(session, project.id)
+    if not docs:
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            "The project has no ready documents",
+            details={"reason": "no_documents"},
+        )
+    try:
+        prepare_items(spec, docs, stored_items(dataset))
+    except SweepError as exc:
+        raise AppError(
+            ErrorCode.BAD_REQUEST, str(exc), details={"reason": "dataset_does_not_fit"}
+        ) from exc
+    run = Evaluation(
+        owner_id=user.id,
+        project_id=project.id,
+        dataset_id=dataset.id,
+        name=body.name,
+        kind="benchmark",
+        status="pending",
+        config={"sweep": spec.model_dump(mode="json")},
+    )
+    return await _create_run(session, user, run, BENCHMARK_KIND, spec.size)
+
+
+async def delete_run(session: AsyncSession, run: Evaluation) -> None:
+    """Delete the run and its results; an active job of the run is cancelled first."""
+    if run.job_id is not None:
+        job = await session.get(Job, run.job_id)
+        if job is not None and job.status not in TERMINAL_STATUSES:
+            await queue.cancel(session, job)
+    await session.delete(run)
+    await session.commit()
+
+
+# -- shared helpers -----------------------------------------------------------------------------
+
+
+async def _mark_failed(ctx: JobContext, evaluation_id: uuid.UUID, error: str) -> None:
+    async with ctx.sessionmaker() as session:
+        run = await session.get(Evaluation, evaluation_id)
+        if run is not None and run.status in ("pending", "running"):
+            run.status = "failed"
+            run.error = error[:MAX_ERROR_CHARS]
+            run.completed_at = _now()
+            await session.commit()
+
+
+async def _corpus_docs(session: AsyncSession, project_id: uuid.UUID) -> list[CorpusDoc]:
+    """The project's ready documents with extracted text (first of any duplicate filename)."""
+    rows = (
+        await session.execute(
+            select(Document)
+            .where(
+                Document.project_id == project_id,
+                Document.status == "ready",
+                Document.extracted_text.is_not(None),
+            )
+            .order_by(Document.original_filename, Document.id)
+        )
+    ).scalars()
+    docs: dict[str, CorpusDoc] = {}
+    for doc in rows:
+        if doc.extracted_text and doc.original_filename not in docs:
+            docs[doc.original_filename] = CorpusDoc(
+                name=doc.original_filename,
+                group=doc.file_type,
+                title=doc.original_filename,
+                text=doc.extracted_text,
+                metadata=dict(doc.doc_metadata),
+            )
+    return list(docs.values())
+
+
+async def _load(
+    ctx: JobContext, session: AsyncSession, evaluation_id: uuid.UUID
+) -> tuple[Evaluation, Project, TestDataset] | None:
+    run = await session.get(Evaluation, evaluation_id)
+    if run is None:
+        return None
+    project = await session.get(Project, run.project_id)
+    dataset = await session.get(TestDataset, run.dataset_id) if run.dataset_id else None
+    if project is None or dataset is None:
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            "The project or the dataset of this run no longer exists",
+            details={"reason": "missing_input"},
+        )
+    return run, project, dataset
+
+
+# -- evaluation.run -----------------------------------------------------------------------------
+
+
+@register(EVALUATION_KIND)
+async def run_evaluation(ctx: JobContext) -> dict[str, Any] | None:
+    """Payload `{evaluation_id}`. Result: `{evaluation_id, status, completed_queries,
+    error_items}`. Any failure marks the evaluation `failed` with the reason before it propagates
+    (the job has one attempt)."""
+    evaluation_id = uuid.UUID(str(ctx.payload["evaluation_id"]))
+    try:
+        return await _run_evaluation(ctx, evaluation_id)
+    except JobCancelledError:
+        await _mark_failed(ctx, evaluation_id, "Cancelled")
+        raise
+    except Exception as exc:  # recorded on the evaluation, then the job fails with it
+        await _mark_failed(ctx, evaluation_id, _describe(exc))
+        raise
+
+
+def _answer_names(config: EvaluationConfig) -> list[str]:
+    return [*ANSWER_METRICS, "context_recall"] if config.generation is not None else []
+
+
+async def _relevant_counts(
+    session: AsyncSession, project_id: uuid.UUID, items: list[GoldenItem]
+) -> dict[str, int]:
+    """For each answerable item, how many chunks of the project's index satisfy it."""
+    names = {
+        row.id: row.original_filename
+        for row in await session.execute(
+            select(Document.id, Document.original_filename).where(Document.project_id == project_id)
+        )
+    }
+    ranges = [
+        ChunkRange(names.get(row.document_id, ""), row.start_char, row.end_char)
+        for row in await session.execute(
+            select(Chunk.document_id, Chunk.start_char, Chunk.end_char).where(
+                Chunk.project_id == project_id
+            )
+        )
+    ]
+    return {
+        item.id: sum(1 for r in ranges if is_relevant(r, item.spans))
+        for item in items
+        if item.answerable and item.spans
+    }
+
+
+def _answer_scores(
+    results: list[MetricResult],
+) -> tuple[dict[str, float], dict[str, str]]:
+    scores = {r.name: round(r.value, runner.SCORE_DIGITS) for r in results if r.value is not None}
+    problems = {r.name: f"{r.status}: {r.reason}" for r in results if r.status != "ok"}
+    return scores, problems
+
+
+async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str, Any] | None:
+    settings = ctx.settings
+    async with ctx.sessionmaker() as session:
+        loaded = await _load(ctx, session, evaluation_id)
+        if loaded is None:
+            return {"evaluation_id": str(evaluation_id), "status": "deleted"}
+        run, project, dataset = loaded
+        config = EvaluationConfig.model_validate(run.config)
+        sides: list[tuple[str, EvaluationConfig]] = [("primary", config)]
+        if run.comparison_config is not None:
+            sides.append(("comparison", EvaluationConfig.model_validate(run.comparison_config)))
+
+        golden = stored_items(dataset)
+        resolution = resolve_items(golden, await project_texts(session, project.id))
+        items = resolution.items
+        relevant = await _relevant_counts(session, project.id, items)
+
+        await session.execute(
+            delete(EvaluationResult).where(EvaluationResult.evaluation_id == run.id)
+        )
+        run.status = "running"
+        run.error = None
+        run.started_at = _now()
+        run.completed_at = None
+        run.progress = 0
+        run.completed_queries = 0
+        run.total_latency_ms = 0
+        run.total_cost_usd = Decimal(0)
+        run.total_queries = len(items) * len(sides)
+        await session.commit()
+        await ctx.set_progress(1, "Running")
+
+        # Model clients for the answer metrics are built first, so a model that is not configured
+        # fails the run before any item is spent.
+        tools: dict[str, Tools] = {}
+        for side, cfg in sides:
+            if cfg.generation is not None:
+                tools[side] = evaluation_service.build_tools(
+                    settings,
+                    _answer_names(cfg),
+                    model=cfg.generation.model,
+                    embedding_model=cfg.retrieval.embedding_model,
+                )
+
+        rows: dict[str, list[dict[str, float]]] = {side: [] for side, _ in sides}
+        errors: dict[str, int] = {side: 0 for side, _ in sides}
+        first_error: dict[str, str] = {}
+        unpriced = 0
+        unanswerable_top1: list[float] = []
+        total_cost = Decimal(0)
+        total_latency = 0
+        done = 0
+        total = run.total_queries
+
+        for side, cfg in sides:
+            for item in items:
+                await ctx.raise_if_cancelled()
+                started = time.perf_counter()
+                result = await _run_item(
+                    session, ctx, project, item, cfg, tools.get(side), relevant.get(item.id, 0)
+                )
+                latency = round((time.perf_counter() - started) * 1000)
+                row = result.to_row(run.id, side, item, latency)
+                session.add(row)
+                if result.error is not None:
+                    errors[side] += 1
+                    first_error.setdefault(side, result.error)
+                else:
+                    rows[side].append(row.scores)
+                    if side == "primary" and not item.answerable:
+                        unanswerable_top1.append(float(row.metrics.get("top1_score", 0.0)))
+                if result.cost_usd is None and result.error is None:
+                    unpriced += 1
+                total_cost += Decimal(str(result.cost_usd or 0))
+                total_latency += latency
+                done += 1
+                run.completed_queries = done
+                run.total_latency_ms = total_latency
+                run.total_cost_usd = total_cost
+                run.progress = min(99, int(100 * done / max(total, 1)))
+                await session.commit()
+                await ctx.set_progress(run.progress, f"{done}/{total}")
+
+        run.aggregate_scores = runner.aggregate(rows["primary"])
+        run.comparison_scores = (
+            runner.aggregate(rows["comparison"]) if "comparison" in rows else None
+        )
+        run.summary = {
+            "items": len(items),
+            "answerable": sum(1 for i in items if i.answerable),
+            "unanswerable": sum(1 for i in items if not i.answerable),
+            "unresolved_evidence": len(resolution.unresolved),
+            "error_items": dict(errors),
+            "unpriced_items": unpriced,
+            "unanswerable_top1_mean": (
+                round(sum(unanswerable_top1) / len(unanswerable_top1), runner.SCORE_DIGITS)
+                if unanswerable_top1
+                else None
+            ),
+            "label_sources": _label_sources(items),
+            "generation": {side: cfg.generation is not None for side, cfg in sides},
+        }
+        all_failed = errors["primary"] == len(items) or (
+            "comparison" in errors and errors["comparison"] == len(items)
+        )
+        run.completed_at = _now()
+        if all_failed:
+            side = "primary" if errors["primary"] == len(items) else "comparison"
+            run.status = "failed"
+            run.error = f"Every item failed on the {side} config: {first_error.get(side, '?')}"[
+                :MAX_ERROR_CHARS
+            ]
+        else:
+            run.status = "completed"
+            run.progress = 100
+        await session.commit()
+        logger.info(
+            "evaluation finished",
+            extra={"evaluation_id": str(run.id), "status": run.status, "items": len(items)},
+        )
+        if run.status == "failed":
+            raise AppError(ErrorCode.BAD_REQUEST, run.error or "Evaluation failed")
+        return {
+            "evaluation_id": str(run.id),
+            "status": run.status,
+            "completed_queries": run.completed_queries,
+            "error_items": dict(errors),
+        }
+
+
+def _label_sources(items: list[GoldenItem]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item.source] = counts.get(item.source, 0) + 1
+    return counts
+
+
+class _ItemRun:
+    """What one item produced, before it becomes a result row."""
+
+    def __init__(self) -> None:
+        self.error: str | None = None
+        self.query = ""
+        self.chunk_ids: list[str] = []
+        self.answer: str | None = None
+        self.score = runner.RetrievalScore()
+        self.answer_scores: dict[str, float] = {}
+        self.info: dict[str, Any] = {}
+        self.providers: dict[str, Any] = {}
+        self.cost_usd: float | None = None
+
+    def to_row(
+        self, evaluation_id: uuid.UUID, side: str, item: GoldenItem, latency_ms: int
+    ) -> EvaluationResult:
+        return EvaluationResult(
+            evaluation_id=evaluation_id,
+            side=side,
+            item_id=item.id,
+            status="ok" if self.error is None else "error",
+            error=self.error,
+            query=item.question,
+            expected_answer=item.answer or None,
+            retrieved_chunk_ids=self.chunk_ids,
+            relevant_ranks=self.score.relevant_ranks,
+            generated_answer=self.answer,
+            scores={**self.score.scores, **self.answer_scores},
+            metrics={**self.score.info, **self.info},
+            providers=self.providers,
+            latency_ms=latency_ms,
+            cost_usd=None if self.cost_usd is None else Decimal(str(round(self.cost_usd, 6))),
+        )
+
+
+async def _run_item(
+    session: AsyncSession,
+    ctx: JobContext,
+    project: Project,
+    item: GoldenItem,
+    cfg: EvaluationConfig,
+    tools: Tools | None,
+    relevant_in_index: int,
+) -> _ItemRun:
+    out = _ItemRun()
+    settings = ctx.settings
+    try:
+        if cfg.generation is not None:
+            params = pipeline_test.params_from_config(
+                item.question,
+                PipelineConfig(
+                    retrieval=cfg.retrieval,
+                    rerank=cfg.rerank,
+                    generation=cfg.generation,
+                    judge=cfg.judge,
+                ),
+            )
+            piped = await pipeline_test.run_pipeline_test(session, settings, project, params)
+            outcome = piped.query
+        else:
+            piped = None
+            outcome = await query_service.run_query(
+                session,
+                settings,
+                project,
+                pipeline_test.query_params_from_config(item.question, cfg.retrieval, cfg.rerank),
+            )
+    except ProviderError as exc:  # a call failed on this item; the run goes on
+        await session.rollback()
+        out.error = _describe(exc)
+        return out
+    except (RetrievalError, RerankerError, AppError):
+        await session.rollback()
+        raise  # the config cannot run: the evaluation fails with this error
+
+    ranking = outcome.chunks
+    out.chunk_ids = [str(c.chunk_id) for c in ranking]
+    out.score = runner.score_retrieval(item, ranking, outcome.filenames, relevant_in_index)
+    out.cost_usd = outcome.trace.cost_usd
+    out.providers = {"embedding": outcome.embedding_provider}
+    out.info["retrieval_status"] = outcome.result.status
+    if outcome.rerank is not None:
+        out.providers["rerank"] = outcome.rerank.provider
+    if piped is None or tools is None:
+        return out
+
+    out.answer = piped.answer.text if piped.answer.status == "ok" else None
+    out.providers["llm"] = piped.answer.provider
+    out.info["answer_status"] = piped.answer.status
+    if piped.answer.error:
+        out.info["answer_error"] = piped.answer.error
+    if piped.answer.status == "ok" and piped.context:
+        names = [*ANSWER_METRICS, *(["context_recall"] if item.answer.strip() else [])]
+        results = await evaluation_service.evaluate_item(
+            EvaluateItem(
+                question=item.question,
+                answer=piped.answer.text,
+                context_chunks=[ContextChunk(text=c.text) for c in piped.context],
+                ground_truth=item.answer or None,
+            ),
+            names,
+            tools,
+            len(piped.context),
+        )
+        out.answer_scores, problems = _answer_scores(results)
+        if problems:
+            out.info["answer_metric_problems"] = problems
+    judged = piped.judge
+    out.info["judge_status"] = judged.status
+    if judged.status == "ok" and judged.scores is not None:
+        out.answer_scores.update(
+            judge_relevance=float(judged.scores.relevance),
+            judge_faithfulness=float(judged.scores.faithfulness),
+            judge_completeness=float(judged.scores.completeness),
+        )
+        out.providers["judge"] = judged.provider
+    return out
+
+
+# -- benchmark.run ------------------------------------------------------------------------------
+
+
+@register(BENCHMARK_KIND)
+async def run_benchmark(ctx: JobContext) -> dict[str, Any] | None:
+    """Payload `{evaluation_id}`. Result: `{evaluation_id, status, cells, failed_cells}`. Any
+    failure marks the row `failed` with the reason before it propagates."""
+    evaluation_id = uuid.UUID(str(ctx.payload["evaluation_id"]))
+    try:
+        return await _run_benchmark(ctx, evaluation_id)
+    except JobCancelledError:
+        await _mark_failed(ctx, evaluation_id, "Cancelled")
+        raise
+    except Exception as exc:  # recorded on the row, then the job fails with it
+        await _mark_failed(ctx, evaluation_id, _describe(exc))
+        raise
+
+
+async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str, Any] | None:
+    async with ctx.sessionmaker() as session:
+        loaded = await _load(ctx, session, evaluation_id)
+        if loaded is None:
+            return {"evaluation_id": str(evaluation_id), "status": "deleted"}
+        run, project, dataset = loaded
+        spec = SweepSpec.model_validate(run.config["sweep"])
+        docs = await _corpus_docs(session, project.id)
+        items = stored_items(dataset)
+        run.status = "running"
+        run.error = None
+        run.started_at = _now()
+        run.completed_at = None
+        run.progress = 0
+        run.completed_queries = 0
+        run.total_queries = spec.size
+        run.benchmark_results = None
+        await session.commit()
+        project_name, dataset_name = project.name, dataset.name
+    await ctx.set_progress(1, "Running")
+    selected, resolved = prepare_items(spec, docs, items)
+
+    main_loop = asyncio.get_running_loop()
+    pending: list[Future[None]] = []
+    cancelled = False
+
+    async def record(p: SweepProgress) -> None:
+        nonlocal cancelled
+        percent = min(99, int(100 * p.done / max(p.total, 1)))
+        async with ctx.sessionmaker() as session:
+            row = await session.get(Evaluation, evaluation_id)
+            if row is not None:
+                row.completed_queries = p.done
+                row.progress = percent
+                await session.commit()
+        await ctx.set_progress(percent, f"{p.done}/{p.total} cells")
+        if await ctx.is_cancelled():
+            cancelled = True
+
+    def on_progress(p: SweepProgress) -> None:  # runs in the sweep thread
+        if cancelled:
+            raise JobCancelledError(str(ctx.job_id))
+        pending.append(asyncio.run_coroutine_threadsafe(record(p), main_loop))
+
+    def sweep_thread() -> Any:
+        # Its own event loop: the sweep is CPU-bound and must not starve the job heartbeat.
+        async def go() -> Any:
+            return await run_sweep(
+                spec,
+                selected,
+                resolved,
+                settings=ctx.settings,
+                llm=get_llm(ctx.settings),
+                cache=EmbeddingCache(),
+                progress=on_progress,
+            )
+
+        return asyncio.run(go())
+
+    sweep_run = await anyio.to_thread.run_sync(sweep_thread)
+    for future in pending:
+        await asyncio.wrap_future(future)
+    await ctx.raise_if_cancelled()
+
+    document = await anyio.to_thread.run_sync(
+        lambda: report.build_document(
+            sweep_run, corpus=f"project: {project_name}", golden=f"dataset: {dataset_name}"
+        )
+    )
+    configs = document["configs"]
+    failed = sum(1 for c in configs if c["status"] != "ok")
+    ranked = report.ranked(configs)
+    best = ranked[0] if ranked else None
+    async with ctx.sessionmaker() as session:
+        row = await session.get(Evaluation, evaluation_id)
+        if row is None:
+            return {"evaluation_id": str(evaluation_id), "status": "deleted"}
+        row.benchmark_results = document
+        row.completed_queries = len(configs)
+        row.completed_at = _now()
+        row.aggregate_scores = dict(best["metrics"]) if best else {}
+        row.summary = {
+            "cells": len(configs),
+            "failed_cells": failed,
+            "best_config": {"id": best["id"], "label": best["label"]} if best else None,
+            "documents": len(sweep_run.documents),
+            "golden_counts": sweep_run.golden_counts,
+            "llm_provider": document["environment"]["llm_provider"],
+            "embedding_providers": document["environment"]["embedding_providers"],
+            "label_source": document["environment"]["label_source"],
+        }
+        if best is None:
+            first = next((c.get("error") for c in configs if c.get("error")), "no cell ran")
+            row.status = "failed"
+            row.error = f"Every cell failed: {first}"[:MAX_ERROR_CHARS]
+        else:
+            row.status = "completed"
+            row.progress = 100
+        await session.commit()
+        status, error = row.status, row.error
+    if status == "failed":
+        raise AppError(ErrorCode.BAD_REQUEST, error or "Benchmark failed")
+    return {
+        "evaluation_id": str(evaluation_id),
+        "status": status,
+        "cells": len(configs),
+        "failed_cells": failed,
+    }

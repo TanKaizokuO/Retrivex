@@ -3,8 +3,19 @@
 from retrivex.db.models.chunk import Chunk, ChunkEmbedding
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.document import Document
+from retrivex.db.models.evaluation import Evaluation, EvaluationResult
 from retrivex.db.models.job import Job
 from retrivex.db.models.project import Project
 from retrivex.db.models.user import User
 
-__all__ = ["Chunk", "ChunkEmbedding", "Document", "Job", "Project", "TestDataset", "User"]
+__all__ = [
+    "Chunk",
+    "ChunkEmbedding",
+    "Document",
+    "Evaluation",
+    "EvaluationResult",
+    "Job",
+    "Project",
+    "TestDataset",
+    "User",
+]
