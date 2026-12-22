@@ -11,6 +11,7 @@ section and a `Question:` section.
 import json
 import math
 import re
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
@@ -35,6 +36,11 @@ from retrivex.providers.llm.prompts import (
     parse_listwise_prompt,
     parse_pointwise_prompt,
     parse_query_prompt,
+)
+from retrivex.recommend.prompts import (
+    parse_explain_prompt,
+    parse_profile_prompt,
+    parse_select_prompt,
 )
 
 FAKE_PROVIDER = "fake"
@@ -338,6 +344,68 @@ def _rerank_listwise(messages: list[Message]) -> str:
     wanted = _tokens(query)
     order = sorted(range(len(passages)), key=lambda i: (-len(wanted & _tokens(passages[i])), i))
     return json.dumps([i + 1 for i in order])
+
+
+@fake_handler(LLMTask.PROFILE_CORPUS)
+def _profile_corpus(messages: list[Message]) -> str:
+    samples = parse_profile_prompt(messages[-1].content)
+    types = sorted({doc_type for doc_type, _ in samples})
+    lines = [line for _, text in samples for line in text.splitlines()]
+    words = Counter(t for _, text in samples for t in _keywords(text) if len(t) > 3)
+    topics = [word for word, _ in words.most_common(3)]
+    return json.dumps(
+        {
+            "content_types": types,
+            "domain": types[0] if types else "general",
+            "structure_level": "sectioned" if any(x.startswith("#") for x in lines) else "flat",
+            "entity_density": "medium",
+            "relationship_type": "independent",
+            "expected_query_types": ["factoid"],
+            "language_complexity": "moderate",
+            "has_code": any(x.startswith("```") for x in lines),
+            "has_tables": any(x.startswith("|") for x in lines),
+            "key_observations": [f"{len(samples)} samples read"],
+            "reasoning": "Offline profile of the samples.",
+            "sample_queries": [f"What do the documents say about {topic}?" for topic in topics],
+        }
+    )
+
+
+@fake_handler(LLMTask.SELECT_PIPELINE)
+def _select_pipeline(messages: list[Message]) -> str:
+    allowed = parse_select_prompt(messages[-1].content)
+    counts = {"chunking": 2, "retrieval": 3, "reranking": 2, "embedding": 1}
+    reply: dict[str, Any] = {
+        stage: [
+            {
+                "name": name,
+                "is_primary": i == 0,
+                "confidence": round(0.8 - 0.1 * i, 2),
+                "reasoning": "Offline choice.",
+                "config": {},
+            }
+            for i, name in enumerate(allowed.get(stage, [])[:count])
+        ]
+        for stage, count in counts.items()
+    }
+    reply["why_not"] = [
+        {"name": name, "reason": "Not needed offline."}
+        for stage, count in counts.items()
+        for name in allowed.get(stage, [])[count : count + 2]
+    ]
+    return json.dumps(reply)
+
+
+@fake_handler(LLMTask.EXPLAIN_RECOMMENDATION)
+def _explain_recommendation(messages: list[Message]) -> str:
+    rec = parse_explain_prompt(messages[-1].content)
+    return (
+        f"For {rec.get('doc_type', 'general')} documents the text is split with "
+        f"{rec.get('chunking_method')} chunking at {rec.get('chunk_size')} characters. "
+        f"Passages are found with {rec.get('retrieval_strategy')} retrieval and ordered by the "
+        f"{rec.get('reranker')} reranker. "
+        f"They are embedded with {rec.get('embedding_model')}."
+    )
 
 
 def _approx_tokens(text: str) -> int:

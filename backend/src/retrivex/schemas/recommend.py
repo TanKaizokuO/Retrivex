@@ -256,3 +256,38 @@ class VocabularyOut(BaseModel):
     enums: dict[str, list[str]]
     defaults: dict[str, int | float | str]
     units: dict[str, str]
+
+
+class ExplainedRecommendation(BaseModel):
+    """A `primary` or alternative of `/suggest/recommend`, sent back as it came."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    doc_type: str = Field(max_length=50)
+    chunking_method: str = Field(max_length=50)
+    chunk_size: int = Field(ge=0)
+    chunk_overlap: int = Field(ge=0)
+    embedding_model: str = Field(max_length=100)
+    retrieval_strategy: str = Field(max_length=50)
+    reranker: str = Field(max_length=50)
+    confidence: float = Field(ge=0, le=1)
+    reasoning: str = Field(default="", max_length=4000)
+    warnings: list[Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=list, max_length=20
+    )
+    relevance: float | None = None
+
+
+class ExplainRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: ProfileInput
+    recommendation: ExplainedRecommendation
+
+
+class ExplainOut(BaseModel):
+    explanation: str
+    source: Literal["llm", "rules"]
+    reason: str | None  # why the rule text is used instead of the model's
+    provider: str | None
+    model: str | None

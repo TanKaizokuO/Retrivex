@@ -1,13 +1,22 @@
 """Suggestion endpoints: the document profiler (F-SUG-01, F-SUG-02) and strategy suggestions
-(F-SUG-03, F-SUG-04, F-SUG-06)."""
+(F-SUG-03, F-SUG-04, F-SUG-06) and the explanation of one (F-SUG-05)."""
 
 from fastapi import APIRouter, Depends, Request
 
 from retrivex.analysis import service
 from retrivex.auth.deps import current_user
 from retrivex.config import Settings
+from retrivex.providers.errors import ProviderUnavailable
+from retrivex.providers.llm.base import LLM, get_llm
+from retrivex.ratelimit import limit_model_calls
+from retrivex.recommend.explain import explain
 from retrivex.schemas.analysis import ProfileOut, ProfileRequest
-from retrivex.schemas.recommend import SuggestRecommendOut, SuggestRecommendRequest
+from retrivex.schemas.recommend import (
+    ExplainOut,
+    ExplainRequest,
+    SuggestRecommendOut,
+    SuggestRecommendRequest,
+)
 from retrivex.services import recommend_service
 
 router = APIRouter(prefix="/suggest", tags=["suggest"], dependencies=[Depends(current_user)])
@@ -35,3 +44,19 @@ async def recommend(body: SuggestRecommendRequest, request: Request) -> SuggestR
         **options,
     )
     return SuggestRecommendOut.model_validate(result)
+
+
+@router.post("/explain", response_model=ExplainOut, dependencies=[Depends(limit_model_calls)])
+async def explain_recommendation(body: ExplainRequest, request: Request) -> ExplainOut:
+    """A short prose explanation of a recommendation. `source` is `llm`, or `rules` with the
+    `reason` the model's text is not available."""
+    settings: Settings = request.app.state.settings
+    llm: LLM | None = None
+    llm_error: str | None = None
+    try:
+        llm = get_llm(settings)
+    except ProviderUnavailable:
+        llm_error = "not_configured"
+    profile = body.profile.model_dump(exclude_none=True, exclude={"content_signals"})
+    result = await explain(llm, profile, body.recommendation.model_dump(), llm_error=llm_error)
+    return ExplainOut.model_validate(result)

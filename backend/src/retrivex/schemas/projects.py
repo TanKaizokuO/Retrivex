@@ -56,3 +56,4 @@ class ProjectDetail(ProjectOut):
     files: list[ProjectFileOut] = Field(default_factory=list)
     corpus_config: dict[str, Any] = Field(default_factory=dict)
     analysis_result: dict[str, Any] | None = None
+    content_profile: dict[str, Any] | None = None  # AI profile and `analysis_history`

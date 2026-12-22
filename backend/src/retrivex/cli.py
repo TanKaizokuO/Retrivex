@@ -61,9 +61,11 @@ async def _run_worker(concurrency: int | None, once: bool) -> int:
     from retrivex.ingest import processing  # noqa: F401  registers document.process
     from retrivex.jobs.worker import Worker
     from retrivex.services import (  # noqa: F401  register the other job kinds
+        ai_analyze,
         chunking_service,
         dataset_service,
         evaluation_runs,
+        validate,
     )
 
     settings = get_settings()

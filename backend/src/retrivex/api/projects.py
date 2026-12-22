@@ -13,7 +13,9 @@ from retrivex.db.models.document import Document
 from retrivex.db.models.project import PROJECT_STATUSES, Project
 from retrivex.errors import AppError, ErrorCode
 from retrivex.ingest import storage
+from retrivex.ratelimit import limit_model_calls
 from retrivex.schemas.common import MessageOut, Page
+from retrivex.schemas.jobs import JobAccepted
 from retrivex.schemas.projects import (
     ProjectCreate,
     ProjectDetail,
@@ -21,6 +23,7 @@ from retrivex.schemas.projects import (
     ProjectOut,
     ProjectUpdate,
 )
+from retrivex.services import validate
 
 router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[Depends(current_user)])
 
@@ -136,3 +139,18 @@ async def delete_project(
     settings: Settings = request.app.state.settings
     await anyio.to_thread.run_sync(_purge_files, settings.upload_dir, user.id, project_id, keys)
     return MessageOut(message="Project deleted")
+
+
+@router.post(
+    "/{project_id}/validate",
+    response_model=JobAccepted,
+    status_code=202,
+    dependencies=[Depends(limit_model_calls)],
+)
+async def validate_project(
+    project_id: uuid.UUID, user: CurrentUser, session: DbSession
+) -> JobAccepted:
+    """Retrieval self-test as a job: questions cut from the project's own documents are run
+    against it and graded A to D. A project with nothing to test gives `insufficient_data`."""
+    project = await owned_or_404(session, Project, project_id, user, resource="project")
+    return JobAccepted(job_id=await validate.enqueue_validation(session, user, project))

@@ -14,8 +14,16 @@ from retrivex.db.models.project import Project
 from retrivex.errors import AppError, ErrorCode
 from retrivex.ingest.archive import REASON_TOO_LARGE, ArchiveRejected
 from retrivex.ingest.validation import UploadRejected
-from retrivex.schemas.analysis import Budget, CorpusAnalysis, FileAnalysis, Priority
+from retrivex.ratelimit import limit_model_calls
+from retrivex.schemas.analysis import (
+    AiAnalyzeRequest,
+    Budget,
+    CorpusAnalysis,
+    FileAnalysis,
+    Priority,
+)
 from retrivex.schemas.jobs import JobAccepted
+from retrivex.services import ai_analyze
 
 router = APIRouter(tags=["analysis"], dependencies=[Depends(current_user)])
 
@@ -145,3 +153,24 @@ async def analyze_project(
         session, _settings(request), project, priority=priority, budget=budget
     )
     return CorpusAnalysis.model_validate(result)
+
+
+@router.post(
+    "/projects/{project_id}/ai-analyze",
+    response_model=JobAccepted,
+    status_code=202,
+    dependencies=[Depends(limit_model_calls)],
+)
+async def ai_analyze_project(
+    project_id: uuid.UUID,
+    user: CurrentUser,
+    session: DbSession,
+    body: AiAnalyzeRequest | None = None,
+) -> JobAccepted:
+    """Profile the project's documents and choose a pipeline with the language model, as a job.
+    Every run is added to `content_profile.analysis_history`. When the model fails the job still
+    completes and its result says `source: fallback`."""
+    project = await owned_or_404(session, Project, project_id, user, resource="project")
+    options = (body or AiAnalyzeRequest()).model_dump()
+    job_id = await ai_analyze.enqueue_ai_analysis(session, user, project, **options)
+    return JobAccepted(job_id=job_id)

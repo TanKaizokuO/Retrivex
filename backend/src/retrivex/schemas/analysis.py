@@ -114,3 +114,14 @@ class ProfileOut(BaseModel):
     language_complexity: Literal["simple", "moderate", "complex"]
     top_topics: list[str]
     content_signals: dict[str, float]
+
+
+class AiAnalyzeRequest(BaseModel):
+    """`model` is the language model to ask; priority and budget default to the project's last
+    analysis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str | None = Field(default=None, min_length=1, max_length=100)
+    priority: Priority | None = None
+    budget: Budget | None = None

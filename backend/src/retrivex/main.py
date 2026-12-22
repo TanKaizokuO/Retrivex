@@ -35,9 +35,11 @@ from retrivex.jobs import routes as job_routes
 from retrivex.jobs.worker import Worker
 from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging
 from retrivex.ratelimit import SlidingWindowLimiter
+from retrivex.services import ai_analyze as _ai_analyze  # noqa: F401  registers project.ai_analyze
 from retrivex.services import chunking_service as _chunking_service  # noqa: F401  registers project.chunk
 from retrivex.services import dataset_service as _dataset_service  # noqa: F401  registers dataset.synthesize
 from retrivex.services import evaluation_runs as _evaluation_runs  # noqa: F401  registers evaluation.run, benchmark.run
+from retrivex.services import validate as _validate  # noqa: F401  registers project.validate
 
 API_PREFIX = "/api/v1"
 

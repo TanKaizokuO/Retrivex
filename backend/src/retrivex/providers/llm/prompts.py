@@ -12,6 +12,7 @@ from retrivex.chunking.context_text import deterministic_context, one_line
 from retrivex.evaluation.prompts import EVALUATION_PROMPTS
 from retrivex.generation.prompts import GENERATION_PROMPTS
 from retrivex.providers.llm.base import Message
+from retrivex.recommend.prompts import RECOMMEND_PROMPTS
 
 CONTEXTUALIZE_SYSTEM = (
     "You write a short context that situates a chunk of a document, so that the chunk can be "
@@ -192,6 +193,7 @@ PROMPTS: dict[str, str] = {
     **GENERATION_PROMPTS,
     **EVALUATION_PROMPTS,
     **BENCH_PROMPTS,
+    **RECOMMEND_PROMPTS,
 }
 
 

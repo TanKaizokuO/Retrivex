@@ -46,6 +46,9 @@ class LLMTask(StrEnum):
     EXTRACT_CLAIMS = "extract_claims"
     VERIFY_CLAIM = "verify_claim"
     SYNTH_QA = "synth_qa"
+    PROFILE_CORPUS = "profile_corpus"
+    SELECT_PIPELINE = "select_pipeline"
+    EXPLAIN_RECOMMENDATION = "explain_recommendation"
 
 
 @dataclass(frozen=True)
