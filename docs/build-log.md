@@ -406,3 +406,21 @@ One entry per phase, appended by the builder (BUILD_PLAN.md 4.1 step 5).
   - P22: measured prior in `recommend/confidence.py` and the sweep-config mapping (labels in the P20 entry corrected).
   - UI phases: `ai-analyze` and `validate` are job-only (202); show `source`, `rejected` and `adjustments`.
   - The P20 and earlier follow-ups stay open.
+
+## P22 — Recommender calibration, contextual A/B, committed results — DONE
+- Features: X-BEN-04, X-BEN-05 (also F-REC-06).
+- Acceptance: `uv run pytest tests/unit/test_calibrate.py` (19 tests), `uv run retrivex bench calibrate --out ../bench/results/calibration` and `uv run retrivex bench ab --out ../bench/results/contextual_ab` exit 0 offline; `make check` and `make test-int` exit 0 (`logs/p22_check.log`, `logs/p22_int.log`).
+- Result (hash embedder, fake LLM, agent-written labels; see `docs/benchmark-report.md`): the recommender is **not** shown to work. Nearest grid cell: best in 0/4 groups, top-3 in 0/4, mean regret 0.128 MRR@10, against 0.130 for a random grid cell. Run exactly as recommended: 0/4, 0/4, mean regret 0.150 (worse than random). It beats the fixed default (512/50 hybrid, no reranker: 0.183). A/B: 3 of 6 arms have under 5 missed questions and cannot discriminate; hybrid without reranker goes from 9.3% to 6.0% failure@20 (2.5 of 75 questions), with no significance test. Nothing in the rules, golden set, corpus, grid or metrics was changed to move these numbers.
+- Deviations/decisions:
+  - Code is `backend/src/retrivex/bench/calibrate.py` (both runs); `bench/report.py` renders `docs/benchmark-report.md` from the two `results.json` files, and both commands regenerate it (`--report` to redirect). No new dependency.
+  - Each group is evaluated on its own documents and questions, which is the corpus its recommendation was made for; the same questions against the whole corpus are reported as a sensitivity check. Recommendations come from `analyze_corpus` (the project-analysis path) with priority `accuracy`, budget `moderate`, and settings forced offline whatever `.env` says.
+  - Mapping: chunker family (`code_aware`, `paragraph` -> `recursive`; `sentence_window` -> `sentence`), then nearest size and overlap; retriever by name, else `hybrid`; `flashrank` = `bm25` (D24), other model rerankers -> `llm_pointwise`. All four groups mismatch on chunking.
+  - Added beyond the plan: each recommendation is also run exactly as recommended and ranked among the 72 grid cells plus itself (73). The nearest cell is not the recommended configuration, so `measured` reports the exact run.
+  - Ties: rank = 1 + cells with strictly higher MRR@10; tied cells share the rank and the count of ties is reported, as are the chance baselines.
+  - `measured` is `{rank, regret, cells, tied_cells, metric, group, measured_config, note}`, else null. It is attached only when the content-signal fingerprint, document type and the four primary choices equal a calibrated group's, so in practice only for that sample-corpus content. It does not change any confidence value. The file is `<RETRIVEX_BENCH_RESULTS_DIR>/../calibration/results.json`, default `bench/results/calibration/`; missing or unreadable means null (unreadable is logged).
+  - A/B: `SweepSpec.recall_ks` (new, default empty) adds `recall@k`; 40 rerank candidates (of 66 chunks), fixed before the first run.
+- Follow-ups (found by the calibration, not fixed here):
+  - The short-document modifier (F-SUG-04) uses the word total of the whole corpus; the code group (471 words) gets `code_aware` 200/0, which ranks 63/73. Check whether the threshold should apply per document, and whether 200 characters is usable for code.
+  - `paragraph`, `code_aware` and the recommended sizes are not in the sweep grid; a later grid should include what the recommender emits.
+  - Rerankers score `chunk.text` without the contextual prefix (embedding and BM25 retrieval include it). Consider passing `embed_text` to rerankers.
+  - The best cells mostly use the `llm_pointwise` offline stub or keyword retrieval; re-run with real models (L4) before changing any rule on this evidence.
