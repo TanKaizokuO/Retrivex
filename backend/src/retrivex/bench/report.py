@@ -277,6 +277,8 @@ def write_report(document: dict[str, Any], out_dir: Path) -> tuple[Path, Path]:
 ANTHROPIC_URL = "https://www.anthropic.com/engineering/contextual-retrieval"
 # Fewer missed items than this in every baseline arm and an A/B difference is noise.
 MIN_MISSED_ITEMS = 5
+# A mean regret this close to a random cell's (in MRR@10) is not told apart from it.
+CHANCE_MARGIN = 0.01
 
 
 def _recommended(primaries: Mapping[str, Any]) -> str:
@@ -304,6 +306,12 @@ def _summary_row(name: str, summary: Mapping[str, Any]) -> str:
     )
 
 
+def _against_chance(regret: float, chance: float) -> str:
+    if abs(regret - chance) <= CHANCE_MARGIN:
+        return f"no different from chance ({regret:.3f})"
+    return f"{'better' if regret < chance else 'worse'} than chance ({regret:.3f})"
+
+
 def calibration_tables(document: Mapping[str, Any]) -> list[str]:
     """The headline and per-group tables of a calibration document."""
     summary, groups = document["summary"], document["groups"]
@@ -323,6 +331,17 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
             f"top-3 in {exact['top3']}/{exact['groups']}, with mean regret "
             f"{exact['mean_regret']:.3f}."
         )
+    chance = summary["mean_regret_of_grid"]
+    against = [f"the nearest cell is {_against_chance(summary['mean_regret'], chance)}"]
+    if exact:
+        against.append(
+            "the exact recommendation is "
+            f"{_against_chance(exact['mean_regret'], exact['mean_regret_of_grid'])}"
+        )
+    headline += (
+        f" **Against a cell drawn at random from the grid (mean regret {chance:.3f}), "
+        f"{' and '.join(against)}.**"
+    )
     lines = [
         headline + f" Each group has its own grid of {cells} cells.",
         "",
