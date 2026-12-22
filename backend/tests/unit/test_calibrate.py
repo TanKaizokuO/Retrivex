@@ -175,9 +175,12 @@ async def test_ab_uses_deterministic_context_and_says_when_it_cannot_discriminat
     comparison = document["comparison"]
     assert set(comparison["context_sources"]) == {"deterministic"}
     assert len(comparison["arms"]) == 6
-    worst = max(a["baseline"]["missed_items@20"] for a in comparison["arms"])
+    weak = sum(
+        a["baseline"]["missed_items@20"] < report.MIN_MISSED_ITEMS for a in comparison["arms"]
+    )
     text = "\n".join(report.ab_tables(document))
-    assert ("cannot discriminate" in text) == (worst < report.MIN_MISSED_ITEMS)
+    assert ("cannot discriminate" in text) == (weak > 0)
+    assert text.count(" † |") == weak
     assert "49%" in text and "not a replication" in text
 
 
@@ -225,9 +228,13 @@ async def test_measured_is_attached_only_to_the_calibrated_content_and_config(
     )
     measured = analysis["pipeline_recommendation"]["measured"]
     assert measured["group"] == "policy"
-    assert measured["rank"] == group["result"]["rank"]
-    assert measured["regret"] == pytest.approx(group["result"]["regret"])
-    assert measured["exact"] == group["mapped"]["exact"]
+    exact = group["recommended_result"]
+    assert (measured["rank"], measured["cells"]) == (exact["rank"], exact["cells"])
+    assert measured["regret"] == pytest.approx(exact["regret"])
+    # `measured` is the recommendation itself, not the nearest grid cell.
+    chunking = group["recommendation"]["primaries"]["chunking"]
+    assert f"-{chunking['chunk_size']}" in measured["measured_config"]
+    assert group["recommended_cell"]["in_grid"] is (exact["cells"] == 8)
     out = RecommendationOut.model_validate(analysis["pipeline_recommendation"])
     assert out.measured is not None and out.measured.rank == measured["rank"]
 

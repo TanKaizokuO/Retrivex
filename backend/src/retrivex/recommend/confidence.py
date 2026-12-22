@@ -31,8 +31,8 @@ CALIBRATION_RELATIVE = Path("calibration") / "results.json"
 FINGERPRINT_DECIMALS = 6  # enough to tell documents apart, stable against float summation order
 MEASURED_NOTE = (
     "Measured on the '{group}' group of Retrivex's own sample corpus (offline hash embedder, fake "
-    "LLM, agent-written labels), for content and techniques identical to this request. An "
-    "in-sample measurement, not independent validation."
+    "LLM, agent-written labels), for this content and these primary choices; augmentations were "
+    "not measured. An in-sample measurement, not independent validation."
 )
 
 CONFIDENCE_REQUIREMENT = 0.8  # the rule follows from a requirement the caller stated
@@ -130,7 +130,9 @@ def measured_prior(
                 continue
             if group["recommendation"]["primaries"] != config:
                 continue
-            result, mapped = group["result"], group["mapped"]
+            result = group["recommended_result"]
+            if result is None:  # the recommended configuration itself failed to run
+                return None
             return {
                 "rank": int(result["rank"]),
                 "regret": float(result["regret"]),
@@ -138,8 +140,7 @@ def measured_prior(
                 "tied_cells": int(result["tied_with_recommended"]),
                 "metric": str(document["metric"]),
                 "group": str(group["group"]),
-                "measured_config": str(mapped["label"]),
-                "exact": bool(mapped["exact"]),
+                "measured_config": str(group["recommended_cell"]["label"]),
                 "note": MEASURED_NOTE.format(group=group["group"]),
             }
     except (OSError, ValueError, KeyError, TypeError) as exc:

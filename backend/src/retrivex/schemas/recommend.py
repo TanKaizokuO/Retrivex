@@ -186,7 +186,7 @@ class EstimatesOut(BaseModel):
 
 
 class MeasuredOut(BaseModel):
-    """The benchmark result of this exact recommendation on the sample corpus (P22)."""
+    """The benchmark result of this recommendation's primary choices on the sample corpus (P22)."""
 
     rank: int  # 1 + cells with a strictly higher MRR@10
     regret: float  # best cell's MRR@10 minus this one's
@@ -195,7 +195,6 @@ class MeasuredOut(BaseModel):
     metric: str
     group: str
     measured_config: str
-    exact: bool  # False: the sweep grid had no such cell and the nearest one was measured
     note: str
 
 

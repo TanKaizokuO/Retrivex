@@ -6,6 +6,10 @@ sweep grid, run the whole grid over the group's documents and items, and report 
 recommended cell ranks by MRR@10. A second pass searches the same items against the whole corpus
 (a sensitivity check; the headline numbers are the first pass).
 
+The grid usually has no cell with exactly the recommended sizes, so each recommendation is also run
+exactly as recommended and ranked among the grid cells plus itself. That second result is what the
+recommend API reports as `measured`: it is the only one measured for that configuration.
+
 Ties: `rank` is 1 + the number of cells with a strictly higher MRR@10, so cells with equal MRR
 share a rank. `top1` / `top3` mean `rank <= 1` / `rank <= 3`; the number of tied cells and the
 share of the grid that would pass by chance are reported with them.
@@ -188,6 +192,27 @@ def map_to_grid(primaries: Mapping[str, Any], spec: SweepSpec) -> GridMatch:
     return GridMatch(SweepConfig(chunker, model, retriever, reranker), mismatches)
 
 
+def recommended_spec(primaries: Mapping[str, Any], spec: SweepSpec) -> SweepSpec:
+    """A one-cell sweep of exactly the recommended configuration (retriever parameters are the
+    grid's for that strategy, so only the recommendation differs from the grid)."""
+    retrieval = str(primaries["retrieval"]["strategy"])
+    params = next((dict(r.params) for r in spec.retrievers if r.name == retrieval), {})
+    reranking = primaries["reranking"]
+    return spec.model_copy(
+        update={
+            "chunkers": [ChunkConfig.model_validate(primaries["chunking"])],
+            "embedding_models": [str(primaries["embedding"])],
+            "retrievers": [RetrieverSpec(name=retrieval, params=params)],
+            "rerankers": [
+                RerankerSpec(
+                    name=str(reranking["method"]),
+                    parameters=dict(reranking.get("parameters", {})),
+                )
+            ],
+        }
+    )
+
+
 # -- ranking -------------------------------------------------------------------------------------
 
 
@@ -290,14 +315,15 @@ async def run_calibration(
     groups: list[dict[str, Any]] = []
     default_results: list[dict[str, Any]] = []
     whole_results: list[dict[str, Any]] = []
+    exact_results: list[dict[str, Any]] = []
     environment: dict[str, Any] = {}
     for group in names:
         members = [d for d in docs if d.group == group]
         recommendation = group_recommendation(members, cfg)
         match = map_to_grid(recommendation["primaries"], spec)
 
-        async def sweep(documents: list[str] | None, group: str) -> dict[str, Any]:
-            restricted = spec.model_copy(update={"groups": [group], "documents": documents})
+        async def sweep(grid: SweepSpec, documents: list[str] | None, group: str) -> dict[str, Any]:
+            restricted = grid.model_copy(update={"groups": [group], "documents": documents})
             run = await run_sweep(
                 restricted,
                 docs,
@@ -309,8 +335,16 @@ async def run_calibration(
             )
             return report.build_document(run, corpus=corpus, golden=golden)
 
-        own = await sweep([d.name for d in members], group)
-        whole = await sweep(None, group)
+        own = await sweep(spec, [d.name for d in members], group)
+        whole = await sweep(spec, None, group)
+        single = recommended_spec(recommendation["primaries"], spec)
+        exact = (await sweep(single, [d.name for d in members], group))["configs"][0]
+        in_grid = any(c["id"] == exact["id"] for c in own["configs"])
+        exact_result = (
+            rank_cell(own["configs"] + ([] if in_grid else [exact]), exact["id"])
+            if exact["status"] == "ok"
+            else None
+        )
         environment = environment or whole["environment"]
         result = rank_cell(own["configs"], match.cell.config_id)
         entry: dict[str, Any] = {
@@ -333,10 +367,14 @@ async def run_calibration(
                 "mismatches": match.mismatches,
             },
             "result": result,
+            "recommended_cell": {**_slim(exact), "in_grid": in_grid},
+            "recommended_result": exact_result,
             "whole_corpus_result": rank_cell(whole["configs"], match.cell.config_id),
             "cells": [_slim(c) for c in own["configs"]],
         }
         whole_results.append(entry["whole_corpus_result"])
+        if exact_result is not None:
+            exact_results.append(exact_result)
         if default_id is not None:
             entry["default_result"] = rank_cell(own["configs"], default_id)
             default_results.append(entry["default_result"])
@@ -367,6 +405,7 @@ async def run_calibration(
         "summary": aggregate([g["result"] for g in groups]),
         "default_summary": aggregate(default_results) if default_results else None,
         "whole_corpus_summary": aggregate(whole_results),
+        "recommended_summary": aggregate(exact_results) if exact_results else None,
         "groups": groups,
     }
 

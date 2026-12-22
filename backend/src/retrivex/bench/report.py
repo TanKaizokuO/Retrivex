@@ -309,10 +309,22 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
     summary, groups = document["summary"], document["groups"]
     n = summary["groups"]
     cells = groups[0]["result"]["cells"]
-    lines = [
+    exact = document.get("recommended_summary")
+    inexact = sum(1 for g in groups if not g["mapped"]["exact"])
+    headline = (
         f"**The recommender picked the best config in {summary['top1']}/{n} groups and a top-3 "
         f"config in {summary['top3']}/{n}. Mean regret: {summary['mean_regret']:.3f} MRR@10 "
-        f"(largest {summary['max_regret']:.3f}).** Each group has its own grid of {cells} cells.",
+        f"(largest {summary['max_regret']:.3f}).** These figures use the grid cell nearest to "
+        f"each recommendation; {inexact} of {n} recommendations had no exact cell in the grid."
+    )
+    if exact:
+        headline += (
+            f" Run exactly as recommended, it is best in {exact['top1']}/{exact['groups']} and "
+            f"top-3 in {exact['top3']}/{exact['groups']}, with mean regret "
+            f"{exact['mean_regret']:.3f}."
+        )
+    lines = [
+        headline + f" Each group has its own grid of {cells} cells.",
         "",
         "Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells share a "
         'rank; "best, untied" counts only groups where no other cell matches the recommended '
@@ -320,8 +332,10 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
         "",
         "| choice | best (ties count) | best, untied | top-3 | mean regret | max regret |",
         "|---|---|---|---|---|---|",
-        _summary_row("Recommender (headline)", summary),
+        _summary_row("Recommender, nearest grid cell (headline)", summary),
     ]
+    if exact:
+        lines.append(_summary_row("Recommender, exactly as recommended", exact))
     if document.get("default_summary"):
         lines.append(
             _summary_row(
@@ -351,6 +365,25 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
             f"{'yes' if mapped['exact'] else 'no'} | {r['mrr']:.3f} | {r['best_mrr']:.3f} | "
             f"{r['regret']:.3f} | {r['rank']}/{r['cells']} | {r['tied_with_recommended']} | "
             f"{r['best_count']} |"
+        )
+    lines += [
+        "",
+        "### The recommendation run exactly as recommended",
+        "",
+        "Ranked among the grid cells plus itself. This is what the recommend API reports as "
+        "`measured`.",
+        "",
+        "| group | configuration | MRR@10 | best MRR@10 | regret | rank |",
+        "|---|---|---|---|---|---|",
+    ]
+    for g in groups:
+        r, label = g["recommended_result"], _short_cell(g["recommended_cell"]["label"])
+        if r is None:
+            lines.append(f"| {g['group']} | {label} | failed to run | | | |")
+            continue
+        lines.append(
+            f"| {g['group']} | {label} | {r['mrr']:.3f} | {r['best_mrr']:.3f} | "
+            f"{r['regret']:.3f} | {r['rank']}/{r['cells']} |"
         )
     lines += ["", "### Best cells by group (up to three of the tied ones)", ""]
     for g in groups:
@@ -393,22 +426,18 @@ def ab_tables(document: Mapping[str, Any]) -> list[str]:
     arms = comparison["arms"]
     items = arms[0]["items"]
     chunks = int(arms[0]["baseline"]["chunks"])
-    missed = max(a["baseline"]["missed_items@20"] for a in arms)
     chance = min(1.0, 20 / chunks)
-    if missed < MIN_MISSED_ITEMS:
-        verdict = (
-            f"**This A/B cannot discriminate.** The worst baseline arm misses only {missed:.1f} of "
-            f"{items} questions at 20, so a difference of one or two questions swings the relative "
-            "figure widely. The index has "
-            f"{chunks} chunks and the top 20 is {chance:.0%} of it. Read the reductions below as "
-            "noise, not as a finding about contextual retrieval."
-        )
+    weak = [a for a in arms if a["baseline"]["missed_items@20"] < MIN_MISSED_ITEMS]
+    if len(weak) == len(arms):
+        verdict = "**This A/B cannot discriminate.** Every baseline arm"
     else:
-        verdict = (
-            f"The worst baseline arm misses {missed:.1f} of {items} questions at 20, out of an "
-            f"index of {chunks} chunks (the top 20 is {chance:.0%} of it). The sample is still "
-            "small and no significance test was run."
-        )
+        verdict = f"**{len(weak)} of {len(arms)} arms cannot discriminate.** Each of those"
+    verdict += (
+        f" misses fewer than {MIN_MISSED_ITEMS} of {items} questions at 20 without context "
+        "(marked †), so one or two questions swing the relative figure widely. The index has "
+        f"{chunks} chunks and the top 20 is {chance:.0%} of it. No significance test was run; no "
+        "figure here establishes that contextual chunking helps or hurts."
+    )
     lines = [
         verdict,
         "",
@@ -417,14 +446,17 @@ def ab_tables(document: Mapping[str, Any]) -> list[str]:
         "have more room to move than recall@20.",
         "",
         "| retriever | reranker | failure@20 plain | failure@20 contextual | relative reduction "
-        "| recall@5 plain → contextual | MRR@10 plain → contextual |",
-        "|---|---|---|---|---|---|---|",
+        "| questions missed@20 plain → contextual | recall@5 plain → contextual "
+        "| MRR@10 plain → contextual |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for a in arms:
         b, c = a["baseline"], a["contextual"]
+        mark = " †" if b["missed_items@20"] < MIN_MISSED_ITEMS else ""
         lines.append(
-            f"| {a['retriever']} | {a['reranker']} | {b['failure_rate@20']:.1%} | "
+            f"| {a['retriever']} | {a['reranker']}{mark} | {b['failure_rate@20']:.1%} | "
             f"{c['failure_rate@20']:.1%} | {_pct(a['relative_reduction'])} | "
+            f"{b['missed_items@20']:.1f} → {c['missed_items@20']:.1f} | "
             f"{b['recall@5']:.3f} → {c['recall@5']:.3f} | {b['mrr@10']:.3f} → {c['mrr@10']:.3f} |"
         )
     hybrid = [a for a in arms if a["retriever"].startswith("hybrid")]
@@ -448,7 +480,9 @@ def ab_tables(document: Mapping[str, Any]) -> list[str]:
             if a["reranker"] == reranker:
                 return (
                     f"{_pct(a['relative_reduction'])} ({a['baseline']['failure_rate@20']:.1%} → "
-                    f"{a['contextual']['failure_rate@20']:.1%})"
+                    f"{a['contextual']['failure_rate@20']:.1%}; "
+                    f"{a['baseline']['missed_items@20']:.1f} → "
+                    f"{a['contextual']['missed_items@20']:.1f} of {items} questions)"
                 )
         return "not run"
 
