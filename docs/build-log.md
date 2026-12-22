@@ -384,7 +384,25 @@ One entry per phase, appended by the builder (BUILD_PLAN.md 4.1 step 5).
   - Fixed in the WIP draft (c1e1fcd): cascade parameters carried a `note` key the rerank registry rejects; an over-budget embedding model was replaced without recording it; alternatives ignored the budget gate; a `sub_query` why-not contradicted itself; why-not capitalised technique ids; F-SUG-04 was missing.
 - Follow-ups for later phases:
   - A per-file `pipeline_recommendation` is about 23 KB, so an `/analyze/corpus` or project analysis of many files (ZIP limit 1000 entries) returns tens of MB. Before the UI uses it, consider a short per-file form and keep the full one for the corpus.
-  - P21: add the measured prior in `recommend/confidence.py`; map `stages.*.primary` to sweep configs (`params.method/chunk_size/overlap`, `params.strategy`, `params.method`).
-  - P22: the LLM selector must pick ids from `recommend.vocabulary.build(settings)` and fall back to `engine.recommend`; `/suggest/explain` is still to do.
+  - P22: add the measured prior in `recommend/confidence.py`; map `stages.*.primary` to sweep configs (`params.method/chunk_size/overlap`, `params.strategy`, `params.method`).
+  - P21: the LLM selector must pick ids from `recommend.vocabulary.build(settings)` and fall back to `engine.recommend`; `/suggest/explain` is still to do.
   - P24: fill `node_types[].config_schema`. P36 wizard: `POST /recommend` without `profile`.
   - Earlier follow-ups still open: `evaluations` lacks `pipeline_id` / `pipeline_version_id`; migration 0005 lacks `pipeline_version_id`; P24 validation should call `cost.pipeline_graph_cost`.
+
+## P21 — LLM profiler, LLM selector, explanations, retrieval self-test — DONE
+- Features: F-ANL-06, F-REC-09, F-SUG-05, F-PRJ-04.
+- Acceptance: `make check` exit 0 (1149 unit and 2 frontend tests, `logs/p21_check.log`); `make test-int` exit 0 (283 tests, `logs/p21_int.log`). New: `tests/unit/test_llm_selectors.py` (21 tests), `tests/integration/test_ai_analyze.py` (9 tests). Covered: invalid LLM JSON (respx) falls back with `source:"fallback"`; invented technique names appear in `rejected`; the self-test on the sample project returns a grade; an empty project gives `insufficient_data`; embedding errors are reported; explanations say `llm|rules` and why.
+- Deviations/decisions:
+  - Endpoints: `POST /projects/{id}/ai-analyze {model?, priority?, budget?}` (job `project.ai_analyze`), `POST /suggest/explain`, `POST /projects/{id}/validate` (job `project.validate`), all behind `limit_model_calls`. `priority` / `budget` are extra to the plan and default to the last analysis. The job kinds are registered in `main.py`, the standalone worker (`cli.py`) and `tests/evalkit.make_worker`. No migration, no new dependency. Orchestration is in `services/ai_analyze.py` and `services/validate.py`; the three prompts are in `recommend/prompts.py` and `docs/prompts.md`.
+  - `projects.analysis_history` does not exist. The history is `content_profile.analysis_history` (that JSONB column already exists): newest last, at most 20 entries, each holding ids and numbers only (timestamp, fingerprint, sources, model, primaries, confidence, rejected count). The rest of `content_profile` is the latest profile. `GET /projects/{id}` now returns `content_profile`.
+  - The LLM selection is `analysis_result.ai_selection`. `analysis_result.recommendation` stays the rule engine's output, which `/projects/{id}/recommend` reads. A later `/analyze` replaces `analysis_result` and so drops `ai_selection`; the history stays.
+  - A model failure never fails a request: the profile falls back to a heuristic one built from the signals, the selection to `engine.recommend`, the explanation to the rule text. Errors are reason codes, never provider text. This also covers "no model configured".
+  - Selector: allowed names are those available and within budget. Anything else is in `rejected` with the reason. Short stages are filled from the engine and listed in `adjustments` (no second model call). An unusable embedding name becomes the engine's choice, keeping the model's confidence and reasoning (the spec's `text-embedding-3-small` cannot run offline). Item `config` values are advisory and not validated.
+  - The profile also has `sample_queries`, which the sample-queries service already read but nothing wrote.
+  - Self-test (replaces the spec's first-sentence test and excellent/good/fair/poor scale): up to 10 offline synthetic questions (no model call, deterministic), product `hybrid` retrieval, hit@5 on the evidence span; A >= 0.9, B >= 0.75, C >= 0.5, D below. No processed text or no embedded chunks is `insufficient_data` with a message (the spec says `error`); all queries failing to embed is `error`; some failing are counted in `errors` and left out of the hit rate. The result is kept on the job only.
+  - The questions are built from the documents' own sentences, so the grade is a health check, not a measure of answer quality.
+  - `LLMTask` gained `profile_corpus`, `select_pipeline`, `explain_recommendation` with fake handlers; fake output is labelled `provider:"fake"`.
+- Follow-ups for later phases:
+  - P22: measured prior in `recommend/confidence.py` and the sweep-config mapping (labels in the P20 entry corrected).
+  - UI phases: `ai-analyze` and `validate` are job-only (202); show `source`, `rejected` and `adjustments`.
+  - The P20 and earlier follow-ups stay open.
