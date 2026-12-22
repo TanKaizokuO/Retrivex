@@ -258,8 +258,8 @@ async def test_measured_is_attached_only_to_the_calibrated_content_and_config(
     assert engine.recommend(vocab, signals=signals, **arguments).measured is None
     path.unlink()
     unchanged = engine.recommend(vocab, signals=signals, **arguments).as_dict()
-    assert "measured" not in unchanged
-    assert unchanged == {k: v for k, v in same.as_dict().items() if k != "measured"}
+    assert unchanged["measured"] is None
+    assert unchanged == {**same.as_dict(), "measured": None}
     assert RecommendationOut.model_validate(unchanged).measured is None
 
 

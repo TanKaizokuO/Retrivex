@@ -79,7 +79,7 @@ class Recommendation:
             "why_not": self.why_not,
             "alternatives": self.alternatives,
             "estimates": self.estimates,
-            **({"measured": self.measured} if self.measured is not None else {}),
+            "measured": self.measured,
         }
 
 
