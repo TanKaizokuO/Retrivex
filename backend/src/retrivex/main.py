@@ -22,6 +22,7 @@ from retrivex.api import (
     preview,
     projects,
     query,
+    recommend,
     rerank,
     suggest,
 )
@@ -104,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(evaluations.router)
     api.include_router(analyze.router)
     api.include_router(suggest.router)
+    api.include_router(recommend.router)
     api.include_router(bench.router)
     api.include_router(bench.authed)
     app.include_router(api)

@@ -11,6 +11,8 @@ from retrivex.analysis.classify import NliUnavailable, classify
 from retrivex.analysis.decision import ChunkingDecision
 from retrivex.analysis.profile import MAX_PROFILE_CHARS, TextTooLarge, profile_text
 from retrivex.analysis.signals import compute_signals
+from retrivex.config import Settings
+from retrivex.recommend import engine, vocabulary
 
 RESUME = "Experience: ten years. Education: BSc. Skills: python. Projects: many. Resume of Jo.\n"
 LEGAL = "This Agreement is hereby made. Jurisdiction: Delaware. Confidentiality applies.\n"
@@ -155,6 +157,7 @@ def test_profile_rejects_oversized_text() -> None:
 # -- report ---------------------------------------------------------------------------------------
 
 MODEL = "retrivex-hash-384"
+VOCAB = vocabulary.build(Settings(_env_file=None, llm_provider="fake"))
 
 
 def sources() -> list[report.Source]:
@@ -167,7 +170,7 @@ def sources() -> list[report.Source]:
 
 
 def test_single_file_result_shape() -> None:
-    result = report.analyze_text("a.md", sources()[0].text, embedding_model=MODEL)
+    result = report.analyze_text("a.md", sources()[0].text, vocabulary=VOCAB)
     for key in (
         "document_type", "confidence_score", "reasoning", "recommended_config",
         "content_signals", "structure", "density", "pipeline_recommendation",
@@ -176,11 +179,18 @@ def test_single_file_result_shape() -> None:
     assert len(result["content_signals"]) == 20
     assert result["recommended_config"]["embedding_model"] == MODEL
     assert result["structure"]["has_headings"] is True
+    rec = result["pipeline_recommendation"]  # the recommender's output, not a placeholder
+    assert rec["status"] == "ok"
+    assert set(rec["stages"]) == {"chunking", "retrieval", "reranking", "embedding"}
+    assert (
+        rec["stages"]["chunking"]["decision"]["rule_id"] == result["recommended_config"]["rule_id"]
+    )
+    assert rec["why_not"]
 
 
 def test_corpus_uses_real_size_priority_and_budget() -> None:
     result = report.analyze_corpus(
-        sources(), embedding_model=MODEL, file_count=300, priority="cost", budget="free"
+        sources(), vocabulary=VOCAB, file_count=300, priority="cost", budget="free"
     )
     rec = result["pipeline_recommendation"]
     assert (result["corpus_size"], rec["corpus_size"]) == ("medium", "medium")
@@ -190,15 +200,15 @@ def test_corpus_uses_real_size_priority_and_budget() -> None:
 
 
 def test_corpus_merge_is_reproducible() -> None:
-    first = report.analyze_corpus(sources(), embedding_model=MODEL)
-    again = report.analyze_corpus(sources(), embedding_model=MODEL)
+    first = report.analyze_corpus(sources(), vocabulary=VOCAB)
+    again = report.analyze_corpus(sources(), vocabulary=VOCAB)
     assert first["content_signals"] == again["content_signals"]
     assert first["corpus_fingerprint"] == again["corpus_fingerprint"]
 
 
 def test_failed_files_are_explicit() -> None:
     mixed = [*sources(), report.Source("scan.pdf", error="The PDF has no text layer")]
-    result = report.analyze_corpus(mixed, embedding_model=MODEL)
+    result = report.analyze_corpus(mixed, vocabulary=VOCAB)
     assert result["status"] == "partial"
     assert result["failed_count"] == 1
     failed = [f for f in result["files"] if f["status"] == "failed"]
@@ -208,7 +218,7 @@ def test_failed_files_are_explicit() -> None:
 def test_all_files_failed_is_failed() -> None:
     result = report.analyze_corpus(
         [report.Source("a.pdf", error="encrypted"), report.Source("b.txt", text="  ")],
-        embedding_model=MODEL,
+        vocabulary=VOCAB,
     )
     assert result["status"] == "failed"
     assert result["document_type"] is None
@@ -221,7 +231,21 @@ def test_recommender_failure_does_not_fail_the_analysis(monkeypatch: pytest.Monk
         raise ValueError("boom")
 
     monkeypatch.setattr(ChunkingDecision, "as_dict", broken)
-    result = report.analyze_text("a.md", sources()[0].text, embedding_model=MODEL)
+    result = report.analyze_text("a.md", sources()[0].text, vocabulary=VOCAB)
     assert result["pipeline_recommendation"]["status"] == "failed"
     assert result["document_type"] is not None
     assert compute_signals("x")  # unaffected
+
+
+@pytest.mark.parametrize("error", [LookupError, ValueError])
+def test_engine_failure_is_reported_per_file_and_for_the_corpus(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise error("boom")
+
+    monkeypatch.setattr(engine, "recommend", broken)
+    result = report.analyze_corpus(sources(), vocabulary=VOCAB)
+    assert result["status"] == "ok"
+    assert result["pipeline_recommendation"]["status"] == "failed"
+    assert [f["pipeline_recommendation"]["status"] for f in result["files"]] == ["failed", "failed"]

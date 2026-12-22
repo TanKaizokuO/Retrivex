@@ -17,8 +17,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from retrivex.analysis.decision import decide_chunking
+from retrivex.chunking.base import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
 from retrivex.providers.embeddings.recommend import rank, tags_for
 from retrivex.recommend import confidence as conf
+from retrivex.recommend.modifiers import apply_modifiers
 from retrivex.recommend.vocabulary import Stage, Technique, Vocabulary
 
 MAX_RETRIEVAL_AUGMENTATIONS = 8
@@ -30,7 +32,7 @@ REGULATED = ("legal", "medical", "financial")
 LLM_RETRIEVAL = frozenset(
     {"hyde", "multi_query", "query_expansion", "sub_query", "step_back", "adaptive", "corrective"}
 )
-# Contextual retrieval and LLM rerankers cost money on every document or query.
+# Contextual retrieval costs money on every document.
 NEEDS_BUDGET_FOR_CONTEXT = ("free", "low")
 
 PRIMARY_STRENGTH: dict[str, float] = {
@@ -65,6 +67,7 @@ class Inputs:
     has_metadata: bool = False
     query_type: str = "factoid"
     default_embedding: str = "retrivex-hash-384"
+    metrics: Mapping[str, Any] | None = None  # document-profile values for F-SUG-04
 
     @property
     def mode(self) -> str:
@@ -155,8 +158,29 @@ class StageResult:
             "primary": self.primary.as_dict(),
             "augmentations": [a.as_dict() for a in self.augmentations],
             "skipped": [s.as_dict() for s in self.skipped],
+            "decision": None,
+            "warnings": [],
+            "ranking": None,
             **self.extra,
         }
+
+
+def budget_gate(stage: Stage, tid: str, budget: str) -> str | None:
+    """A reason this technique is held back by the budget, or None."""
+    if stage == "retrieval" and tid in LLM_RETRIEVAL and budget == "free":
+        return f"{tid} calls an LLM on every query and the budget is free"
+    if (
+        stage == "retrieval"
+        and tid == "contextual_retrieval"
+        and budget in NEEDS_BUDGET_FOR_CONTEXT
+    ):
+        return (
+            "contextual retrieval adds a generated context per chunk "
+            f"(about 1.02 USD per million document tokens) and the budget is {budget}"
+        )
+    if stage == "reranking" and tid in ("llm_listwise", "llm_pointwise") and budget == "free":
+        return f"{tid} calls an LLM per query and the budget is free"
+    return None
 
 
 def _label(tech: Technique | None, fallback: str) -> str:
@@ -186,22 +210,6 @@ class _Resolver:
         tech = self.vocab.get(self.stage, tid)
         return tech.id if tech is not None else tid
 
-    def gate(self, tid: str) -> str | None:
-        """A reason this technique is held back by the budget, or None."""
-        budget = self.inputs.budget
-        if self.stage == "retrieval" and tid in LLM_RETRIEVAL and budget == "free":
-            return f"{tid} calls an LLM on every query and the budget is free"
-        if self.stage == "retrieval" and tid == "contextual_retrieval":
-            if budget in NEEDS_BUDGET_FOR_CONTEXT:
-                return (
-                    "contextual retrieval adds a generated context per chunk "
-                    f"(about 1.02 USD per million document tokens) and the budget is {budget}"
-                )
-        if self.stage == "reranking" and tid in ("llm_listwise", "llm_pointwise"):
-            if budget == "free":
-                return f"{tid} calls an LLM per query and the budget is free"
-        return None
-
     def usable(self, tid: str) -> tuple[Technique | None, str | None]:
         """(technique, why it cannot be used). ``None`` reason means usable."""
         tech = self.vocab.get(self.stage, tid)
@@ -209,7 +217,7 @@ class _Resolver:
             return None, f"{tid} is not in the vocabulary"
         if not tech.available:
             return tech, tech.reason or f"{tech.id} is {tech.status}"
-        held = self.gate(tech.id)
+        held = budget_gate(self.stage, tech.id, self.inputs.budget)
         if held is not None:
             return tech, held
         return tech, None
@@ -378,16 +386,34 @@ def _requirements_chunking(inputs: Inputs) -> tuple[str, str, str]:
 
 def select_chunking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
     r = _Resolver("chunking", inputs, vocab)
+    detail: dict[str, Any] | None = None
+    warnings: list[str] = []
     if inputs.signals is not None:
-        decision = decide_chunking(
+        detail = decide_chunking(
             inputs.signals, doc_type=inputs.doc_type, corpus_size=inputs.corpus_size
-        )
-        detail = decision.as_dict()
+        ).as_dict()
         method, size, overlap = detail["method"], detail["chunk_size"], detail["overlap"]
-        rule_id, confidence, reasons = detail["rule_id"], detail["confidence"], detail["reasons"]
+        rule_id, confidence = detail["rule_id"], detail["confidence"]
+        reasons = list(detail["reasons"])
         rule_signals = inputs.pick(*_CHUNK_RULE_SIGNALS.get(rule_id, ()))
-        if rule_id == "insufficient_text":
-            confidence = min(confidence, conf.CONFIDENCE_INSUFFICIENT)
+        changed = apply_modifiers(method, size, overlap, inputs.metrics)
+        if changed.method_rule is not None:
+            r.note(
+                method,
+                f"the decision rule {rule_id} picked {method}, then {changed.method_rule} "
+                f"replaced it with {changed.method}",
+                "not_selected",
+                **rule_signals,
+            )
+            rule_id = changed.method_rule
+            confidence = (
+                conf.signal_confidence(float((inputs.metrics or {})["repetition_score"]), 0.3)
+                if rule_id == "modifier_repetition"
+                else conf.from_margin(0.0)
+            )
+        method, size, overlap = changed.method, changed.chunk_size, changed.overlap
+        reasons += changed.notes
+        warnings = list(changed.warnings)
     else:
         method, rule_id, reason = _requirements_chunking(inputs)
         size, overlap = REQUIREMENTS_CHUNKING[method]
@@ -395,18 +421,23 @@ def select_chunking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
             conf.CONFIDENCE_DEFAULT if rule_id == "req_default" else conf.CONFIDENCE_REQUIREMENT
         )
         reasons, rule_signals = [reason], {}
-    preferences = [method, "recursive"]
-    tech, fallback = r.first_usable(preferences)
+    tech, fallback = r.first_usable(list(dict.fromkeys([method, "recursive"])))
     if fallback is not None:
-        method, size, overlap = tech.id, 512, 50
+        method, size, overlap = tech.id, DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
     params: dict[str, Any] = {"method": method, "chunk_size": size, "overlap": overlap}
     if method == "contextual":
         params["base_method"] = "recursive"
     primary = _primary(
-        r, tech, fallback, rule_id=rule_id, confidence=confidence, strength=None,
-        reasons=list(reasons), signals=rule_signals, params=params,
-    )  # fmt: skip
-    primary.strength = round(float(confidence), 2) if inputs.signals is not None else 0.8
+        r,
+        tech,
+        fallback,
+        rule_id=rule_id,
+        confidence=confidence,
+        strength=round(float(confidence), 2) if inputs.signals is not None else 0.8,
+        reasons=reasons,
+        signals=rule_signals,
+        params=params,
+    )
 
     if inputs.signals is not None:
         depth = inputs.sig("heading_depth")
@@ -442,9 +473,14 @@ def select_chunking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
         for tid in ("parent_child", "summary_augmented", "formula_preserving"):
             r.not_evaluated(tid, "heading depth, cross references and formula density")
     return StageResult(
-        "chunking", primary, r.finish_augmentations(), r.skipped, r.notes, rule_signals,
-        extra={"decision": detail if inputs.signals is not None else None},
-    )  # fmt: skip
+        "chunking",
+        primary,
+        r.finish_augmentations(),
+        r.skipped,
+        r.notes,
+        rule_signals,
+        extra={"decision": detail, "warnings": warnings},
+    )
 
 
 # -- retrieval (F-REC-03, F-REC-08) ----------------------------------------------------------------
@@ -568,7 +604,8 @@ def select_retrieval(inputs: Inputs, vocab: Vocabulary) -> StageResult:
         r.consider(
             "graph_rag", 0.6, xref > 0.05 and ner > 0.03,
             confidence=conf.from_margin(min(conf.margin(xref, 0.05), conf.margin(ner, 0.03))),
-            why_yes=f"cross_ref_ratio {_g(xref)} (> 0.05) and named_entity_density {_g(ner)} (> 0.03)",
+            why_yes=f"cross_ref_ratio {_g(xref)} (> 0.05) and named_entity_density "
+            f"{_g(ner)} (> 0.03)",
             why_no=f"cross_ref_ratio {_g(xref)} must exceed 0.05 and named_entity_density "
             f"{_g(ner)} must exceed 0.03",
             signals=inputs.pick("cross_ref_ratio", "named_entity_density"),
@@ -584,7 +621,7 @@ def select_retrieval(inputs: Inputs, vocab: Vocabulary) -> StageResult:
         r.consider(
             "metadata_filter", 0.7, depth >= 2,
             confidence=conf.signal_confidence(depth, 2),
-            why_yes=f"heading_depth {_g(depth)} is at least 2: section metadata can narrow the search",
+            why_yes=f"heading_depth {_g(depth)} is at least 2: section metadata narrows the search",
             why_no=f"heading_depth {_g(depth)} is below 2",
             signals=inputs.pick("heading_depth"),
         )  # fmt: skip
@@ -598,7 +635,9 @@ def select_retrieval(inputs: Inputs, vocab: Vocabulary) -> StageResult:
         r.consider(
             "sub_query", 0.75, q == "multi-hop" and inputs.priority != "speed",
             confidence=conf.CONFIDENCE_REQUIREMENT,
-            why_yes="the questions are multi-hop", why_no=f"query type is {q}, not multi-hop",
+            why_yes="the questions are multi-hop",
+            why_no=f"needs multi-hop questions without speed priority; query type is {q}, "
+            f"priority is {inputs.priority}",
             signals={},
         )  # fmt: skip
         r.consider(
@@ -666,11 +705,11 @@ def _requirements_reranking(inputs: Inputs) -> tuple[str, str, str]:
 
 def _cascade_params(r: _Resolver) -> tuple[dict[str, Any], str | None]:
     """The cascade stages: a fast first pass, then the best second stage that can run."""
-    second, problem = r.usable("cross_encoder")
+    _, problem = r.usable("cross_encoder")
     if problem is None:
         stages = [{"method": "flashrank", "keep": 20}, {"method": "cross_encoder", "keep": 5}]
         return {"stages": stages}, None
-    llm, llm_problem = r.usable("llm_pointwise")
+    _, llm_problem = r.usable("llm_pointwise")
     if r.inputs.budget == "free":
         return {}, (
             f"cascade needs a second stage: cross_encoder ({problem}) and llm_pointwise "
@@ -703,27 +742,41 @@ def select_reranking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
         )
         signals = {}
     chain = list(dict.fromkeys([wanted, *RERANK_FALLBACKS.get(wanted, []), "flashrank"]))
-    params: dict[str, Any] = {}
-    if chain[0] == "cascade":
+    stages: list[dict[str, Any]] = []
+    stage_note: str | None = None
+    if "cascade" in chain:
         cascade_params, blocked = _cascade_params(r)
         if blocked is not None:
             r.note("cascade", blocked, "gated")
             chain.remove("cascade")
         else:
-            params = cascade_params
+            stages = cascade_params["stages"]
+            stage_note = cascade_params.get("note")
     tech, fallback = r.first_usable(chain)
     if wanted == "cascade" and tech.id != "cascade":
         fallback = "cascade"
+    params: dict[str, Any] = {"method": tech.id}
+    if tech.id == "cascade":
+        # Only keys the rerank registry accepts: the note goes into the reasons.
+        params["parameters"] = {"stages": stages}
     primary = _primary(
-        r, tech, fallback, rule_id=rule_id, confidence=confidence, strength=None,
-        reasons=[why], signals=signals, params={"method": tech.id, **({"parameters": params} if params and tech.id == "cascade" else {})},
-    )  # fmt: skip
-    if wanted == "cascade" and fallback is None:
-        primary.reasons.append(
-            "Stages: " + " then ".join(s["method"] for s in params["stages"]) + "."
-        )
-        if "note" in params:
-            primary.reasons.append(str(params["note"]) + ".")
+        r,
+        tech,
+        fallback,
+        rule_id=rule_id,
+        confidence=confidence,
+        strength=None,
+        reasons=[why],
+        signals=signals,
+        params=params,
+    )
+    if tech.id == "cascade":
+        primary.reasons.append("Stages: " + " then ".join(x["method"] for x in stages) + ".")
+        if stage_note is not None:
+            primary.reasons.append(f"{stage_note}.")
+        for x in stages:
+            reason = f"{x['method']} runs as a stage of the cascade"
+            r.note(x["method"], reason, "not_selected", **signals)
 
     if inputs.signals is not None:
         hd = inputs.sig("heading_density")
@@ -811,7 +864,9 @@ def _profile_embedding(inputs: Inputs) -> tuple[str, str, float, str, dict[str, 
         )  # fmt: skip
     if words > HUGE_CORPUS_WORDS:
         return (
-            "text-embedding-3-small", "huge_corpus", conf.signal_confidence(words, HUGE_CORPUS_WORDS),
+            "text-embedding-3-small",
+            "huge_corpus",
+            conf.signal_confidence(words, HUGE_CORPUS_WORDS),
             f"total_words {_g(words)} (> 500000): an inexpensive general model.",
             inputs.pick("total_words"),
         )  # fmt: skip
@@ -870,14 +925,19 @@ def select_embedding(inputs: Inputs, vocab: Vocabulary) -> StageResult:
     ranked = ranked_embeddings(inputs, vocab)
     if not ranked:
         raise LookupError("no embedding model is available")
-    chain = [wanted, *(model for model, _ in ranked)]
+    chain = [model for model, _ in ranked]
     wanted_tech = vocab.get("embedding", wanted)
-    if wanted_tech is not None and wanted_tech.available:
-        entry = wanted_tech.extra.get("catalogue") or {}
-        if not _budget_ok(inputs.budget, entry):
-            r.note(wanted_tech.id, f"{wanted_tech.id} exceeds the {inputs.budget} budget", "gated")
-            chain = chain[1:]
-    tech, fallback = r.first_usable(list(dict.fromkeys(chain)))
+    over_budget = (
+        wanted_tech is not None
+        and wanted_tech.available
+        and not _budget_ok(inputs.budget, wanted_tech.extra.get("catalogue") or {})
+    )
+    if over_budget:
+        r.note(wanted, f"{wanted} exceeds the {inputs.budget} budget", "gated")
+    else:
+        chain.insert(0, wanted)
+    tech, _ = r.first_usable(list(dict.fromkeys(chain)))
+    fallback = wanted if tech.id != wanted else None
     matched = dict(ranked).get(tech.id, ())
     reasons = [why]
     if fallback is not None:

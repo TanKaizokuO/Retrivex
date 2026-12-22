@@ -6,10 +6,13 @@ analysis signals, so there is one definition of each. Pure logic.
 
 import re
 from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from retrivex.analysis.classify import classify
 from retrivex.analysis.signals import (
+    compute_signals,
     is_heading_line,
     is_list_item,
     is_table_row,
@@ -68,22 +71,28 @@ def _indented_runs(lines: list[str], fenced: list[bool], minimum: int = 4) -> in
     return count
 
 
-def profile_text(
-    text: str,
-    doc_type: str | None = None,
-    *,
-    enable_nli: bool = False,
-) -> dict[str, Any]:
-    """The profile of ``text``. ``doc_type`` given by the caller wins; otherwise it is classified
-    (``doc_type_source`` says which, ``doc_type_confidence`` how sure the classifier was)."""
-    if len(text) > MAX_PROFILE_CHARS:
-        raise TextTooLarge(f"Text is longer than {MAX_PROFILE_CHARS} characters")
+@dataclass(frozen=True)
+class TextStats:
+    """The structure counts of one text (no size cap: documents may exceed the profiler's)."""
+
+    chars: int
+    words: tuple[str, ...]
+    sentences: int
+    paragraphs: int
+    headings: int
+    tables: int
+    lists: int
+    code_blocks: int
+    repetition: float
+
+    @property
+    def has_complex_structure(self) -> bool:
+        return self.tables + self.headings > 5
+
+
+def text_stats(text: str) -> TextStats:
     lines = text.splitlines()
     words = words_of(text)
-    total_words = len(words)
-    sentences = len(sentence_spans(text)) if total_words else 0
-    paragraphs = max(len(paragraph_spans(text)), 1)
-
     fenced: list[bool] = []
     in_fence = False
     fence_markers = 0
@@ -94,15 +103,7 @@ def profile_text(
             fenced.append(True)
         else:
             fenced.append(in_fence)
-    headings = sum(
-        1 for line, f in zip(lines, fenced, strict=True) if not f and is_heading_line(line)
-    )
-    tables = _runs([is_table_row(line) for line in lines])
-    lists = _runs([is_list_item(line) for line in lines])
-    code_blocks = fence_markers // 2 + _indented_runs(lines, fenced)
-
     lowered = [w.lower() for w in words]
-    diversity = round(len(set(lowered)) / total_words, 4) if total_words else 0.0
     if len(lowered) >= SHINGLE:
         shingles = [
             hash(tuple(lowered[i : i + SHINGLE])) for i in range(len(lowered) - SHINGLE + 1)
@@ -110,19 +111,72 @@ def profile_text(
         repetition = round((len(shingles) - len(set(shingles))) / len(shingles), 4)
     else:
         repetition = 0.0
-    avg_sentence = round(total_words / sentences, 2) if sentences else 0.0
+    return TextStats(
+        chars=len(text),
+        words=tuple(words),
+        sentences=len(sentence_spans(text)) if words else 0,
+        paragraphs=max(len(paragraph_spans(text)), 1),
+        headings=sum(
+            1 for line, f in zip(lines, fenced, strict=True) if not f and is_heading_line(line)
+        ),
+        tables=_runs([is_table_row(line) for line in lines]),
+        lists=_runs([is_list_item(line) for line in lines]),
+        code_blocks=fence_markers // 2 + _indented_runs(lines, fenced),
+        repetition=repetition,
+    )
+
+
+def _complexity(avg_sentence: float) -> str:
     if avg_sentence < 15:
-        complexity = "simple"
-    elif avg_sentence <= 25:
-        complexity = "moderate"
-    else:
-        complexity = "complex"
+        return "simple"
+    return "moderate" if avg_sentence <= 25 else "complex"
+
+
+def profile_metrics(texts: Sequence[str]) -> dict[str, Any]:
+    """The values the recommendation modifiers read (F-SUG-04), for one text or a corpus.
+
+    For a corpus the repetition score is the word-weighted mean, and the structure is complex when
+    documents holding more than half of the words are complex. One text gives the profiler's
+    values."""
+    stats = [text_stats(t) for t in texts]
+    words = sum(len(s.words) for s in stats)
+    sentences = sum(s.sentences for s in stats)
+    paragraphs = sum(s.paragraphs for s in stats)
+    weight = max(words, 1)
+    complex_words = sum(len(s.words) for s in stats if s.has_complex_structure)
+    return {
+        "total_words": words,
+        "repetition_score": round(sum(s.repetition * len(s.words) for s in stats) / weight, 4),
+        "has_complex_structure": complex_words * 2 > words,
+        "content_density": round(sum(s.chars for s in stats) / max(paragraphs, 1), 2),
+        "language_complexity": _complexity(round(words / sentences, 2) if sentences else 0.0),
+        "code_block_count": sum(s.code_blocks for s in stats),
+    }
+
+
+def profile_text(
+    text: str,
+    doc_type: str | None = None,
+    *,
+    enable_nli: bool = False,
+) -> dict[str, Any]:
+    """The profile of ``text``. ``doc_type`` given by the caller wins; otherwise it is classified
+    (``doc_type_source`` says which, ``doc_type_confidence`` how sure the classifier was)."""
+    if len(text) > MAX_PROFILE_CHARS:
+        raise TextTooLarge(f"Text is longer than {MAX_PROFILE_CHARS} characters")
+    stats = text_stats(text)
+    signals = compute_signals(text)
+    words, paragraphs = stats.words, stats.paragraphs
+    total_words = len(words)
+    lowered = [w.lower() for w in words]
+    diversity = round(len(set(lowered)) / total_words, 4) if total_words else 0.0
+    avg_sentence = round(total_words / stats.sentences, 2) if stats.sentences else 0.0
     topics = Counter(w for w in lowered if len(w) >= 4 and not w.isdigit() and w not in STOP_WORDS)
 
     if doc_type is not None and doc_type.strip():
         resolved, confidence, source = doc_type.strip(), None, "caller"
     else:
-        found = classify(text, None, enable_nli=enable_nli)
+        found = classify(text, signals, enable_nli=enable_nli)
         resolved, confidence, source = found.doc_type, found.confidence, found.source
     return {
         "doc_type": resolved,
@@ -134,13 +188,14 @@ def profile_text(
         "total_paragraphs": paragraphs,
         "avg_paragraph_length": round(total_words / paragraphs, 2),
         "vocabulary_diversity": diversity,
-        "heading_count": headings,
-        "table_count": tables,
-        "code_block_count": code_blocks,
-        "list_count": lists,
-        "has_complex_structure": tables + headings > 5,
+        "heading_count": stats.headings,
+        "table_count": stats.tables,
+        "code_block_count": stats.code_blocks,
+        "list_count": stats.lists,
+        "has_complex_structure": stats.has_complex_structure,
         "content_density": round(len(text) / paragraphs, 2) if text else 0.0,
-        "repetition_score": repetition,
-        "language_complexity": complexity,
+        "repetition_score": stats.repetition,
+        "language_complexity": _complexity(avg_sentence),
         "top_topics": [w for w, _ in topics.most_common(10)],
+        "content_signals": signals,
     }

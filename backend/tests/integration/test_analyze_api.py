@@ -137,6 +137,10 @@ async def test_corpus_with_zip_entries(
     assert by_name["bundle.zip/empty.txt"]["status"] == "failed"
     assert by_name["bundle.zip/__MACOSX/._guide.md"]["status"] == "failed"
     assert body["analyzed_count"] == 3
+    assert body["pipeline_recommendation"]["status"] == "ok"
+    assert set(body["pipeline_recommendation"]["stages"]) == {
+        "chunking", "retrieval", "reranking", "embedding",
+    }  # fmt: skip
     assert body["pipeline_recommendation"]["budget"] == "free"
     assert body["pipeline_recommendation"]["priority"] == "cost"
     assert body["corpus_size"] == "small"

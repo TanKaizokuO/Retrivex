@@ -34,6 +34,7 @@ from retrivex.ingest.validation import (
 )
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobContext, register
+from retrivex.recommend import vocabulary
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +177,7 @@ async def analyze_sources(
         lambda: report.analyze_corpus(
             sources,
             enable_nli=settings.enable_nli,
-            embedding_model=settings.default_embedding_model,
+            vocabulary=vocabulary.build(settings),
             file_count=file_count,
             priority=priority,
             budget=budget,
@@ -196,7 +197,7 @@ async def analyze_single(
             source.name,
             source.text,
             enable_nli=settings.enable_nli,
-            embedding_model=settings.default_embedding_model,
+            vocabulary=vocabulary.build(settings),
             priority=priority,
             budget=budget,
         )
@@ -270,6 +271,7 @@ async def analyze_project(
             "recommendation": result["pipeline_recommendation"],
             "recommended_config": result["recommended_config"],
             "content_signals": result["content_signals"],
+            "profile_metrics": result["profile_metrics"],
             "status": result["status"],
             "analyzed_count": result["analyzed_count"],
             "failed_count": result["failed_count"],

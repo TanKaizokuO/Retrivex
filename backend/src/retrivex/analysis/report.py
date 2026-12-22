@@ -15,7 +15,10 @@ from typing import Any
 
 from retrivex.analysis.classify import Classification, classify
 from retrivex.analysis.decision import ChunkingDecision, corpus_size_band, decide_chunking
+from retrivex.analysis.profile import profile_metrics
 from retrivex.analysis.signals import CODE_THRESHOLD_FLAG, compute_signals, merge_signals, words_of
+from retrivex.recommend import engine
+from retrivex.recommend.vocabulary import Vocabulary
 
 logger = logging.getLogger(__name__)
 
@@ -77,32 +80,33 @@ def recommended_config(decision: ChunkingDecision, embedding_model: str) -> dict
 
 
 def pipeline_recommendation(
-    decision: ChunkingDecision,
+    texts: Sequence[str],
+    signals: Mapping[str, float],
     *,
+    doc_type: str,
     corpus_size: str,
     file_count: int,
     priority: str,
     budget: str,
-    embedding_model: str,
-) -> dict[str, Any]:
-    """The pipeline advice available so far: the chunking decision with the real corpus size,
-    priority and budget. Retrieval, reranking and embedding advice arrives with the recommender
-    (``status`` is ``partial`` until then). A failure here never fails the analysis."""
+    vocabulary: Vocabulary,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """(the recommender's output for the analysed text, the profile metrics it used). A failure
+    here never fails the analysis: the recommendation says ``failed`` and the metrics are None."""
     try:
-        return {
-            "status": "partial",
-            "source": "rule_based",
-            "corpus_size": corpus_size,
-            "file_count": file_count,
-            "priority": priority,
-            "budget": budget,
-            "chunking": decision.as_dict(),
-            "embedding_model": embedding_model,
-            "note": "Retrieval, reranking and embedding advice is not part of this result yet.",
-        }
-    except (KeyError, ValueError, TypeError) as exc:  # pragma: no cover - defensive
+        metrics = profile_metrics(texts)
+        recommendation = engine.recommend(
+            vocabulary,
+            signals=signals,
+            metrics=metrics,
+            doc_type=doc_type,
+            corpus_size=corpus_size,
+            priority=priority,
+            budget=budget,
+        ).as_dict()
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:
         logger.warning("pipeline recommendation failed", extra={"error_type": type(exc).__name__})
-        return {"status": "failed", "error": "The pipeline recommendation could not be built"}
+        return {"status": "failed", "error": "The pipeline recommendation could not be built"}, None
+    return {**recommendation, "file_count": file_count}, metrics
 
 
 def _classification_out(c: Classification) -> dict[str, Any]:
@@ -114,7 +118,7 @@ def analyze_text(
     text: str,
     *,
     enable_nli: bool = False,
-    embedding_model: str,
+    vocabulary: Vocabulary,
     corpus_size: str = "small",
     file_count: int = 1,
     priority: str = DEFAULT_PRIORITY,
@@ -124,6 +128,17 @@ def analyze_text(
     signals = compute_signals(text)
     classification = classify(text, signals, enable_nli=enable_nli)
     decision = decide_chunking(signals, doc_type=classification.doc_type, corpus_size=corpus_size)
+    embedding_model = vocabulary.settings.default_embedding_model
+    recommendation, metrics = pipeline_recommendation(
+        [text],
+        signals,
+        doc_type=classification.doc_type,
+        corpus_size=corpus_size,
+        file_count=file_count,
+        priority=priority,
+        budget=budget,
+        vocabulary=vocabulary,
+    )
     return {
         "filename": name,
         "status": "ok",
@@ -136,14 +151,8 @@ def analyze_text(
         "content_signals": signals,
         "structure": structure_of(signals),
         "density": density_of(text, signals),
-        "pipeline_recommendation": pipeline_recommendation(
-            decision,
-            corpus_size=corpus_size,
-            file_count=file_count,
-            priority=priority,
-            budget=budget,
-            embedding_model=embedding_model,
-        ),
+        "pipeline_recommendation": recommendation,
+        "profile_metrics": metrics,
     }
 
 
@@ -173,7 +182,7 @@ def analyze_corpus(
     sources: Sequence[Source],
     *,
     enable_nli: bool = False,
-    embedding_model: str,
+    vocabulary: Vocabulary,
     file_count: int | None = None,
     priority: str = DEFAULT_PRIORITY,
     budget: str = DEFAULT_BUDGET,
@@ -199,7 +208,7 @@ def analyze_corpus(
                     source.name,
                     source.text,
                     enable_nli=enable_nli,
-                    embedding_model=embedding_model,
+                    vocabulary=vocabulary,
                     corpus_size=size,
                     file_count=total,
                     priority=priority,
@@ -230,6 +239,7 @@ def analyze_corpus(
             structure=None,
             density=None,
             pipeline_recommendation=None,
+            profile_metrics=None,
             corpus_fingerprint=None,
             error="No file could be analysed",
         )
@@ -250,6 +260,17 @@ def analyze_corpus(
     merged_density = density_of(
         " ".join(s.text[:SAMPLE_CHARS] for s in sources if s.error is None), merged
     )
+    embedding_model = vocabulary.settings.default_embedding_model
+    recommendation, metrics = pipeline_recommendation(
+        [s.text for s in sources if s.error is None and s.text.strip()],
+        merged,
+        doc_type=doc_type,
+        corpus_size=size,
+        file_count=total,
+        priority=priority,
+        budget=budget,
+        vocabulary=vocabulary,
+    )
     result.update(
         document_type=doc_type,
         confidence_score=confidence,
@@ -266,14 +287,8 @@ def analyze_corpus(
         content_signals=merged,
         structure=structure_of(merged),
         density=merged_density,
-        pipeline_recommendation=pipeline_recommendation(
-            decision,
-            corpus_size=size,
-            file_count=total,
-            priority=priority,
-            budget=budget,
-            embedding_model=embedding_model,
-        ),
+        pipeline_recommendation=recommendation,
+        profile_metrics=metrics,
         corpus_fingerprint=_fingerprint(merged, doc_type),
         error=None,
     )

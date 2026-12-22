@@ -113,3 +113,4 @@ class ProfileOut(BaseModel):
     repetition_score: float
     language_complexity: Literal["simple", "moderate", "complex"]
     top_topics: list[str]
+    content_signals: dict[str, float]

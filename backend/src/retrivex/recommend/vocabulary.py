@@ -15,7 +15,7 @@ Aliases (spec names) resolve to the one id: `dense` is `semantic`, `query_decomp
 Pure: no FastAPI or database imports. `build` takes the settings (key availability).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from retrivex.analysis.classify import DOC_TYPES
@@ -23,6 +23,8 @@ from retrivex.chunking import registry as chunking_registry
 from retrivex.chunking.base import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
 from retrivex.config import Settings
 from retrivex.providers.embeddings.catalogue import UNSUPPORTED_MODELS, list_catalogue
+from retrivex.providers.errors import ProviderUnavailable
+from retrivex.providers.llm.base import get_llm
 from retrivex.rerank import registry as rerank_registry
 from retrivex.retrieval import registry as retrieval_registry
 from retrivex.retrieval.base import (
@@ -354,7 +356,24 @@ def _embedding(settings: Settings) -> list[Technique]:
     return out
 
 
+def _llm_problem(settings: Settings) -> str | None:
+    """Why no language model can be built (offline `fake` counts as one), or None."""
+    try:
+        get_llm(settings)
+    except ProviderUnavailable as exc:
+        return exc.message
+    return None
+
+
 def build(settings: Settings) -> Vocabulary:
     """The vocabulary for the current environment (keys and extras decide availability)."""
     techniques = [*_chunking(), *_retrieval(), *_reranking(), *_embedding(settings)]
+    problem = _llm_problem(settings)
+    if problem is not None:
+        techniques = [
+            replace(t, status="unavailable", reason=problem, executes_as=None)
+            if t.needs_llm and t.available
+            else t
+            for t in techniques
+        ]
     return Vocabulary(techniques, settings)
