@@ -8,11 +8,32 @@ that have no threshold use the fixed values below. The scale is published in eve
 The spec's research-backing and maturity tables were never captured, so they are not used: a
 confidence here depends on the input signals only. The per-technique ``strength`` (0.6 .. 0.9) is a
 separate number: the author-assigned prior for how useful the technique is when its rule fires.
+
+**Measured prior** (P22). `retrivex bench calibrate` measures the rule engine's recommendation for
+each group of the sample corpus. `measured_prior` returns that rank and regret only for a request
+with the same content signals, document type and chosen techniques as a calibrated group. It is
+reported beside the confidence and never changes it: the measurement comes from the same small
+sample corpus it is judged on, so it is not independent validation.
 """
 
-from collections.abc import Iterable
+import hashlib
+import json
+import logging
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
 
 from retrivex.analysis.decision import margin_confidence
+
+logger = logging.getLogger(__name__)
+
+CALIBRATION_RELATIVE = Path("calibration") / "results.json"
+FINGERPRINT_DECIMALS = 6  # enough to tell documents apart, stable against float summation order
+MEASURED_NOTE = (
+    "Measured on the '{group}' group of Retrivex's own sample corpus (offline hash embedder, fake "
+    "LLM, agent-written labels), for content and techniques identical to this request. An "
+    "in-sample measurement, not independent validation."
+)
 
 CONFIDENCE_REQUIREMENT = 0.8  # the rule follows from a requirement the caller stated
 CONFIDENCE_DEFAULT = 0.5  # no rule matched; the default branch
@@ -62,3 +83,65 @@ def overall(confidences: Iterable[float]) -> float:
 
 def scale() -> dict[str, object]:
     return {"points": [dict(p) for p in SCALE], "formula": SCALE_NOTE}
+
+
+def signals_fingerprint(signals: Mapping[str, float], doc_type: str) -> str:
+    """Identifies the content a recommendation was made for (no text, numbers only)."""
+    rounded = {k: round(float(v), FINGERPRINT_DECIMALS) for k, v in signals.items()}
+    payload = json.dumps({"doc_type": doc_type, "signals": rounded}, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def primary_config(
+    chunking: Mapping[str, Any],
+    retrieval: Mapping[str, Any],
+    reranking: Mapping[str, Any],
+    embedding_model: str,
+) -> dict[str, Any]:
+    """The comparable form of the four primary choices (augmentations are not part of it)."""
+    return {
+        "chunking": dict(chunking),
+        "retrieval": dict(retrieval),
+        "reranking": dict(reranking),
+        "embedding": embedding_model,
+    }
+
+
+def calibration_path(bench_results_dir: str | None) -> Path:
+    """`<bench results>/calibration/results.json`. `bench_results_dir` is the configured
+    directory of the *default* sweep, so the calibration directory is its sibling."""
+    if bench_results_dir:
+        return Path(bench_results_dir).parent / CALIBRATION_RELATIVE
+    return Path(__file__).resolve().parents[4] / "bench" / "results" / CALIBRATION_RELATIVE
+
+
+def measured_prior(
+    path: Path, *, signals: Mapping[str, float], doc_type: str, config: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """The calibration result for this content and these techniques, or None (no file, no match,
+    or an unreadable file, which is logged)."""
+    if not path.is_file():
+        return None
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        fingerprint = signals_fingerprint(signals, doc_type)
+        for group in document["groups"]:
+            if group["signals_fingerprint"] != fingerprint:
+                continue
+            if group["recommendation"]["primaries"] != config:
+                continue
+            result, mapped = group["result"], group["mapped"]
+            return {
+                "rank": int(result["rank"]),
+                "regret": float(result["regret"]),
+                "cells": int(result["cells"]),
+                "tied_cells": int(result["tied_with_recommended"]),
+                "metric": str(document["metric"]),
+                "group": str(group["group"]),
+                "measured_config": str(mapped["label"]),
+                "exact": bool(mapped["exact"]),
+                "note": MEASURED_NOTE.format(group=group["group"]),
+            }
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.warning("calibration file unreadable", extra={"error_type": type(exc).__name__})
+    return None

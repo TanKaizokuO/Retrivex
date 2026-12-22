@@ -45,6 +45,7 @@ class Recommendation:
     why_not: list[dict[str, Any]]
     alternatives: list[dict[str, Any]]
     estimates: dict[str, Any]
+    measured: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         i = self.inputs
@@ -78,6 +79,7 @@ class Recommendation:
             "why_not": self.why_not,
             "alternatives": self.alternatives,
             "estimates": self.estimates,
+            **({"measured": self.measured} if self.measured is not None else {}),
         }
 
 
@@ -221,6 +223,16 @@ def _summary(inputs: Inputs, results: dict[Stage, StageResult], overall: float) 
     return " ".join(sentences)
 
 
+def primaries_of(results: Mapping[Stage, StageResult]) -> dict[str, Any]:
+    """The four primary choices in the form the calibration results store."""
+    return conf.primary_config(
+        results["chunking"].primary.params,
+        results["retrieval"].primary.params,
+        results["reranking"].primary.params,
+        results["embedding"].primary.id,
+    )
+
+
 def recommend(
     vocab: Vocabulary,
     *,
@@ -256,6 +268,14 @@ def recommend(
     chosen = [c.confidence for s in STAGES for c in (results[s].primary, *results[s].augmentations)]
     overall = conf.overall(chosen)
     why = why_not_mod.build(vocab, inputs, results)
+    measured = None
+    if signals is not None:
+        measured = conf.measured_prior(
+            conf.calibration_path(vocab.settings.bench_results_dir),
+            signals=signals,
+            doc_type=doc_type,
+            config=primaries_of(results),
+        )
     return Recommendation(
         inputs=inputs,
         stages=results,
@@ -264,4 +284,5 @@ def recommend(
         why_not=why,
         alternatives=_alternatives(vocab, inputs, results),
         estimates=_estimates(inputs, results, llm_model or vocab.settings.llm_model),
+        measured=measured,
     )

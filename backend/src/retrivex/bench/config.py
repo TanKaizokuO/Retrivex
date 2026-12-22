@@ -163,13 +163,14 @@ class SweepSpec(BaseModel):
     retrievers: list[RetrieverSpec] = Field(min_length=1)
     rerankers: list[RerankerSpec] = Field(default_factory=lambda: [RerankerSpec()], min_length=1)
     k_values: list[int] = Field(default_factory=lambda: list(DEFAULT_K_VALUES), min_length=1)
+    recall_ks: list[int] = Field(default_factory=list)  # extra `recall@k` metrics (besides @5)
     groups: list[str] | None = None
     documents: list[str] | None = None
     seed: int = 42
     candidates: int = Field(default=20, ge=1, le=MAX_K)
     fetch_k: int = Field(default=DEFAULT_FETCH_K, ge=1, le=200)
 
-    @field_validator("k_values")
+    @field_validator("k_values", "recall_ks")
     @classmethod
     def _k_values(cls, values: list[int]) -> list[int]:
         if any(not 1 <= k <= MAX_K for k in values):
@@ -186,7 +187,7 @@ class SweepSpec(BaseModel):
     @property
     def depth(self) -> int:
         """How many ranked chunks each query keeps (at least 10 for MRR@10 and nDCG@10)."""
-        return max([10, *self.k_values])
+        return max([10, *self.k_values, *self.recall_ks])
 
     def configs(self) -> Iterator[SweepConfig]:
         """Every cell, with the chunker and model as the outer loops so chunking, embedding and

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import platform
 import subprocess
+from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -269,3 +270,279 @@ def write_report(document: dict[str, Any], out_dir: Path) -> tuple[Path, Path]:
     json_path.write_text(json.dumps(document, indent=2, sort_keys=False) + "\n", encoding="utf-8")
     md_path.write_text(render_markdown(document), encoding="utf-8")
     return json_path, md_path
+
+
+# -- calibration, contextual A/B and docs/benchmark-report.md (P22) -------------------------------
+
+ANTHROPIC_URL = "https://www.anthropic.com/engineering/contextual-retrieval"
+# Fewer missed items than this in every baseline arm and an A/B difference is noise.
+MIN_MISSED_ITEMS = 5
+
+
+def _recommended(primaries: Mapping[str, Any]) -> str:
+    c = primaries["chunking"]
+    method = c["method"]
+    if method == "contextual":
+        method = f"contextual({c.get('base_method', 'recursive')})"
+    return (
+        f"{method} {c['chunk_size']}/{c['overlap']}, {primaries['retrieval']['strategy']}, "
+        f"{primaries['reranking']['method']}"
+    )
+
+
+def _short_cell(label: str) -> str:
+    """A cell label without the embedding model (every cell of these grids uses one)."""
+    parts = label.split(" · ")
+    return ", ".join([parts[0], *parts[2:]])
+
+
+def _summary_row(name: str, summary: Mapping[str, Any]) -> str:
+    n = summary["groups"]
+    return (
+        f"| {name} | {summary['top1']}/{n} | {summary['top1_unique']}/{n} | "
+        f"{summary['top3']}/{n} | {summary['mean_regret']:.3f} | {summary['max_regret']:.3f} |"
+    )
+
+
+def calibration_tables(document: Mapping[str, Any]) -> list[str]:
+    """The headline and per-group tables of a calibration document."""
+    summary, groups = document["summary"], document["groups"]
+    n = summary["groups"]
+    cells = groups[0]["result"]["cells"]
+    lines = [
+        f"**The recommender picked the best config in {summary['top1']}/{n} groups and a top-3 "
+        f"config in {summary['top3']}/{n}. Mean regret: {summary['mean_regret']:.3f} MRR@10 "
+        f"(largest {summary['max_regret']:.3f}).** Each group has its own grid of {cells} cells.",
+        "",
+        "Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells share a "
+        'rank; "best, untied" counts only groups where no other cell matches the recommended '
+        "one.",
+        "",
+        "| choice | best (ties count) | best, untied | top-3 | mean regret | max regret |",
+        "|---|---|---|---|---|---|",
+        _summary_row("Recommender (headline)", summary),
+    ]
+    if document.get("default_summary"):
+        lines.append(
+            _summary_row(
+                "Fixed default: recursive 512/50, hybrid, no reranker", document["default_summary"]
+            )
+        )
+    lines.append(_summary_row("Recommender, whole-corpus index", document["whole_corpus_summary"]))
+    lines += [
+        "",
+        f"Chance baseline: a cell drawn at random from the grid would be expected to be best in "
+        f"{summary['expected_top1_by_chance']:.2f} of {n} groups and top-3 in "
+        f"{summary['expected_top3_by_chance']:.2f}, with mean regret "
+        f"{summary['mean_regret_of_grid']:.3f}. The whole-corpus row searches the same questions "
+        "against all documents (a sensitivity check, not the headline).",
+        "",
+        "### By group",
+        "",
+        "| group | questions | recommended (chunking, retriever, reranker) | measured cell | exact "
+        "| MRR@10 | best MRR@10 | regret | rank | tied with it | cells at best |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for g in groups:
+        r, mapped = g["result"], g["mapped"]
+        lines.append(
+            f"| {g['group']} | {g['golden_counts']['answerable']} | "
+            f"{_recommended(g['recommendation']['primaries'])} | {_short_cell(mapped['label'])} | "
+            f"{'yes' if mapped['exact'] else 'no'} | {r['mrr']:.3f} | {r['best_mrr']:.3f} | "
+            f"{r['regret']:.3f} | {r['rank']}/{r['cells']} | {r['tied_with_recommended']} | "
+            f"{r['best_count']} |"
+        )
+    lines += ["", "### Best cells by group (up to three of the tied ones)", ""]
+    for g in groups:
+        best = "; ".join(_short_cell(label) for label in g["result"]["best_labels"])
+        lines.append(f"- **{g['group']}** ({g['result']['best_count']} at best): {best}")
+    lines += ["", "### Where the grid could not measure the recommendation exactly", ""]
+    missing = [
+        f"- **{g['group']}**, {m['stage']}: recommended `{m['recommended']}`, measured "
+        f"`{m['measured']}`"
+        for g in groups
+        for m in g["mapped"]["mismatches"]
+    ]
+    lines += missing or ["- No primary choice differed from its measured cell."]
+    extras = [
+        f"- **{g['group']}**: "
+        + "; ".join(
+            f"{stage}: {', '.join(ids)}"
+            for stage, ids in g["recommendation"]["augmentations_not_measured"].items()
+        )
+        for g in groups
+        if g["recommendation"]["augmentations_not_measured"]
+    ]
+    if extras:
+        lines += [
+            "",
+            "Recommended augmentations are not part of the grid, so none of them was measured:",
+            "",
+            *extras,
+        ]
+    return lines
+
+
+def _pct(value: float | None) -> str:
+    return "n/a (baseline never fails)" if value is None else f"{value:+.0%}"
+
+
+def ab_tables(document: Mapping[str, Any]) -> list[str]:
+    """The arm-by-arm comparison of a contextual A/B document."""
+    comparison, env, spec = document["comparison"], document["environment"], document["spec"]
+    arms = comparison["arms"]
+    items = arms[0]["items"]
+    chunks = int(arms[0]["baseline"]["chunks"])
+    missed = max(a["baseline"]["missed_items@20"] for a in arms)
+    chance = min(1.0, 20 / chunks)
+    if missed < MIN_MISSED_ITEMS:
+        verdict = (
+            f"**This A/B cannot discriminate.** The worst baseline arm misses only {missed:.1f} of "
+            f"{items} questions at 20, so a difference of one or two questions swings the relative "
+            "figure widely. The index has "
+            f"{chunks} chunks and the top 20 is {chance:.0%} of it. Read the reductions below as "
+            "noise, not as a finding about contextual retrieval."
+        )
+    else:
+        verdict = (
+            f"The worst baseline arm misses {missed:.1f} of {items} questions at 20, out of an "
+            f"index of {chunks} chunks (the top 20 is {chance:.0%} of it). The sample is still "
+            "small and no significance test was run."
+        )
+    lines = [
+        verdict,
+        "",
+        f"{items} answerable questions, {len(env['documents'])} documents. Relative reduction is "
+        "positive when contextual chunking fails less; recall@5 and MRR@10 are shown because they "
+        "have more room to move than recall@20.",
+        "",
+        "| retriever | reranker | failure@20 plain | failure@20 contextual | relative reduction "
+        "| recall@5 plain → contextual | MRR@10 plain → contextual |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for a in arms:
+        b, c = a["baseline"], a["contextual"]
+        lines.append(
+            f"| {a['retriever']} | {a['reranker']} | {b['failure_rate@20']:.1%} | "
+            f"{c['failure_rate@20']:.1%} | {_pct(a['relative_reduction'])} | "
+            f"{b['recall@5']:.3f} → {c['recall@5']:.3f} | {b['mrr@10']:.3f} → {c['mrr@10']:.3f} |"
+        )
+    hybrid = [a for a in arms if a["retriever"].startswith("hybrid")]
+    if hybrid:
+        lines += [
+            "",
+            "### Failure@20 by group (hybrid arms)",
+            "",
+            "| group | questions | reranker | plain | contextual |",
+            "|---|---|---|---|---|",
+        ]
+        for a in hybrid:
+            for group, g in a["groups"].items():
+                lines.append(
+                    f"| {group} | {g['items']} | {a['reranker']} | "
+                    f"{g['baseline_failure@20']:.1%} | {g['contextual_failure@20']:.1%} |"
+                )
+
+    def measured(reranker: str) -> str:
+        for a in hybrid:
+            if a["reranker"] == reranker:
+                return (
+                    f"{_pct(a['relative_reduction'])} ({a['baseline']['failure_rate@20']:.1%} → "
+                    f"{a['contextual']['failure_rate@20']:.1%})"
+                )
+        return "not run"
+
+    sources = ", ".join(f"{k}: {v}" for k, v in comparison["context_sources"].items())
+    lines += [
+        "",
+        "### Next to Anthropic's published reductions",
+        "",
+        "| setup | Anthropic (failure@20 reduction) | this run |",
+        "|---|---|---|",
+        f"| contextual embeddings + contextual BM25 | 49% (5.7% → 2.9%) | {measured('none')} |",
+        f"| the same plus reranking | 67% (5.7% → 1.9%) | {measured('bm25')} |",
+        "",
+        f"This is context, not a replication ([source]({ANTHROPIC_URL})). The offline context is "
+        "deterministic (document title, heading path and the section's first sentence), not "
+        f"written by an LLM (chunk context sources: {sources}). The embedder is a hash, not a "
+        "semantic model. The reranker is BM25 and scores the chunk text **without** its context. "
+        f"It receives {spec['candidates']} candidates, not 150.",
+    ]
+    return lines
+
+
+def _caveats(calibration: Mapping[str, Any] | None, ab: Mapping[str, Any] | None) -> list[str]:
+    lines = [
+        "## Read this first",
+        "",
+        "- **Hash embedder** (`retrivex-hash-384`): token hashing, not a semantic model. It "
+        "favours lexical overlap, so these numbers say little about real embedding models.",
+        "- **Fake LLM**: an offline stub stands in wherever a model would run, including the "
+        "`llm_pointwise` reranker. No real model was called.",
+        "- **Labels are agent-curated**, not human: the corpus and the golden questions were "
+        "written by coding agents for this project, with verbatim evidence quotes.",
+    ]
+    if calibration:
+        groups = calibration["groups"]
+        sizes = ", ".join(
+            f"{g['group']} {g['golden_counts']['answerable']} questions / "
+            f"{len(g['documents'])} documents / {g['chars']:,} characters"
+            for g in groups
+        )
+        lines.append(
+            f"- **Small corpus and groups**: {sizes}. One question moves a group's MRR by several "
+            "hundredths, and many cells tie."
+        )
+    elif ab:
+        env = ab["environment"]
+        lines.append(
+            f"- **Small corpus**: {len(env['documents'])} documents, {env['corpus_chars']:,} "
+            "characters."
+        )
+    lines.append(
+        "- **In-sample**: the `measured` block the recommend API attaches comes from this same "
+        "corpus. It restates these results; it is not independent validation."
+    )
+    return lines
+
+
+def render_benchmark_report(
+    calibration: Mapping[str, Any] | None, ab: Mapping[str, Any] | None
+) -> str:
+    """`docs/benchmark-report.md`, built only from the two result documents."""
+    lines = [
+        "# Retrivex benchmark report",
+        "",
+        "Generated from `bench/results/{calibration,contextual_ab}/results.json` by "
+        "`retrivex bench calibrate` and `retrivex bench ab`. Do not edit by hand.",
+        "",
+        *_caveats(calibration, ab),
+        "",
+        "## Recommender calibration",
+        "",
+    ]
+    if calibration:
+        env = calibration["environment"]
+        lines += [
+            "For each group: analyse its documents as a project would be, take the rule engine's "
+            f"recommendation (priority {calibration['priority']}, budget {calibration['budget']}), "
+            "run the whole sweep grid on those documents and that group's questions, and see where "
+            f"the recommendation lands. Commit {env['git_sha']}, {env['generated_at']}.",
+            "",
+            *calibration_tables(calibration),
+        ]
+    else:
+        lines.append("No calibration results file was found: run `retrivex bench calibrate`.")
+    lines += ["", "## Contextual chunking A/B", ""]
+    if ab:
+        env = ab["environment"]
+        lines += [
+            "Recursive 512/50 against the same chunks with a context prefix, over the whole "
+            f"corpus. Commit {env['git_sha']}, {env['generated_at']}.",
+            "",
+            *ab_tables(ab),
+        ]
+    else:
+        lines.append("No A/B results file was found: run `retrivex bench ab`.")
+    lines.append("")
+    return "\n".join(lines)

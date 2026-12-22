@@ -1,0 +1,497 @@
+"""Recommender calibration and the contextual-retrieval A/B (BUILD_PLAN P22), offline only.
+
+**Calibration.** Per golden group: analyse that group's documents as the product would analyse a
+project holding them, take the rule engine's recommendation, map it to the nearest cell of the
+sweep grid, run the whole grid over the group's documents and items, and report where the
+recommended cell ranks by MRR@10. A second pass searches the same items against the whole corpus
+(a sensitivity check; the headline numbers are the first pass).
+
+Ties: `rank` is 1 + the number of cells with a strictly higher MRR@10, so cells with equal MRR
+share a rank. `top1` / `top3` mean `rank <= 1` / `rank <= 3`; the number of tied cells and the
+share of the grid that would pass by chance are reported with them.
+
+**A/B.** The contextual sweep over the whole corpus, compared arm by arm (retriever x reranker)
+on failure rate@20 = 1 - recall@20.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import anyio.to_thread
+
+from retrivex.analysis import report as analysis_report
+from retrivex.bench import report
+from retrivex.bench.config import (
+    DEFAULT_EMBEDDING_MODEL,
+    NO_RERANKER,
+    RerankerSpec,
+    RetrieverSpec,
+    SweepConfig,
+    SweepError,
+    SweepSpec,
+    chunker_label,
+)
+from retrivex.bench.golden import CorpusDoc, GoldenItem
+from retrivex.bench.sweep import EmbeddingCache, Progress, run_sweep
+from retrivex.chunking.base import ChunkConfig
+from retrivex.chunking.bridges import build_context
+from retrivex.chunking.registry import chunk_text
+from retrivex.config import Settings
+from retrivex.providers.llm.fake import FakeLLM
+from retrivex.recommend import confidence, vocabulary
+
+PRIORITY = analysis_report.DEFAULT_PRIORITY
+BUDGET = analysis_report.DEFAULT_BUDGET
+TOLERANCE = 1e-9
+# Chunking methods absent from the grid, and the grid family measured instead.
+CHUNKER_FAMILIES = {"code_aware": "recursive", "paragraph": "recursive"}
+CHUNKER_FAMILIES |= {"sentence_window": "sentence"}
+FALLBACK_FAMILY = "recursive"
+FALLBACK_RETRIEVER = "hybrid"  # every fallback chain of the engine ends here
+RERANKER_NAMES = {"flashrank": "bm25", "bm25": "bm25", "none": NO_RERANKER}  # D24
+# Any other reranker scores query-passage pairs with a model; the grid's one is llm_pointwise.
+FALLBACK_RERANKER = "llm_pointwise"
+AB_RECALL = "recall@20"
+
+
+def offline_settings() -> Settings:
+    """Settings with no provider keys, the hash embedder and the fake LLM, whatever the
+    environment or a `.env` file says: these runs must never call a real model."""
+    return Settings().model_copy(
+        update={
+            "llm_provider": "fake",
+            "llm_base_url": None,
+            "llm_api_key": None,
+            "llm_model": Settings.model_fields["llm_model"].default,
+            "openai_api_key": None,
+            "cohere_api_key": None,
+            "default_embedding_model": DEFAULT_EMBEDDING_MODEL,
+            "enable_nli": False,
+            "bench_results_dir": None,
+        }
+    )
+
+
+# -- the recommendation and its grid cell --------------------------------------------------------
+
+
+def group_recommendation(docs: Sequence[CorpusDoc], settings: Settings) -> dict[str, Any]:
+    """What the product's project analysis says about these documents."""
+    sources = [analysis_report.Source(d.name, d.text) for d in docs]
+    analysis = analysis_report.analyze_corpus(
+        sources,
+        vocabulary=vocabulary.build(settings),
+        priority=PRIORITY,
+        budget=BUDGET,
+    )
+    recommendation = analysis.get("pipeline_recommendation") or {}
+    if recommendation.get("status") != "ok":
+        raise SweepError(f"no recommendation for documents {[d.name for d in docs]}")
+    stages = recommendation["stages"]
+    primaries = confidence.primary_config(
+        stages["chunking"]["primary"]["params"],
+        stages["retrieval"]["primary"]["params"],
+        stages["reranking"]["primary"]["params"],
+        stages["embedding"]["primary"]["id"],
+    )
+    return {
+        "doc_type": analysis["document_type"],
+        "corpus_size": analysis["corpus_size"],
+        "signals_fingerprint": confidence.signals_fingerprint(
+            analysis["content_signals"], analysis["document_type"]
+        ),
+        "primaries": primaries,
+        "augmentations": {
+            name: [a["id"] for a in stage["augmentations"]]
+            for name, stage in stages.items()
+            if stage["augmentations"]
+        },
+        "confidence": recommendation["confidence"]["overall"],
+    }
+
+
+@dataclass(frozen=True)
+class GridMatch:
+    cell: SweepConfig
+    mismatches: list[dict[str, str]]
+
+    @property
+    def exact(self) -> bool:
+        return not self.mismatches
+
+
+def _describe_chunking(params: Mapping[str, Any]) -> str:
+    method = str(params["method"])
+    if method == "contextual":
+        method = f"contextual({params.get('base_method', 'recursive')})"
+    return f"{method} {params['chunk_size']}/{params['overlap']}"
+
+
+def _nearest_chunker(params: Mapping[str, Any], grid: Sequence[ChunkConfig]) -> ChunkConfig:
+    method = str(params["method"])
+    if method == "contextual":
+        method = str(params.get("base_method", FALLBACK_FAMILY))
+    family = [c for c in grid if c.method == method]
+    if not family:
+        fallback = CHUNKER_FAMILIES.get(method, FALLBACK_FAMILY)
+        family = [c for c in grid if c.method == fallback] or list(grid)
+    size, overlap = int(params["chunk_size"]), int(params["overlap"])
+    return min(
+        family,
+        key=lambda c: (abs(c.chunk_size - size), abs(c.overlap - overlap), c.chunk_size),
+    )
+
+
+def map_to_grid(primaries: Mapping[str, Any], spec: SweepSpec) -> GridMatch:
+    """The grid cell nearest to the recommendation: chunker family then size, retriever,
+    reranker. Every difference is listed in `mismatches`."""
+    chunking = primaries["chunking"]
+    chunker = _nearest_chunker(chunking, spec.chunkers)
+    mismatches: list[dict[str, str]] = []
+
+    def differs(stage: str, recommended: str, measured: str) -> None:
+        mismatches.append({"stage": stage, "recommended": recommended, "measured": measured})
+
+    if (chunker.method, chunker.chunk_size, chunker.overlap) != (
+        chunking["method"],
+        chunking["chunk_size"],
+        chunking["overlap"],
+    ):
+        differs(
+            "chunking",
+            _describe_chunking(chunking),
+            f"{chunker.method} {chunker.chunk_size}/{chunker.overlap}",
+        )
+
+    wanted = str(primaries["retrieval"]["strategy"])
+    by_name: dict[str, RetrieverSpec] = {r.name: r for r in spec.retrievers}
+    retriever = by_name.get(wanted) or by_name.get(FALLBACK_RETRIEVER) or spec.retrievers[0]
+    if retriever.name != wanted:
+        differs("retrieval", wanted, retriever.name)
+
+    method = str(primaries["reranking"]["method"])
+    rerankers: dict[str, RerankerSpec] = {r.name: r for r in spec.rerankers}
+    name = method if method in rerankers else RERANKER_NAMES.get(method, FALLBACK_RERANKER)
+    reranker = rerankers.get(name) or spec.rerankers[0]
+    # flashrank and bm25 are one implementation (D24), so that mapping is not a mismatch.
+    if reranker.name != RERANKER_NAMES.get(method, method):
+        differs("reranking", method, reranker.name)
+
+    embedding = str(primaries["embedding"])
+    model = embedding if embedding in spec.embedding_models else spec.embedding_models[0]
+    if model != embedding:
+        differs("embedding", embedding, model)
+    return GridMatch(SweepConfig(chunker, model, retriever, reranker), mismatches)
+
+
+# -- ranking -------------------------------------------------------------------------------------
+
+
+def rank_cell(configs: list[dict[str, Any]], config_id: str) -> dict[str, Any]:
+    """Where one cell stands by MRR@10, with ties and the chance baselines made explicit."""
+    order = report.ranked(configs)
+    if not order:
+        raise SweepError("no cell of the sweep succeeded")
+    scores = {c["id"]: c["metrics"][report.MRR_KEY] for c in order}
+    if config_id not in scores:
+        raise SweepError(f"the recommended cell {config_id} did not run")
+    values = list(scores.values())
+
+    def rank_of(score: float) -> int:
+        return 1 + sum(1 for v in values if v > score + TOLERANCE)
+
+    mine, best = scores[config_id], values[0]
+    rank = rank_of(mine)
+    tied = sum(1 for v in values if abs(v - mine) <= TOLERANCE) - 1
+    best_cells = [c for c in order if c["metrics"][report.MRR_KEY] >= best - TOLERANCE]
+    return {
+        "mrr": mine,
+        "best_mrr": best,
+        "regret": best - mine,
+        "rank": rank,
+        "rank_worst_of_ties": rank + tied,
+        "tied_with_recommended": tied,
+        "cells": len(values),
+        "top1": rank <= 1,
+        "top3": rank <= 3,
+        "best_count": len(best_cells),
+        "best_labels": [c["label"] for c in best_cells[:3]],
+        "chance_top1": len(best_cells) / len(values),
+        "chance_top3": sum(1 for v in values if rank_of(v) <= 3) / len(values),
+        "mean_regret_of_grid": sum(best - v for v in values) / len(values),
+    }
+
+
+def aggregate(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """`results` are `rank_cell` records, one per group."""
+    n = len(results)
+    if n == 0:
+        raise SweepError("no group to aggregate")
+    return {
+        "groups": n,
+        "top1": sum(1 for r in results if r["top1"]),
+        "top1_unique": sum(1 for r in results if r["top1"] and r["tied_with_recommended"] == 0),
+        "top3": sum(1 for r in results if r["top3"]),
+        "mean_regret": sum(r["regret"] for r in results) / n,
+        "max_regret": max(r["regret"] for r in results),
+        "expected_top1_by_chance": sum(r["chance_top1"] for r in results),
+        "expected_top3_by_chance": sum(r["chance_top3"] for r in results),
+        "mean_regret_of_grid": sum(r["mean_regret_of_grid"] for r in results) / n,
+    }
+
+
+def _default_cell(spec: SweepSpec, settings: Settings) -> str | None:
+    """The id of the fixed product default (512/50, hybrid, no reranker), for comparison."""
+    primaries = confidence.primary_config(
+        {"method": "recursive", "chunk_size": 512, "overlap": 50},
+        {"strategy": "hybrid"},
+        {"method": "none"},
+        settings.default_embedding_model,
+    )
+    match = map_to_grid(primaries, spec)
+    return match.cell.config_id if match.exact else None
+
+
+def _slim(cell: Mapping[str, Any]) -> dict[str, Any]:
+    metrics = cell["metrics"]
+    return {
+        "id": cell["id"],
+        "label": cell["label"],
+        "status": cell["status"],
+        "error": cell["error"],
+        "metrics": {k: metrics[k] for k in (report.MRR_KEY, "ndcg@10", "hit@5") if k in metrics},
+        "chunks": cell["chunks"].get("count"),
+    }
+
+
+async def run_calibration(
+    spec: SweepSpec,
+    docs: Sequence[CorpusDoc],
+    items: Sequence[GoldenItem],
+    *,
+    corpus: str,
+    golden: str,
+    settings: Settings | None = None,
+    cache: EmbeddingCache | None = None,
+    progress: Progress | None = None,
+) -> dict[str, Any]:
+    """The calibration `results.json` document."""
+    cfg = settings or offline_settings()
+    embedding_cache = cache or EmbeddingCache()
+    names = sorted({d.group for d in docs})
+    if spec.groups is not None:
+        names = [g for g in names if g in spec.groups]
+    default_id = _default_cell(spec, cfg)
+
+    groups: list[dict[str, Any]] = []
+    default_results: list[dict[str, Any]] = []
+    whole_results: list[dict[str, Any]] = []
+    environment: dict[str, Any] = {}
+    for group in names:
+        members = [d for d in docs if d.group == group]
+        recommendation = group_recommendation(members, cfg)
+        match = map_to_grid(recommendation["primaries"], spec)
+
+        async def sweep(documents: list[str] | None, group: str) -> dict[str, Any]:
+            restricted = spec.model_copy(update={"groups": [group], "documents": documents})
+            run = await run_sweep(
+                restricted,
+                docs,
+                items,
+                settings=cfg,
+                llm=FakeLLM(),
+                cache=embedding_cache,
+                progress=progress,
+            )
+            return report.build_document(run, corpus=corpus, golden=golden)
+
+        own = await sweep([d.name for d in members], group)
+        whole = await sweep(None, group)
+        environment = environment or whole["environment"]
+        result = rank_cell(own["configs"], match.cell.config_id)
+        entry: dict[str, Any] = {
+            "group": group,
+            "documents": [d.name for d in members],
+            "chars": own["environment"]["corpus_chars"],
+            "golden_counts": own["environment"]["golden_counts"],
+            "doc_type": recommendation["doc_type"],
+            "corpus_size": recommendation["corpus_size"],
+            "signals_fingerprint": recommendation["signals_fingerprint"],
+            "recommendation": {
+                "primaries": recommendation["primaries"],
+                "augmentations_not_measured": recommendation["augmentations"],
+                "confidence": recommendation["confidence"],
+            },
+            "mapped": {
+                "config_id": match.cell.config_id,
+                "label": match.cell.label,
+                "exact": match.exact,
+                "mismatches": match.mismatches,
+            },
+            "result": result,
+            "whole_corpus_result": rank_cell(whole["configs"], match.cell.config_id),
+            "cells": [_slim(c) for c in own["configs"]],
+        }
+        whole_results.append(entry["whole_corpus_result"])
+        if default_id is not None:
+            entry["default_result"] = rank_cell(own["configs"], default_id)
+            default_results.append(entry["default_result"])
+        groups.append(entry)
+
+    return {
+        "schema_version": 1,
+        "kind": "calibration",
+        "metric": report.MRR_KEY,
+        "environment": {
+            k: environment[k]
+            for k in (
+                "generated_at",
+                "git_sha",
+                "retrivex_version",
+                "python",
+                "embedding_providers",
+                "llm_provider",
+                "llm_model",
+                "corpus",
+                "golden",
+                "label_source",
+            )
+        },
+        "priority": PRIORITY,
+        "budget": BUDGET,
+        "spec": spec.model_dump(mode="json"),
+        "summary": aggregate([g["result"] for g in groups]),
+        "default_summary": aggregate(default_results) if default_results else None,
+        "whole_corpus_summary": aggregate(whole_results),
+        "groups": groups,
+    }
+
+
+def render_calibration(document: Mapping[str, Any]) -> str:
+    """`results.md` of a calibration run."""
+    env = document["environment"]
+    lines = [
+        "# Recommender calibration",
+        "",
+        f"- Commit {env['git_sha']}, generated {env['generated_at']}.",
+        f"- Embeddings {env['embedding_providers']}, LLM {env['llm_provider']}; labels "
+        f"{env['label_source']}.",
+        "",
+        *report.calibration_tables(document),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+# -- contextual A/B ------------------------------------------------------------------------------
+
+
+async def context_sources(spec: SweepSpec, docs: Sequence[CorpusDoc]) -> dict[str, int]:
+    """How the contextual chunks of this corpus got their context (offline: `deterministic`)."""
+    counts: Counter[str] = Counter()
+    llm = FakeLLM()
+    for chunker in spec.chunkers:
+        if chunker.method != "contextual":
+            continue
+        for doc in docs:
+            context = build_context(llm=llm, llm_model=llm.default_model, title=doc.title)
+            context.metadata = dict(doc.metadata)
+            # The contextual chunker calls its (fake) model back through the event loop.
+            chunks = await anyio.to_thread.run_sync(chunk_text, doc.text, chunker, context)
+            for chunk in chunks:
+                counts[str(chunk.metadata.get("context_source", "none"))] += 1
+    return dict(sorted(counts.items()))
+
+
+def _reduction(baseline: float, variant: float) -> float | None:
+    """Relative reduction of the failure rate; None when the baseline never fails."""
+    return None if baseline <= TOLERANCE else (baseline - variant) / baseline
+
+
+def compare_contextual(configs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pair each contextual cell with the plain cell of the same retriever and reranker."""
+    failed = [c["label"] for c in configs if c["status"] != "ok"]
+    if failed:
+        raise SweepError(f"A/B cells failed: {failed}")
+
+    def arm(cell: Mapping[str, Any]) -> tuple[str, str]:
+        return (
+            RetrieverSpec.model_validate(cell["retriever"]).label,
+            RerankerSpec.model_validate(cell["reranker"]).label,
+        )
+
+    plain = {arm(c): c for c in configs if c["chunker"]["method"] != "contextual"}
+    arms: list[dict[str, Any]] = []
+    for cell in configs:
+        if cell["chunker"]["method"] != "contextual":
+            continue
+        base = plain[arm(cell)]
+        items = base["quality"]["answerable_items"]
+        sides: dict[str, dict[str, Any]] = {}
+        for name, side in (("baseline", base), ("contextual", cell)):
+            metrics = side["metrics"]
+            failure = 1.0 - metrics[AB_RECALL]
+            sides[name] = {
+                "failure_rate@20": failure,
+                "missed_items@20": failure * items,
+                "recall@5": metrics["recall@5"],
+                "mrr@10": metrics[report.MRR_KEY],
+                "chunks": side["chunks"]["count"],
+                "chunker": chunker_label(ChunkConfig.model_validate(side["chunker"])),
+            }
+        retriever, reranker = arm(cell)
+        arms.append(
+            {
+                "retriever": retriever,
+                "reranker": reranker,
+                "items": items,
+                **sides,
+                "relative_reduction": _reduction(
+                    sides["baseline"]["failure_rate@20"], sides["contextual"]["failure_rate@20"]
+                ),
+                "groups": {
+                    group: {
+                        "items": int(values["items"]),
+                        "baseline_failure@20": 1.0 - values[AB_RECALL],
+                        "contextual_failure@20": 1.0 - cell["per_group"][group][AB_RECALL],
+                    }
+                    for group, values in base["per_group"].items()
+                },
+            }
+        )
+    return {"metric": "failure rate@20 = 1 - recall@20", "arms": arms}
+
+
+async def run_ab(
+    spec: SweepSpec,
+    docs: Sequence[CorpusDoc],
+    items: Sequence[GoldenItem],
+    *,
+    corpus: str,
+    golden: str,
+    settings: Settings | None = None,
+    cache: EmbeddingCache | None = None,
+    progress: Progress | None = None,
+) -> dict[str, Any]:
+    """The A/B `results.json` document: the sweep document plus `comparison`."""
+    run = await run_sweep(
+        spec,
+        docs,
+        items,
+        settings=settings or offline_settings(),
+        llm=FakeLLM(),
+        cache=cache,
+        progress=progress,
+    )
+    document = report.build_document(run, corpus=corpus, golden=golden)
+    selected = [d for d in docs if d.name in run.documents]
+    document["kind"] = "contextual_ab"
+    document["comparison"] = {
+        **compare_contextual(document["configs"]),
+        "context_sources": await context_sources(spec, selected),
+    }
+    return document

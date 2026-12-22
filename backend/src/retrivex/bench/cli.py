@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -14,6 +14,7 @@ app = typer.Typer(help="Benchmark harness.", no_args_is_help=True)
 
 DEFAULT_CORPUS = Path("samples/corpus")
 DEFAULT_GOLDEN = Path("samples/golden/acme.jsonl")
+DEFAULT_REPORT = Path("docs/benchmark-report.md")
 
 
 def _resolve(path: Path) -> Path:
@@ -93,3 +94,140 @@ def run_command(
     typer.echo(f"wrote {json_path} and {md_path} ({len(run.configs)} cells, {failed} failed)")
     if failed:
         raise typer.Exit(code=1)
+
+
+def _resolve_output(path: Path) -> Path:
+    """Where a generated file goes: a relative path whose directory only exists at the repository
+    root is written there (so `--report docs/...` works from `backend/`)."""
+    if path.is_absolute() or path.parent.is_dir():
+        return path
+    root = Path(__file__).resolve().parents[4]
+    return root / path if (root / path).parent.is_dir() else path
+
+
+def _p22_run(
+    kind: str,
+    sweep: Path,
+    out: Path,
+    corpus: Path,
+    golden: Path,
+    cache_dir: Path | None,
+    report_path: Path,
+    quiet: bool,
+) -> dict[str, Any]:
+    """Run `calibrate` or `ab` offline, write its results and regenerate the benchmark report."""
+    import json
+
+    from retrivex.bench import calibrate, report
+    from retrivex.bench.config import load_sweep
+    from retrivex.bench.golden import GoldenError, load_corpus, load_golden
+    from retrivex.bench.sweep import EmbeddingCache, SweepProgress, prepare_items
+
+    def progress(p: SweepProgress) -> None:
+        if not quiet:
+            typer.echo(f"[{p.done}/{p.total}] {p.label}", err=True)
+
+    try:
+        sweep_path, corpus_dir, golden_path = _resolve(sweep), _resolve(corpus), _resolve(golden)
+        for label, path in (("corpus", corpus_dir), ("golden set", golden_path)):
+            if not path.exists():
+                raise SweepError(f"{label} not found: {path}")
+        spec = load_sweep(sweep_path)
+        docs = load_corpus(corpus_dir)
+        items = load_golden(golden_path)
+        prepare_items(spec, docs, items)  # fail on a bad golden set before any work
+        run = calibrate.run_calibration if kind == "calibration" else calibrate.run_ab
+        document = asyncio.run(
+            run(
+                spec,
+                docs,
+                items,
+                corpus=corpus_dir.name,
+                golden=golden_path.name,
+                cache=EmbeddingCache(cache_dir if cache_dir is not None else out.parent / ".cache"),
+                progress=progress,
+            )
+        )
+        out.mkdir(parents=True, exist_ok=True)
+        (out / report.RESULTS_JSON).write_text(
+            json.dumps(document, indent=2) + "\n", encoding="utf-8"
+        )
+        markdown = (
+            calibrate.render_calibration(document)
+            if kind == "calibration"
+            else report.render_markdown(document)
+            + "\n## Contextual A/B\n\n"
+            + "\n".join(report.ab_tables(document))
+            + "\n"
+        )
+        (out / report.RESULTS_MD).write_text(markdown, encoding="utf-8")
+
+        # The other half of the report is the sibling result directory, if it has been run.
+        documents: dict[str, Any] = {kind: document}
+        other = "contextual_ab" if kind == "calibration" else "calibration"
+        other_path = out.parent / other / report.RESULTS_JSON
+        if other_path.is_file():
+            documents[other] = json.loads(other_path.read_text(encoding="utf-8"))
+        target = _resolve_output(report_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            report.render_benchmark_report(
+                documents.get("calibration"), documents.get("contextual_ab")
+            ),
+            encoding="utf-8",
+        )
+    except (SweepError, GoldenError, OSError, ValueError, KeyError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"wrote {out / report.RESULTS_JSON}, {out / report.RESULTS_MD} and {target}")
+    return document
+
+
+CorpusOption = Annotated[Path, typer.Option("--corpus", help="Corpus directory.")]
+GoldenOption = Annotated[Path, typer.Option("--golden", help="Golden JSONL file.")]
+CacheOption = Annotated[
+    Path | None, typer.Option("--cache-dir", help="Embedding cache (default: <out>/../.cache).")
+]
+ReportOption = Annotated[Path, typer.Option("--report", help="Benchmark report to regenerate.")]
+QuietOption = Annotated[bool, typer.Option("--quiet", help="No progress lines.")]
+
+
+@app.command("calibrate")
+def calibrate_command(
+    out: Annotated[Path, typer.Option("--out", help="Output directory.")] = Path(
+        "bench/results/calibration"
+    ),
+    sweep: Annotated[Path, typer.Option("--sweep", help="Sweep grid (JSON).")] = Path(
+        "bench/sweeps/default.json"
+    ),
+    corpus: CorpusOption = DEFAULT_CORPUS,
+    golden: GoldenOption = DEFAULT_GOLDEN,
+    cache_dir: CacheOption = None,
+    report_path: ReportOption = DEFAULT_REPORT,
+    quiet: QuietOption = False,
+) -> None:
+    """Measure the rule recommendation of each corpus group against the sweep grid (offline)."""
+    document = _p22_run("calibration", sweep, out, corpus, golden, cache_dir, report_path, quiet)
+    s = document["summary"]
+    typer.echo(
+        f"recommender picked the best config in {s['top1']}/{s['groups']} groups, top-3 in "
+        f"{s['top3']}/{s['groups']}, mean regret {s['mean_regret']:.3f}"
+    )
+
+
+@app.command("ab")
+def ab_command(
+    out: Annotated[Path, typer.Option("--out", help="Output directory.")] = Path(
+        "bench/results/contextual_ab"
+    ),
+    sweep: Annotated[Path, typer.Option("--sweep", help="A/B sweep (JSON).")] = Path(
+        "bench/sweeps/contextual_ab.json"
+    ),
+    corpus: CorpusOption = DEFAULT_CORPUS,
+    golden: GoldenOption = DEFAULT_GOLDEN,
+    cache_dir: CacheOption = None,
+    report_path: ReportOption = DEFAULT_REPORT,
+    quiet: QuietOption = False,
+) -> None:
+    """Contextual against plain recursive chunking on failure rate@20 (offline)."""
+    _p22_run("contextual_ab", sweep, out, corpus, golden, cache_dir, report_path, quiet)

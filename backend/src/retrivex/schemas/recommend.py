@@ -185,6 +185,20 @@ class EstimatesOut(BaseModel):
     contextual_in_cost: bool | None = None
 
 
+class MeasuredOut(BaseModel):
+    """The benchmark result of this exact recommendation on the sample corpus (P22)."""
+
+    rank: int  # 1 + cells with a strictly higher MRR@10
+    regret: float  # best cell's MRR@10 minus this one's
+    cells: int
+    tied_cells: int  # other cells with the same MRR@10
+    metric: str
+    group: str
+    measured_config: str
+    exact: bool  # False: the sweep grid had no such cell and the nearest one was measured
+    note: str
+
+
 class RecommendationOut(BaseModel):
     status: Literal["ok"]
     source: str
@@ -201,6 +215,7 @@ class RecommendationOut(BaseModel):
     why_not: list[WhyNotOut]
     alternatives: list[AlternativeOut]
     estimates: EstimatesOut
+    measured: MeasuredOut | None = None
 
 
 class SuggestionOut(BaseModel):

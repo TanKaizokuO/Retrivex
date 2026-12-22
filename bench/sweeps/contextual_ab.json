@@ -1,0 +1,19 @@
+{
+  "name": "contextual_ab",
+  "chunkers": [
+    {"method": "recursive", "chunk_size": 512, "overlap": 50},
+    {"method": "contextual", "base_method": "recursive", "chunk_size": 512, "overlap": 50}
+  ],
+  "embedding_models": ["retrivex-hash-384"],
+  "retrievers": [
+    {"name": "semantic"},
+    {"name": "keyword"},
+    {"name": "hybrid", "params": {"alpha": 0.7}}
+  ],
+  "rerankers": ["none", "bm25"],
+  "k_values": [1, 3, 5, 10, 20],
+  "recall_ks": [20],
+  "candidates": 40,
+  "groups": null,
+  "seed": 42
+}

@@ -460,6 +460,7 @@ async def _run_cell(
     augmenter = Augmenter(llm) if info.needs_llm else None
     embed = _embed_function(embedder)
 
+    recall_ks = sorted({RECALL_K, *spec.recall_ks})
     per_item: list[tuple[GoldenItem, dict[str, float], float]] = []
     top1_unanswerable: list[float] = []
     top1_answerable: list[float] = []
@@ -496,14 +497,15 @@ async def _run_cell(
         top1_answerable.append(top1)
         labels = ranking_labels(ranking, index.names, item.spans)
         metrics = item_metrics(labels, relevant_chunks[item.id], spec.k_values)
-        metrics[f"recall@{RECALL_K}"] = span_recall(ranking, index.names, item.spans, RECALL_K)
+        for k in recall_ks:
+            metrics[f"recall@{k}"] = span_recall(ranking, index.names, item.spans, k)
         per_item.append((item, metrics, top1))
 
     names = [
         *(f"hit@{k}" for k in spec.k_values),
         f"mrr@{MRR_K}",
         f"ndcg@{NDCG_K}",
-        f"recall@{RECALL_K}",
+        *(f"recall@{k}" for k in recall_ks),
     ]
     result.metrics = {n: mean([m[n] for _, m, _ in per_item]) for n in names}
     grouped: dict[str, list[dict[str, float]]] = defaultdict(list)
