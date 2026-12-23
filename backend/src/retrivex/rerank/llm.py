@@ -37,6 +37,9 @@ MAX_SCORE = 10.0
 _NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
 _RANGE_RE = re.compile(r"\d\s*(?:-|to)\s*\d")
 _INT_RE = re.compile(r"\d+")
+# Numbers joined by `,` or `>`, each optionally bracketed: `[3, 1, 2]`, `3 > 1`, `[3] > [1]`.
+_ORDER_RE = re.compile(r"\[?\s*\d+\s*\]?(?:\s*[,>]\s*\[?\s*\d+\s*\]?)+")
+_BRACKETED_RE = re.compile(r"\[\s*(\d+)\s*\]")
 
 
 def parse_grade(reply: str) -> float | None:
@@ -78,7 +81,7 @@ class LLMPointwiseReranker:
             async with semaphore:
                 try:
                     result = await self._llm.complete(
-                        build_pointwise_messages(query, item.text),
+                        build_pointwise_messages(query, item.ranking_text),
                         task=LLMTask.RERANK_POINTWISE,
                         model=self._model,
                         temperature=0.0,
@@ -143,10 +146,21 @@ def window_starts(count: int, size: int, step: int) -> list[int]:
         start = max(0, start - step)
 
 
+def _numbers_in_prose(reply: str) -> list[int]:
+    """The ordering a prose reply states, so a count in it ("the 10 passages") is not read as a
+    passage number: the longest list of joined numbers, else the bracketed ones, else all."""
+    lists = [_INT_RE.findall(m) for m in _ORDER_RE.findall(reply)]
+    if lists:
+        found = max(reversed(lists), key=len)  # of equally long lists, the last one
+    else:
+        found = _BRACKETED_RE.findall(reply) or _INT_RE.findall(reply)
+    return [int(n) for n in found]
+
+
 def parse_permutation(reply: str, size: int) -> list[int] | None:
-    """0-based order from a reply of 1-based passage numbers: a JSON list, else every integer in
-    the text. Out-of-range and repeated numbers are dropped and missing ones keep their original
-    order at the end. None when no valid number is found."""
+    """0-based order from a reply of 1-based passage numbers: a JSON list, else the list the text
+    states (`_numbers_in_prose`). Out-of-range and repeated numbers are dropped and missing ones
+    keep their original order at the end. None when no valid number is found."""
     numbers: list[int] = []
     try:
         parsed = parse_json_reply(reply)
@@ -155,7 +169,7 @@ def parse_permutation(reply: str, size: int) -> list[int] | None:
     if isinstance(parsed, list):
         numbers = [n for n in parsed if isinstance(n, int) and not isinstance(n, bool)]
     if not numbers:
-        numbers = [int(m) for m in _INT_RE.findall(reply)]
+        numbers = _numbers_in_prose(reply)
     order: list[int] = []
     for number in numbers:
         index = number - 1
@@ -195,7 +209,7 @@ class LLMListwiseReranker:
             window = order[start : start + self._window]
             try:
                 result = await self._llm.complete(
-                    build_listwise_messages(query, [it.text for it in window]),
+                    build_listwise_messages(query, [it.ranking_text for it in window]),
                     task=LLMTask.RERANK_LISTWISE,
                     model=self._model,
                     temperature=0.0,

@@ -73,7 +73,7 @@ class CrossEncoderReranker:
                 provider="local",
                 model=self.model,
             )
-        texts = [it.text for it in items]
+        texts = [it.ranking_text for it in items]
         try:
             raw = await anyio.to_thread.run_sync(self._predict, query, texts)
         except (OSError, RuntimeError, ValueError, ImportError) as exc:

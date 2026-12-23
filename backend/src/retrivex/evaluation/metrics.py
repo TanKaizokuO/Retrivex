@@ -326,8 +326,12 @@ async def extract_claims(llm: LLM, text: str, *, model: str | None, usage: _Usag
     return _Claims(claims=claims, source=source, note=note, total=len(claims), usage=usage)
 
 
+# Markdown emphasis, quoting and list markers a model may put before its verdict.
+_VERDICT_PREFIX = "*_`\"'#>-([ \t\r\n"
+
+
 def is_supported(reply: str) -> bool:
-    return reply.strip().lower().startswith("yes")
+    return reply.lstrip(_VERDICT_PREFIX).lower().startswith("yes")
 
 
 async def _claim_score(

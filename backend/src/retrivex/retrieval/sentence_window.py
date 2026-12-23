@@ -29,6 +29,7 @@ from retrivex.retrieval.base import (
     RetrievalResult,
     RetrievedChunk,
     SearchBackend,
+    window_index_text,
 )
 from retrivex.retrieval.strategies import NO_VECTOR_NOTE, ZERO_VECTOR_NOTE, _rank
 
@@ -79,6 +80,15 @@ def _window_from_chunk(
     start = hit.start_char + lo if exact else hit.start_char
     end = hit.start_char + hi if exact else hit.end_char
     return hit.text[lo:hi], start, end, best, last - first + 1
+
+
+def document_windows(document: str, window: int) -> list[tuple[int, int]]:
+    """The character range of every window `sentence_window` can cut from `document`."""
+    spans = sentence_spans(document)
+    last = len(spans) - 1
+    return [
+        (spans[max(i - window, 0)][0], spans[min(i + window, last)][1]) for i in range(len(spans))
+    ]
 
 
 async def sentence_window(backend: SearchBackend, request: RetrievalRequest) -> RetrievalResult:
@@ -138,6 +148,7 @@ async def sentence_window(backend: SearchBackend, request: RetrievalRequest) -> 
         scored.append(
             hit.with_(
                 text=text,
+                index_text=window_index_text(hit, text),
                 start_char=start,
                 end_char=end,
                 score=score,

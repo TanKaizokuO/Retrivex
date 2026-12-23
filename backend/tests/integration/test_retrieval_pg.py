@@ -126,13 +126,48 @@ async def test_vector_search_uses_the_partial_hnsw_index(
     assert "hnsw" in "\n".join(row[0] for row in plan).lower()
 
 
-async def test_keyword_search_is_and_semantics_on_the_postgres_backend(
+async def test_keyword_search_matches_any_term_on_the_postgres_backend(
     env: contract.ContractEnv,
 ) -> None:
-    """websearch_to_tsquery ANDs the words: a query mixing two documents' words matches nothing,
-    which the memory backend (BM25 any-term) does not do; documented in D18."""
-    result = await keyword(env.a, contract.request("pasta telescope"))
-    assert result.chunks == []
+    """A query mixing two documents' words finds both, as BM25 does (D18): a chunk does not need
+    every word of the question."""
+    result = await keyword(env.a, contract.request("pasta telescope", top_k=20))
+    found = {env.corpus.filename(c.chunk_id) for c in result.chunks}
+    assert {"cooking.txt", "astronomy.md"} <= found
+
+
+async def test_keyword_search_ranks_a_chunk_with_more_of_the_terms_first(
+    env: contract.ContractEnv,
+) -> None:
+    both = await keyword(env.a, contract.request("salted water boil xylophone"))
+    assert both.chunks
+    assert "salted water" in both.chunks[0].text
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        '"salted water" -pasta or boil',
+        "pasta & boil | !water <-> pot:* (water)",
+        "it's the cook's 'pasta' d''oh",
+        r"back\slash \' pasta \\ water",
+        "'; DROP TABLE chunks; -- pasta",
+        "http://example.com/a?x=1&y=2 cook@example.com pasta",
+        "pasta " * 500,
+    ],
+)
+async def test_keyword_search_reads_operators_and_punctuation_as_plain_text(
+    env: contract.ContractEnv, query: str
+) -> None:
+    result = await keyword(env.a, contract.request(query))
+    assert result.status == "ok" and result.chunks
+
+
+@pytest.mark.parametrize("query", ["", "   ", "!!! ???", "the of and to", '""', "-", "' ' '", "\\"])
+async def test_keyword_search_without_searchable_terms_is_empty(
+    env: contract.ContractEnv, query: str
+) -> None:
+    assert await env.a.keyword_search(query, 5) == []
 
 
 async def test_filters_with_hybrid_return_top_k_from_the_filtered_set(
@@ -150,3 +185,17 @@ async def test_filters_with_hybrid_return_top_k_from_the_filtered_set(
     )
     assert len(result.chunks) == 5
     assert all(c.metadata["topic"] == "astronomy" for c in result.chunks)
+
+
+async def test_keyword_search_returns_the_indexed_text_of_a_contextual_chunk(
+    env: contract.ContractEnv, session: AsyncSession
+) -> None:
+    """Rerankers score what was indexed (context included); the chunk text stays as it was."""
+    chunk = env.corpus.of(contract.PROJECT_A)[0]
+    indexed = f"Zeppelin handbook\n\n{chunk.text}"
+    await session.execute(
+        text("UPDATE chunks SET embed_text = :t WHERE id = :id"),
+        {"t": indexed, "id": chunk.chunk_id},
+    )
+    (hit,) = await env.a.keyword_search("zeppelin", 5)
+    assert hit.text == chunk.text and hit.ranking_text == indexed

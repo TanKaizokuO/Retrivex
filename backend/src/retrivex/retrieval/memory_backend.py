@@ -1,9 +1,9 @@
 """In-memory `SearchBackend`: numpy cosine similarity plus an own BM25 (k1 1.2, b 0.75).
 
 Used by the benchmark harness and the exported app. Keyword scoring is BM25 over lower-cased
-alphanumeric tokens with light suffix stripping, which is not Postgres `ts_rank_cd`; the two
-backends agree on which chunks are relevant, not on absolute keyword scores (decision D18).
-Unlike `websearch_to_tsquery`, which ANDs the words, BM25 ranks chunks that match any query term.
+alphanumeric tokens with light suffix stripping. Like the Postgres backend it ranks chunks that
+match any query term; Postgres ranks them by `ts_rank_cd`, which has no IDF, so the two agree on
+behaviour, not on scores (decision D18; `retrivex bench parity` measures the difference).
 """
 
 from __future__ import annotations
@@ -193,6 +193,7 @@ class MemorySearchBackend:
             vector=tuple(float(v) for v in chunk.vector)
             if vector and chunk.vector is not None
             else None,
+            index_text=chunk.embed_text,
         )
 
     async def vector_search(

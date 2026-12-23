@@ -4,8 +4,10 @@
 * Vector search orders by `e.embedding::vector(N) <=> CAST(:q AS vector(N))` with `e.dim = N`, the
   exact expression and predicate of the partial HNSW index for that dimension (D16). Dimensions
   without an index (above 2000) fall back to an exact scan with the same SQL.
-* Keyword search uses `websearch_to_tsquery('english', :q)` (quotes, `-`, `or` and stray
-  punctuation are all legal input) ranked by `ts_rank_cd` on the generated `chunks.tsv`.
+* Keyword search matches a chunk that has **any** of the query's terms (as BM25 does), ranked by
+  `ts_rank_cd` on the generated `chunks.tsv`. The terms are the lexemes `to_tsvector('english', :q)`
+  extracts, so the query is read as plain text: quotes, `-`, `or`, `&` and stray punctuation are
+  never operators, and a query with no lexeme (empty, stop words only) matches nothing.
 * Metadata filters are WHERE conditions, so they apply before ranking. With HNSW, pgvector's
   iterative scan (0.8+) keeps scanning until `k` rows pass the filters.
 All values are bound parameters; only integers (dimension) are formatted into the SQL.
@@ -33,9 +35,17 @@ from retrivex.retrieval.base import (
 # The creation time rendered like an ISO-8601 UTC string, so it compares with `metadata.date`.
 _CREATED_ISO = "to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
 _EFFECTIVE_DATE = f"coalesce(c.metadata->>'date', c.metadata->>'created_at', {_CREATED_ISO})"
+# The query's lexemes joined with OR, each quoted as a tsquery operand (NULL when there are none,
+# which matches no row). The query itself is only ever a bound parameter.
+_ANY_TERM_TSQUERY = (
+    "SELECT CAST(string_agg("
+    "'''' || replace(replace(lexeme, '\\', '\\\\'), '''', '''''') || '''', "
+    "' | ') AS tsquery) AS tsq "
+    "FROM unnest(tsvector_to_array(to_tsvector('english', :q))) AS lexeme"
+)
 _CHUNK_COLUMNS = (
     "c.id AS id, c.document_id AS document_id, c.text AS text, c.start_char AS start_char, "
-    "c.end_char AS end_char, c.metadata AS meta"
+    "c.end_char AS end_char, c.metadata AS meta, c.embed_text AS index_text"
 )
 
 
@@ -91,6 +101,7 @@ def _record(row: Any, score: float, scores: dict[str, float]) -> RetrievedChunk:
         metadata=_meta(row.meta),
         score=score,
         scores=scores,
+        index_text=row.index_text,
     )
 
 
@@ -173,7 +184,7 @@ class PgSearchBackend:
         params: dict[str, Any] = {"q": query, "p": self.project_id, "k": k}
         joins, where, arrays = _filter_sql(filters, params)
         sql = (
-            f"WITH q AS (SELECT websearch_to_tsquery('english', :q) AS tsq) "
+            f"WITH q AS ({_ANY_TERM_TSQUERY}) "
             f"SELECT {_CHUNK_COLUMNS}, ts_rank_cd(c.tsv, q.tsq) AS score "
             f"FROM chunks c CROSS JOIN q {joins} "
             f"WHERE c.project_id = :p AND c.tsv @@ q.tsq{where} "

@@ -26,6 +26,7 @@ from retrivex.retrieval.base import (
     RetrievedChunk,
     SearchBackend,
     is_zero_vector,
+    window_index_text,
 )
 
 Strategy = Callable[[SearchBackend, RetrievalRequest], Awaitable[RetrievalResult]]
@@ -275,6 +276,14 @@ async def _expand_parent(
     return window
 
 
+async def parent_span(
+    backend: SearchBackend, chunk: RetrievedChunk, parent_size: int
+) -> tuple[int, int]:
+    """The character range of the parent window `parent_document` would return for `chunk`."""
+    _, start, end = _merge_window(await _expand_parent(backend, chunk, parent_size))
+    return start, end
+
+
 async def parent_document(backend: SearchBackend, request: RetrievalRequest) -> RetrievalResult:
     """Small-to-big (F-RET-05, decision D19): vector-search small chunks, then return each hit
     expanded to a parent window of neighbouring chunks of the same document, up to
@@ -310,6 +319,7 @@ async def parent_document(backend: SearchBackend, request: RetrievalRequest) -> 
         parents.append(
             hit.with_(
                 text=text,
+                index_text=window_index_text(hit, text),
                 start_char=start,
                 end_char=end,
                 metadata={

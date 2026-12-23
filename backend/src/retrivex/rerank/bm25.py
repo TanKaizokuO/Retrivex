@@ -65,7 +65,7 @@ class BM25Reranker:
 
     async def rerank(self, query: str, items: Sequence[RetrievedChunk], top_k: int) -> RerankResult:
         check_top_k(top_k)
-        texts = [it.text for it in items]
+        texts = [it.ranking_text for it in items]
         raw = await anyio.to_thread.run_sync(
             lambda: bm25_scores(query, texts, k1=self._k1, b=self._b)
         )

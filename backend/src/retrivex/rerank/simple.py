@@ -160,7 +160,7 @@ class DiversityReranker:
             )
         try:
             query_vec = await self._embedder.embed_query(query)
-            doc_vecs = await self._embedder.embed_documents([it.text for it in items])
+            doc_vecs = await self._embedder.embed_documents([it.ranking_text for it in items])
         except ProviderError as exc:
             raise RerankerFailed(
                 f"The embedding model failed ({exc.reason}); nothing was ranked",
@@ -217,7 +217,8 @@ class ContextualReranker:
         prefixed: list[RetrievedChunk] = []
         for it in items:
             prefix = context_prefix(it, self._keys)
-            prefixed.append(it.with_(text=f"{prefix}\n{it.text}" if prefix else it.text))
+            text = it.ranking_text
+            prefixed.append(it.with_(text=f"{prefix}\n{text}" if prefix else text, index_text=None))
         result = await self._base.rerank(query, prefixed, top_k)
         restored = [
             originals[it.chunk_id].with_(

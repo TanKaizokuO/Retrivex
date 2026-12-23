@@ -138,6 +138,14 @@ class RetrievedChunk:
     # The stored vector, only when a backend was asked `with_vectors=True` (MMR). Strategies strip
     # it from what they return.
     vector: tuple[float, ...] | None = field(default=None, repr=False, compare=False)
+    # What the retriever indexed when that differs from `text` (the context prefix of a
+    # contextual chunk). Rerankers score it; answers and displays use `text`.
+    index_text: str | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def ranking_text(self) -> str:
+        """The text to score this chunk by: what the retriever indexed."""
+        return self.index_text or self.text
 
     def with_(self, **changes: Any) -> RetrievedChunk:
         return replace(self, **changes)
@@ -198,6 +206,14 @@ class RetrievalResult:
     status: Literal["ok", "degraded"] = "ok"
     notes: tuple[str, ...] = ()
     legs: tuple[str, ...] = ()
+
+
+def window_index_text(hit: RetrievedChunk, window_text: str) -> str | None:
+    """`index_text` for a hit whose text was replaced by a wider or narrower window: the context
+    the hit was indexed with, in front of the new text (None when it had none)."""
+    if hit.index_text is None or not hit.index_text.endswith(hit.text):
+        return None
+    return hit.index_text[: len(hit.index_text) - len(hit.text)] + window_text
 
 
 class SearchBackend(Protocol):
