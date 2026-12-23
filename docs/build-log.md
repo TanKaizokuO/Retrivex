@@ -507,3 +507,34 @@ Follow-ups (not changed here):
 - `ts_rank_cd` has no IDF; the 0.03 gap is for 66 chunks and may differ on a large corpus. An OR query also matches, and ranks, more rows than the old AND query.
 - The HyDE keyword leg still uses the user's query only.
 - Review sections B (uploads and jobs) and C (authentication) are open.
+
+## R2 — Review section B: uploads and jobs — DONE
+- Features: F-DOC-01, F-DOC-02, F-DOC-04, F-DOC-08, F-ANL-05, F-EVL-09, X-JOB-01.
+- Acceptance: `make check` (1246 backend unit tests, 2 frontend) and `make test-int` (325 passed, none skipped) exit 0 (`logs/r2_check.log`, `logs/r2_int.log`). The new integration behaviour tests fail on b8cb653; the two that pass there (a bzip2 entry, stopping the worker) are controls. No migration, no new dependency.
+- What happens now:
+  1. A pure ASGI middleware (`body_limit.py`) refuses an upload without a session before reading its body, and caps every body by counting the bytes received (413 `request_too_large`). Against uvicorn a 130 MB upload without a token gets 401 with 0 bytes sent.
+  2. Each file is extracted by `ingest/child.py`, a fresh exec'd interpreter with time, memory and output caps; a cap fails that document (no retry) or that `/analyze` entry (`extraction_limit`). Cancelling the job or losing its lease kills the child. `/analyze` returns its DB connection before extracting.
+  3. A document is not left `processing`: cancel, exhausted attempts, a dead worker and a failed final save all end in `failed`; NUL and lone surrogates are sanitised; reprocess is refused only while a job for the document is queued or running.
+  4. Every claim has its own lease token in `jobs.locked_by`; document writes lock the job row first; a lost lease aborts the handler.
+  5. One ZIP-byte, text and extraction-time budget per `/analyze` request.
+  6. Damaged LZMA, deflate or bzip2 entries and deeply nested JSON fail alone.
+- New settings (defaults): `max_json_body_mb` 8, `extraction_timeout_seconds` 120, `extraction_max_memory_mb` 1024, `extraction_max_output_mb` 20, `extraction_max_concurrency` 4, `extraction_request_timeout_seconds` 300, `analyze_max_text_mb` 100. Upload body caps are derived: one file `max_upload_size_mb` + 1 MB; batch and corpus `max(max_upload_size_mb, zip_max_total_mb)` + 1 MB; dataset import 10 + 1 MB.
+- Overhead per file (median of 9, fixtures, this machine): txt/md/code 0.1 ms in process to about 63 ms in a child; DOCX 18 to 143 ms; PDF 21 to 170 ms.
+
+Decisions:
+1. **Exec per file, no pool and no fork.** 60-150 ms is small beside the job queue, and a fresh process has nothing to leak between files. The child gets no settings or secrets in its environment.
+2. **Memory cap is `RLIMIT_AS` above the loaded interpreter.** Linux only; elsewhere no cap is set and a warning is logged.
+3. **Behaviour changes**: a batch or corpus request is now capped in total (it was unbounded across files); JSON bodies over 8 MB are refused, although the evaluate schemas allow more in theory; a file with more than 20 MB of text now fails, including a plain text file the 100 MB upload limit accepts; reprocessing a `pending` document whose job has not run is 409 (it queued a second job).
+4. **Lease token in the existing `locked_by` column**, so no migration; 0008 and 0009 stay reserved for P24 and P26. `queue.claim` takes the token from its caller.
+5. **Abandoned jobs settle their row** (`queue.on_abandoned`): documents, and also evaluation and benchmark runs, which the new abort on a lost lease could otherwise leave `running`.
+6. **Also fixed**: a deeply nested dataset import line returned 500; a database error no longer copies its parameters (which can hold document text) into `jobs.error`.
+
+Existing tests changed: none. Tests were only added (`test_documents.py`, `test_evaluation_runs.py` and new files).
+
+Follow-ups (not changed here):
+- Analysis and chunking of already extracted text have no time limit.
+- No per-user limit on concurrent or total uploads, and no request body read timeout.
+- A hostile corpus can occupy extraction slots, delaying other requests and jobs by up to one timeout per queued file.
+- A `dataset.synthesize`, chunking or AI-analysis job that is abandoned has no settle hook (none of them was found to leave a status behind).
+- A legitimate very large PDF can now hit the 120 s or 1024 MB caps; raise the settings if so.
+- Review section C (authentication) is open.
