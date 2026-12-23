@@ -1,14 +1,16 @@
-"""Per-user daily cap on paid model calls, kept in Postgres so that it survives a restart.
+"""The per-user limits on paid model calls: the errors they raise, the daily cap (kept in Postgres
+so that it survives a restart) and the meter of one request, which counts each call as it is made.
 
-No table of its own: there is one finished `jobs` row per user and UTC day, with a fixed id, whose
-result holds the count. The job list leaves these rows out. A charge is one atomic upsert that
-refuses to pass the cap, so concurrent requests cannot overshoot it.
+The daily cap has no table of its own: there is one finished `jobs` row per user and UTC day, with a
+fixed id, whose result holds the count. The job list leaves these rows out. A charge is one atomic
+upsert that refuses to pass the cap, so concurrent requests cannot overshoot it.
 """
 
 import asyncio
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 from sqlalchemy import Integer, cast, func, literal_column, select
 from sqlalchemy.dialects.postgresql import insert
@@ -28,14 +30,25 @@ def too_large(calls: int, limit: int, period: str) -> AppError:
     """A request that could never fit: 400, not a 429 that would be retried forever."""
     return AppError(
         ErrorCode.BAD_REQUEST,
-        f"This request needs about {calls} model calls but the {period} allowance is {limit}; "
-        "send a smaller request",
+        f"This request needs about {calls} model calls (not counting retries) but the {period} "
+        f"allowance is {limit}; send a smaller request",
         details={
             "reason": "request_too_large_for_limit",
             "period": period,
             "estimated_calls": calls,
             "limit": limit,
         },
+    )
+
+
+def rate_limited(retry_after: float, message: str, **details: object) -> AppError:
+    """The project's 429 with `Retry-After`."""
+    seconds = max(int(retry_after) + 1, 1)
+    return AppError(
+        ErrorCode.RATE_LIMIT_EXCEEDED,
+        message,
+        details={"reason": "rate_limited", **details, "retry_after_seconds": seconds},
+        headers={"Retry-After": str(seconds)},
     )
 
 
@@ -135,3 +148,55 @@ class UsageLedger:
                 await asyncio.wrap_future(future)
 
         return charge
+
+
+class MinuteLimiter(Protocol):
+    """What the meter needs of `ratelimit.SlidingWindowLimiter`."""
+
+    limit: int
+
+    def check(self, key: uuid.UUID, cost: int = 1) -> float | None: ...
+
+
+class RequestMeter:
+    """The charge hook of one HTTP request: every paid call takes a place in the user's minute as
+    it is made, then is charged to the day. So neither limit depends on an estimate being right.
+
+    A route may `reserve` the calls it expects, to refuse early; the calls it then makes use
+    those places up first. Once a call is refused the request can send nothing more.
+    """
+
+    def __init__(self, daily: Charge, limiter: MinuteLimiter, user_id: uuid.UUID) -> None:
+        self._daily = daily
+        self._limiter = limiter
+        self._user_id = user_id
+        self._reserved = 0  # places taken ahead of the calls that will use them
+        self._sent = 0
+        self._refused: AppError | None = None
+
+    def reserve(self, calls: int) -> None:
+        """Take `calls` places in the minute now; the 429 when they do not fit."""
+        retry_after = self._limiter.check(self._user_id, calls)
+        if retry_after is not None:
+            raise rate_limited(
+                retry_after,
+                "Rate limit exceeded; try again shortly",
+                limit_per_minute=self._limiter.limit,
+            )
+        self._reserved += calls
+
+    async def __call__(self, calls: int) -> None:
+        if self._refused is not None:
+            raise self._refused
+        extra = calls - self._reserved
+        try:
+            if extra > 0:
+                if self._sent + calls > self._limiter.limit:  # waiting would not help
+                    raise too_large(self._sent + calls, self._limiter.limit, "per-minute")
+                self.reserve(extra)
+            self._reserved -= calls
+            self._sent += calls
+            await self._daily(calls)
+        except AppError as exc:
+            self._refused = exc
+            raise

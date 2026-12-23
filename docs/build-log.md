@@ -931,3 +931,13 @@ The plan does not cover these; each is in `bench/heldout.py` and its tests.
 - Starts: **one** (2026-12-24 03:57 to 04:01 IST, commit ea55d2f, clean tree), to run the plan's step 3. No crash, no restart, no failed cell, no failed or degraded query. The R3 rules were read from a worktree of `review/R3` (revision 2).
 - After the run: `heldout-report` run again from the stored results into a scratch directory gave the same comparison and report, byte for byte. The three mean differences (R4 minus random +0.085, default -0.019, previous rules +0.144), recomputed from the raw cells by a separate script, agree to 1e-12. `docs/benchmark-report.md` gained the one line that links the report.
 - No rule, threshold, grid, question or harness file changed after step 0.
+
+## Fix — spending limits and logs (review B3)
+
+- **Retries (MEDIUM):** every send to a paid provider is charged. The caller charges the first; `providers.http.post_json` charges each retry just before sending it, in the same atomic upsert, so a retry past the daily cap is not sent and the usual cap error comes back. Estimates shown to users are calls without retries.
+- **Minute limit (MEDIUM):** counted per call as it is made (`usage.RequestMeter`), retries included, so it no longer depends on an estimate. Estimates only refuse early; a preview's is counted by running the chunker with stand-ins (a lower bound for contextual over semantic).
+- **LOW:** all passages of one evaluated item hold at most 200,000 characters (requests only); a spending limit is raised by the model metrics instead of becoming a metric error; the provider's error text is no longer stored, shown or logged; the standalone worker installs the log scrubber, has an unpooled ledger and prints no database values.
+- API changes: `/evaluate/run`, `/run/batch` and `/chunk-quality` answer 429 (or 400 `request_too_large_for_limit`) instead of 200 with errored metrics when a limit is hit; a request is stopped part-way when it needs more calls than it can have; an oversized context is 422; provider errors read `<provider> returned HTTP <status>`.
+- Changed tests: `test_embeddings.py` and `test_augment.py` expected the provider's text in the error; they now expect the status and not the text.
+- Not changed: in a benchmark, a cap reached while a cell is chunked or indexed still shows as failed cells (`bench/` was frozen).
+- Acceptance: `make check` exit 0 (1599 backend unit tests, 2 frontend). Integration on a separate database: 379 of 380 passed; the one failure was `test_query_api.py`, which also expected the provider's text, updated in the same way; that file then passed (14). 22 new tests (12 unit, 10 integration), all failing before the fix.

@@ -1,7 +1,8 @@
 """One hook that every paid model request passes through, so it can be counted.
 
 The request or job that runs sets the meter (a context variable); providers that cost money call
-`charge_model_calls` before each request. With no meter (CLI, unit tests) nothing is counted.
+`charge_model_calls` before each request they send, retries included (`providers.http`). With no
+meter (CLI, unit tests) nothing is counted.
 """
 
 from collections.abc import Awaitable, Callable

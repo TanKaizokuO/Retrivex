@@ -291,7 +291,8 @@ async def test_openai_client_error_is_not_retried() -> None:
     with pytest.raises(ProviderError) as err:
         await openai_embedder().embed_query("x")
     assert route.call_count == 1
-    assert "bad key" in err.value.message
+    assert "HTTP 401" in err.value.message
+    assert "bad key" not in err.value.message  # the provider's own text is never shown
 
 
 @respx.mock

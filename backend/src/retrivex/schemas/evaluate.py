@@ -8,6 +8,8 @@ from retrivex.evaluation.metrics import DEFAULT_TOP_K, INFO, METRIC_NAMES
 from retrivex.evaluation.schemas import MetricResult
 
 MAX_TEXT_CHARS = 200_000
+# All passages of one item together: every claim check of the item sends all of them again.
+MAX_CONTEXT_CHARS = 200_000
 MAX_CHUNKS = 100
 MAX_BATCH_ITEMS = 50
 MAX_QUALITY_CHUNKS = 200
@@ -57,7 +59,21 @@ def _has_truth(item: EvaluateItem) -> bool:
     return item.ground_truth is not None and bool(item.ground_truth.strip())
 
 
+def _check_context_size(item: EvaluateItem) -> None:
+    total = sum(len(chunk.text) for chunk in item.context_chunks)
+    if total > MAX_CONTEXT_CHARS:
+        raise ValueError(
+            f"the context_chunks of one item hold {total} characters; "
+            f"at most {MAX_CONTEXT_CHARS} together"
+        )
+
+
 class RunRequest(EvaluateItem, _MetricOptions):
+    @model_validator(mode="after")
+    def _context_fits(self) -> Self:
+        _check_context_size(self)
+        return self
+
     @model_validator(mode="after")
     def _recall_needs_truth(self) -> Self:
         if self.metrics and "context_recall" in self.metrics and not _has_truth(self):
@@ -67,6 +83,12 @@ class RunRequest(EvaluateItem, _MetricOptions):
 
 class BatchRequest(_MetricOptions):
     items: list[EvaluateItem] = Field(min_length=1, max_length=MAX_BATCH_ITEMS)
+
+    @model_validator(mode="after")
+    def _contexts_fit(self) -> Self:
+        for item in self.items:
+            _check_context_size(item)
+        return self
 
     @model_validator(mode="after")
     def _recall_needs_truth(self) -> Self:

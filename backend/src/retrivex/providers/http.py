@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from retrivex.providers.errors import ProviderError
+from retrivex.providers.metering import charge_model_calls, is_paid
 
 Sleep = Callable[[float], Awaitable[None]]
 
@@ -16,21 +17,6 @@ DEFAULT_RETRIES = 3
 DEFAULT_BACKOFF_SECONDS = 0.5
 MAX_RETRY_AFTER_SECONDS = 30.0
 RETRYABLE_STATUSES = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
-
-
-def _error_text(response: httpx.Response) -> str:
-    """The provider's short error message when the body has one; never anything else."""
-    try:
-        body = response.json()
-    except ValueError:
-        return ""
-    if isinstance(body, dict):
-        err = body.get("error")
-        if isinstance(err, dict) and isinstance(err.get("message"), str):
-            return str(err["message"])[:200]
-        if isinstance(body.get("message"), str):
-            return str(body["message"])[:200]
-    return ""
 
 
 def _retry_delay(response: httpx.Response | None, attempt: int, backoff: float) -> float:
@@ -57,14 +43,20 @@ async def post_json(
 ) -> dict[str, Any]:
     """POST JSON, retrying 429/5xx/timeouts `retries` times with exponential backoff.
 
-    Raises `ProviderError` (with `batch_index`) when the call still fails. The request body and the
-    API key never appear in the error.
+    The caller charges the first send; each retry of a paid provider is charged here, just before
+    it is sent, so a retry that would pass a limit is not sent and the limit's own error is raised.
+
+    Raises `ProviderError` (with `batch_index`) when the call still fails. It carries the status
+    and a reason code only: nothing from the request, the API key or the provider's reply, which
+    may quote any of them and is stored and shown to users.
     """
     last_reason = "upstream_error"
     last_status: int | None = None
     last_message = "request failed"
     async with httpx.AsyncClient(timeout=timeout) as client:
         for attempt in range(retries + 1):
+            if attempt and is_paid(provider):
+                await charge_model_calls()
             response: httpx.Response | None = None
             try:
                 response = await client.post(url, headers=headers, json=payload)
@@ -95,12 +87,9 @@ async def post_json(
                             upstream_status=status,
                         )
                     return body
-                detail = _error_text(response)
                 last_status = status
                 last_reason = "rate_limited" if status == 429 else "upstream_error"
-                last_message = f"{provider} returned HTTP {status}" + (
-                    f": {detail}" if detail else ""
-                )
+                last_message = f"{provider} returned HTTP {status}"
                 if status not in RETRYABLE_STATUSES:
                     raise ProviderError(
                         last_message,

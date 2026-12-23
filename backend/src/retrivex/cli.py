@@ -1,6 +1,7 @@
 """Retrivex command line interface."""
 
 import asyncio
+import logging
 from typing import Annotated
 
 import typer
@@ -8,8 +9,12 @@ import typer
 from retrivex import __version__
 from retrivex.bench.cli import app as bench_app
 from retrivex.config import get_settings
-from retrivex.db.session import create_engine, create_sessionmaker
+from retrivex.db.session import create_engine, create_sessionmaker, create_unpooled_engine
 from retrivex.errors import AppError
+from retrivex.logging import configure_logging
+from retrivex.usage import UsageLedger
+
+log = logging.getLogger(__name__)
 
 app = typer.Typer(help="Retrivex command line.", no_args_is_help=True)
 app.add_typer(bench_app, name="bench")
@@ -69,15 +74,24 @@ async def _run_worker(concurrency: int | None, once: bool) -> int:
     )
 
     settings = get_settings()
+    configure_logging(settings.debug)  # installs the database-value scrubber
     engine = create_engine(settings)
-    worker = Worker(create_sessionmaker(engine), settings)
+    # As in the API: charges must not wait for a connection a job is holding.
+    usage_engine = create_unpooled_engine(settings)
+    ledger = UsageLedger(create_sessionmaker(usage_engine), settings.daily_model_call_cap)
+    worker = Worker(create_sessionmaker(engine), settings, ledger=ledger)
     try:
         await worker.requeue_stale()
         if once:
             return await worker.run_until_idle()
         await worker.run_forever(concurrency)
         return 0
+    except Exception as exc:
+        # Printed by Python it would show the driver's message; logged, it is scrubbed.
+        log.error("worker failed", exc_info=exc, extra={"error_type": type(exc).__name__})
+        raise typer.Exit(code=1) from None
     finally:
+        await usage_engine.dispose()
         await engine.dispose()
 
 

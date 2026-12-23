@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from retrivex.errors import AppError
+from retrivex.errors import AppError, is_spending_limit
 from retrivex.evaluation.prompts import build_extract_claims_messages, build_verify_claim_messages
 from retrivex.evaluation.schemas import MetricResult, errored, ok, skipped
 from retrivex.providers.embeddings.base import Embedder
@@ -236,6 +236,8 @@ async def answer_relevancy(embedder: Embedder, question: str, answer: str) -> Me
         q_vec = await embedder.embed_query(question)
         a_vec = (await embedder.embed_documents([answer]))[0]
     except AppError as exc:
+        if is_spending_limit(exc):
+            raise  # a spending limit stops the work; it is not a result of this metric
         return errored(name, f"embedding failed: {exc.message}", provider=embedder.provider)
     similarity = cosine_clamped(q_vec, a_vec)
     if similarity is None:
@@ -362,6 +364,8 @@ async def _claim_score(
 
         verdicts = await asyncio.gather(*(check(c) for c in claims))
     except AppError as exc:
+        if is_spending_limit(exc):
+            raise
         return errored(name, f"model call failed: {exc.message}", **usage.details())
     if not claims:
         return skipped(name, "no claims could be extracted", **usage.details())

@@ -143,7 +143,8 @@ async def test_an_llm_failure_is_reported_and_keeps_the_original_query(kind: str
             kind,
             "how long to boil pasta",  # type: ignore[arg-type]
         )
-    assert result.status == "failed" and result.error and "boom" in result.error
+    assert result.status == "failed" and result.error and "HTTP 500" in result.error
+    assert "boom" not in result.error  # the provider's own text is never shown
     assert result.queries == ("how long to boil pasta",)  # never the prompt text
     assert result.source == "llm" and result.provider == "openai_compat" and result.calls == 1
 

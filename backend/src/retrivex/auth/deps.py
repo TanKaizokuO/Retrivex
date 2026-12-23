@@ -14,6 +14,7 @@ from retrivex.db.models.user import User
 from retrivex.db.session import get_session
 from retrivex.errors import AppError, ErrorCode
 from retrivex.providers.metering import set_meter
+from retrivex.usage import RequestMeter
 
 
 def _extract_token(request: Request) -> str | None:
@@ -54,10 +55,13 @@ async def authenticate(request: Request, session: AsyncSession) -> User:
 async def current_user(
     request: Request, session: Annotated[AsyncSession, Depends(get_session)]
 ) -> User:
-    """`authenticate` as a dependency. Model calls made while serving the request count against
-    this user's daily cap."""
+    """`authenticate` as a dependency. Each paid model call made while serving the request counts
+    against this user's minute and day."""
     user = await authenticate(request, session)
-    set_meter(request.app.state.usage.meter(user.id))
+    state = request.app.state
+    meter = RequestMeter(state.usage.meter(user.id), state.rate_limiter, user.id)
+    request.state.model_meter = meter
+    set_meter(meter)
     return user
 
 

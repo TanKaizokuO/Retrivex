@@ -86,6 +86,15 @@ class AppError(Exception):
         self.headers = headers
 
 
+def is_spending_limit(exc: AppError) -> bool:
+    """Whether a limit on paid calls refused the call: it stops the work and is never reported as
+    one step's own failure."""
+    return (
+        exc.code is ErrorCode.RATE_LIMIT_EXCEEDED
+        or exc.details.get("reason") == "request_too_large_for_limit"
+    )
+
+
 def error_response(
     status_code: int,
     code: ErrorCode,

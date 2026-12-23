@@ -44,7 +44,8 @@ class Settings(BaseSettings):
     analyze_max_text_mb: int = Field(default=100, gt=0)
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
     rate_limit_per_minute: int = Field(default=100, gt=0)
-    # Paid model calls per user per UTC day; 0 refuses all of them. Offline providers are free.
+    # Paid model calls per user per UTC day, retries included; 0 refuses all of them. Offline
+    # providers are free.
     daily_model_call_cap: int = Field(default=2000, ge=0)
     # Models a request may name besides `llm_model` / `default_embedding_model`.
     allowed_llm_models: Annotated[list[str], NoDecode] = []

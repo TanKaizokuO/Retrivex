@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from retrivex.errors import AppError
+from retrivex.errors import AppError, is_spending_limit
 from retrivex.evaluation.schemas import MetricResult, errored, ok, skipped
 from retrivex.providers.embeddings.base import Embedder
 
@@ -113,6 +113,8 @@ async def _coherence(
         try:
             vectors = await embedder.embed_documents(flat)
         except AppError as exc:
+            if is_spending_limit(exc):
+                raise
             reason = f"embedding failed: {exc.message}"
             return [
                 skipped("coherence", "the chunk is empty")

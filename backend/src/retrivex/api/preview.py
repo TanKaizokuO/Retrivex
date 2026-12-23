@@ -57,7 +57,9 @@ async def preview_chunking(
 
     Invalid configs are 422 (overlap over half the size, out-of-range numbers) or 400 (unknown or
     unavailable method). Strategies that call a model (semantic embeddings, contextual LLM) count
-    against the per-user model-call rate limit; offline defaults (`retrivex-hash-384`, `fake`) are
+    against the per-user model-call limits, each call as it is made, retries included; a request
+    known to need more than the minute allows (retries not counted) is 400 before any call, and
+    one that only turns out to is stopped there. Offline defaults (`retrivex-hash-384`, `fake`) are
     labelled in the response and in each chunk.
     """
     settings: Settings = request.app.state.settings
@@ -67,7 +69,9 @@ async def preview_chunking(
     needs_embedder = spec.needs_embedder or (base is not None and base.needs_embedder)
     if spec.needs_llm or needs_embedder:
         check_model_call_limit(request, user)
-        calls = call_estimates.preview_calls(settings, body.text, config)
+        calls = await anyio.to_thread.run_sync(
+            call_estimates.preview_calls, settings, body.text, config
+        )
         await charge_estimate(request, user, calls)
 
     context: ChunkingContext

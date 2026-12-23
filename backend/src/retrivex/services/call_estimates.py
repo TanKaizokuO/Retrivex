@@ -1,11 +1,18 @@
-"""How many paid model calls a request is about to make, for the per-minute limit and to refuse
-work that cannot fit in the daily cap. Everything is 0 with the offline providers. The daily cap
-is charged call by call (`usage`), so these only need to be about right.
+"""How many paid model calls a request or job is about to make, to refuse early work that cannot
+fit in a limit. Everything is 0 with the offline providers. The figures are calls without retries.
+Both limits are charged call by call as the work runs, retries included (`usage`), so these only
+need to be about right.
 """
 
-import math
+from collections.abc import Sequence
 
-from retrivex.chunking.base import ChunkConfig
+from retrivex.chunking import chunk_text
+from retrivex.chunking.base import (
+    ChunkConfig,
+    ChunkingContext,
+    ContextOutcome,
+    ContextRequest,
+)
 from retrivex.config import Settings
 from retrivex.db.models.project import Project
 from retrivex.evaluation.metrics import MAX_CLAIMS, split_sentences
@@ -103,10 +110,30 @@ def metric_calls(
 
 
 def preview_calls(settings: Settings, text: str, config: ChunkConfig) -> int:
-    calls = 0
-    if config.method == "contextual":  # one context per chunk
-        step = max(config.chunk_size - config.overlap, 1)
-        calls += paid_llm(settings) * math.ceil(len(text) / step)
-    if "semantic" in (config.method, config.base_method):
-        calls += paid_embedding(settings, None) * math.ceil(len(text) / 5000)
-    return calls
+    """The paid calls a preview of `text` makes, counted by running the chunker itself with
+    stand-ins that call nothing. CPU-bound. Exact, except for contextual over semantic chunks:
+    how many there are depends on the vectors, so it is then a lower bound."""
+    method = config.base_method if config.method == "contextual" else config.method
+    llm = paid_llm(settings) if config.method == "contextual" else 0
+    embed = paid_embedding(settings, None) if method == "semantic" else 0
+    if not (llm or embed):
+        return 0
+    contexts = batches = 0
+
+    def count_batch(texts: Sequence[str]) -> list[list[float]]:
+        nonlocal batches
+        batches += 1
+        return [[0.0]] * len(texts)
+
+    def count_context(request: ContextRequest) -> ContextOutcome:
+        nonlocal contexts
+        contexts += 1
+        return ContextOutcome(text="counted", provider="fake", model="")
+
+    context = ChunkingContext(
+        embedder=count_batch,
+        llm=count_context if config.method == "contextual" else None,
+        max_doc_chars=1,  # nothing reads the excerpt: do not copy the document per chunk
+    )
+    chunk_text(text, config, context)
+    return llm * contexts + embed * batches

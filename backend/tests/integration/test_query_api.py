@@ -221,7 +221,8 @@ async def test_an_llm_failure_is_reported_and_results_come_from_the_original_que
         assert resp.status_code == 200, resp.text
         body = resp.json()
         aug = body["augmentation"]
-        assert aug["status"] == "failed" and "down" in aug["error"], kind
+        assert aug["status"] == "failed" and "HTTP 500" in aug["error"], kind
+        assert "down" not in aug["error"], kind  # the provider's own text is never shown
         assert aug["queries"] == [QUERY] and aug["source"] == "llm"  # never prompt text
         assert aug["provider"] == "openai_compat"
         assert body["status"] == "degraded"
