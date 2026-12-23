@@ -60,7 +60,15 @@ def test_spec_names_are_aliases_of_one_id() -> None:
 
 
 def test_a_key_makes_hosted_models_available() -> None:
-    keyed = vocabulary.build(Settings(_env_file=None, openai_api_key="test-key"))
+    unlisted = vocabulary.build(Settings(_env_file=None, openai_api_key="test-key"))
+    assert not unlisted.is_available("embedding", "text-embedding-3-small")
+    keyed = vocabulary.build(
+        Settings(
+            _env_file=None,
+            openai_api_key="test-key",
+            allowed_embedding_models=["text-embedding-3-small"],
+        )
+    )
     assert keyed.is_available("embedding", "text-embedding-3-small")
     assert not VOCAB.is_available("embedding", "text-embedding-3-small")
 

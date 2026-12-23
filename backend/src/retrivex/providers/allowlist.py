@@ -7,7 +7,6 @@ and the hashed and local embedding models are always allowed.
 from retrivex.config import Settings
 from retrivex.errors import AppError, ErrorCode
 from retrivex.providers.embeddings import catalogue
-from retrivex.providers.metering import is_paid
 
 
 def real_llm_configured(settings: Settings) -> bool:
@@ -37,19 +36,12 @@ def check_llm_model(settings: Settings, model: str | None) -> None:
         raise model_not_allowed("LLM", model, allowed)
 
 
-def _canonical(model_id: str) -> str:
-    return catalogue.MODEL_ALIASES.get(model_id, model_id)
-
-
 def check_embedding_model(settings: Settings, model_id: str | None) -> None:
     """422 for a hosted model that is neither the default nor listed. Unknown models and missing
     keys are left to `get_embedder`, which names those problems."""
-    spec = catalogue.find_spec(_canonical(model_id or settings.default_embedding_model))
-    if spec is None or not is_paid(spec.provider):
+    spec = catalogue.find_spec(catalogue.canonical(model_id or settings.default_embedding_model))
+    if spec is None or catalogue.is_listed(spec, settings):
         return
     if not catalogue.availability(spec, settings)[0]:
         return
-    names = [settings.default_embedding_model, *settings.allowed_embedding_models]
-    allowed = list(dict.fromkeys(_canonical(n) for n in names))
-    if spec.id not in allowed:
-        raise model_not_allowed("Embedding", spec.id, allowed)
+    raise model_not_allowed("Embedding", spec.id, catalogue.listed_models(settings))

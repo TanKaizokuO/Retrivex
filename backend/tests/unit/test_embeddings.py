@@ -496,8 +496,35 @@ def test_catalogue_availability_follows_the_environment(monkeypatch: pytest.Monk
     assert "OPENAI_API_KEY" in by_id["text-embedding-3-small"]["unavailable_reason"]
     assert by_id["all-MiniLM-L6-v2"]["available"] is False
     by_id = {e["id"]: e for e in catalogue.list_catalogue(settings(openai_api_key="sk"))}
+    assert by_id["text-embedding-3-small"]["available"] is False  # a key alone enables nothing
+    listed = settings(openai_api_key="sk", allowed_embedding_models=["text-embedding-3-small"])
+    by_id = {e["id"]: e for e in catalogue.list_catalogue(listed)}
     assert by_id["text-embedding-3-small"]["available"] is True
     assert by_id["embed-v4.0"]["available"] is False
+
+
+def test_hosted_models_are_available_only_when_the_operator_enabled_them() -> None:
+    keys = {"openai_api_key": "sk", "cohere_api_key": "co"}
+    by_id = {e["id"]: e for e in catalogue.list_catalogue(settings(**keys))}
+    for model_id in ("text-embedding-3-small", "embed-v4.0"):
+        assert by_id[model_id]["available"] is False
+        assert by_id[model_id]["unavailable_reason"] == catalogue.NOT_LISTED_REASON
+    assert by_id["retrivex-hash-768"]["available"] is True  # free models need no listing
+
+    cfg = settings(
+        **keys,
+        default_embedding_model="text-embedding-3-small",
+        allowed_embedding_models=["embed-v4"],  # an alias
+    )
+    by_id = {e["id"]: e for e in catalogue.list_catalogue(cfg)}
+    assert by_id["text-embedding-3-small"]["available"] is True
+    assert by_id["embed-v4.0"]["available"] is True
+    assert by_id["embed-v4.0"]["unavailable_reason"] is None
+    assert by_id["text-embedding-3-large"]["available"] is False
+
+    keyless = {e["id"]: e for e in catalogue.list_catalogue(settings())}
+    reason = keyless["text-embedding-3-large"]["unavailable_reason"]
+    assert reason == "OPENAI_API_KEY is not set"  # the missing key is named first
 
 
 def test_catalogue_matches_spec_b3_for_shared_models() -> None:

@@ -3,8 +3,9 @@
 Only models the factory can instantiate are listed (plus the offline `retrivex-hash-*` ones), so
 no entry is a dead end. Prices come from one dated table and are marked `verified: false`; they
 were not checked against the providers. Each entry also says whether it is `available` right now
-(key set or extra installed). Spec-catalogue models this build cannot instantiate are in
-`UNSUPPORTED_MODELS`: the factory rejects them with a clear `unsupported` error.
+(key set or extra installed, and a hosted model enabled by the operator). Spec-catalogue models
+this build cannot instantiate are in `UNSUPPORTED_MODELS`: the factory rejects them with a clear
+`unsupported` error.
 """
 
 from dataclasses import asdict
@@ -13,9 +14,11 @@ from typing import Any
 from retrivex.config import Settings, get_settings
 from retrivex.providers.embeddings.base import EmbeddingModelSpec
 from retrivex.providers.embeddings.local import sentence_transformers_installed
+from retrivex.providers.metering import is_paid
 
 PRICES_AS_OF = "2026-12"
 PRICES_VERIFIED = False
+NOT_LISTED_REASON = "not enabled on this server (RETRIVEX_ALLOWED_EMBEDDING_MODELS)"
 
 MODEL_SPECS: tuple[EmbeddingModelSpec, ...] = (
     EmbeddingModelSpec(
@@ -151,6 +154,26 @@ def find_spec(model_id: str) -> EmbeddingModelSpec | None:
     return _BY_ID.get(model_id)
 
 
+def canonical(model_id: str) -> str:
+    """The catalogue id for `model_id`, which may be an alias."""
+    return MODEL_ALIASES.get(model_id, model_id)
+
+
+def listed_models(settings: Settings) -> list[str]:
+    """The models the operator enabled: the default and the allowed ones, aliases resolved."""
+    names = [settings.default_embedding_model, *settings.allowed_embedding_models]
+    return list(dict.fromkeys(canonical(name) for name in names))
+
+
+def is_listed(spec: EmbeddingModelSpec, settings: Settings) -> bool:
+    """Whether a request may name this model: any free one, or a hosted one the operator enabled.
+
+    Kept apart from `availability`, so a model with a key that is not enabled is still refused
+    (`providers.allowlist`) and still priced (`services.call_estimates`).
+    """
+    return not is_paid(spec.provider) or spec.id in listed_models(settings)
+
+
 def availability(spec: EmbeddingModelSpec, settings: Settings) -> tuple[bool, str | None]:
     """(available now, reason when not), computed from the environment."""
     if spec.provider == "openai" and settings.openai_api_key is None:
@@ -163,11 +186,17 @@ def availability(spec: EmbeddingModelSpec, settings: Settings) -> tuple[bool, st
 
 
 def list_catalogue(settings: Settings | None = None) -> list[dict[str, Any]]:
-    """Catalogue entries as plain dicts with `requires_key`, `available` and price provenance."""
+    """Catalogue entries as plain dicts with `requires_key`, `available` and price provenance.
+
+    `available` means usable by a request here: a missing key or extra is named first, then a
+    hosted model the operator has not enabled.
+    """
     cfg = settings or get_settings()
     entries: list[dict[str, Any]] = []
     for spec in MODEL_SPECS:
         available, reason = availability(spec, cfg)
+        if available and not is_listed(spec, cfg):
+            available, reason = False, NOT_LISTED_REASON
         entry = asdict(spec)
         entry["best_for"] = list(spec.best_for)
         entry.update(

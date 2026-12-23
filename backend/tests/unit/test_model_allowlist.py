@@ -1,5 +1,6 @@
 """Only configured models can be called, and paid work is estimated (review section C)."""
 
+from itertools import product
 from typing import Any
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from retrivex.config import Settings
 from retrivex.errors import AppError
 from retrivex.providers.allowlist import check_embedding_model, check_llm_model
+from retrivex.providers.embeddings import catalogue
 from retrivex.providers.llm.base import BaseLLM, Message, get_llm
 from retrivex.providers.llm.fake import FakeLLM
 from retrivex.rerank import registry
@@ -44,6 +46,36 @@ def test_hosted_embedder_must_be_the_default_or_listed() -> None:
         check_embedding_model(keyed, "text-embedding-3-large")
     listed = keyed.model_copy(update={"allowed_embedding_models": ["text-embedding-3-large"]})
     check_embedding_model(listed, "text-embedding-3-large")
+
+
+DEFAULTS = ["retrivex-hash-384", "text-embedding-3-small", "embed-v4"]
+LISTS = [[], ["text-embedding-3-large"], ["embed-v4"], ["embed-v4.0", "embed-english-v3.0"]]
+KEYS = [(None, None), ("sk-test", None), (None, "co-test"), ("sk-test", "co-test")]
+
+
+@pytest.mark.parametrize(("keys", "default", "listed"), list(product(KEYS, DEFAULTS, LISTS)))
+def test_catalogue_and_allowlist_agree(
+    keys: tuple[str | None, str | None], default: str, listed: list[str]
+) -> None:
+    settings = Settings(
+        _env_file=None,
+        OPENAI_API_KEY=keys[0],
+        COHERE_API_KEY=keys[1],
+        default_embedding_model=default,
+        allowed_embedding_models=listed,
+    )
+    keyed = {"openai": keys[0] is not None, "cohere": keys[1] is not None}
+    for entry in catalogue.list_catalogue(settings):
+        if not keyed.get(entry["provider"], False):
+            continue  # not a hosted model with a key
+        try:
+            check_embedding_model(settings, entry["id"])
+        except AppError as exc:
+            assert exc.status_code == 422
+            assert exc.details["reason"] == "model_not_allowed"
+            assert entry["available"] is False, entry["id"]
+        else:
+            assert entry["available"] is True, entry["id"]
 
 
 class _Paid(FakeLLM):
