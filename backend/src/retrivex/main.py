@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -31,7 +32,7 @@ from retrivex.auth import routes as auth_routes
 from retrivex.auth.throttle import AuthThrottle
 from retrivex.body_limit import BodyLimitMiddleware
 from retrivex.config import Settings, get_settings
-from retrivex.db.session import create_engine, create_sessionmaker
+from retrivex.db.session import create_engine, create_sessionmaker, create_unpooled_engine
 from retrivex.errors import install_error_handlers, unhandled_error_response
 from retrivex.ingest import processing as _processing  # noqa: F401  registers document.process
 from retrivex.jobs import routes as job_routes
@@ -43,21 +44,35 @@ from retrivex.services import chunking_service as _chunking_service  # noqa: F40
 from retrivex.services import dataset_service as _dataset_service  # noqa: F401  registers dataset.synthesize
 from retrivex.services import evaluation_runs as _evaluation_runs  # noqa: F401  registers evaluation.run, benchmark.run
 from retrivex.services import validate as _validate  # noqa: F401  registers project.validate
+from retrivex.services.call_estimates import anything_paid
+from retrivex.usage import UsageLedger
 
 API_PREFIX = "/api/v1"
+logger = logging.getLogger(__name__)
+
+
+def _warn_about_open_spending(settings: Settings) -> None:
+    if settings.allow_registration and anything_paid(settings):
+        logger.warning(
+            "open registration with a paid model provider: anyone who can reach this API can "
+            "create accounts and spend up to %d model calls per account per day; set "
+            "RETRIVEX_ALLOW_REGISTRATION=false for a public deployment",
+            settings.daily_model_call_cap,
+        )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the API application."""
     settings = settings or get_settings()
     configure_logging(settings.debug)
+    _warn_about_open_spending(settings)
     engine = create_engine(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         worker: Worker | None = None
         if settings.run_worker:
-            worker = Worker(app.state.sessionmaker, settings)
+            worker = Worker(app.state.sessionmaker, settings, ledger=app.state.usage)
             app.state.worker = worker
             worker.start()  # requeues stale jobs on its first maintenance pass
         try:
@@ -79,6 +94,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.sessionmaker = create_sessionmaker(engine)
     app.state.rate_limiter = SlidingWindowLimiter(settings.rate_limit_per_minute)
+    app.state.usage = UsageLedger(
+        create_sessionmaker(create_unpooled_engine(settings)), settings.daily_model_call_cap
+    )
     app.state.auth_throttle = AuthThrottle(settings)
     app.state.hash_limiter = anyio.CapacityLimiter(settings.password_hash_concurrency)
 

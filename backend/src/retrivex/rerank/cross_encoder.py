@@ -1,4 +1,5 @@
 """Local cross-encoder reranker (F-RRK-03, F-RRK-05): sentence-transformers `CrossEncoder`.
+Only `KNOWN_MODELS` can be named.
 
 Needs the `local` extra; without it constructing the reranker raises `RerankerUnavailable`
 (reason `reranker_unavailable`, HTTP 400). Models load once per process and score on a worker
@@ -17,6 +18,7 @@ import anyio.to_thread
 from retrivex.providers.embeddings.local import sentence_transformers_installed
 from retrivex.rerank.base import (
     RerankerFailed,
+    RerankerInvalid,
     RerankerUnavailable,
     RerankResult,
     check_top_k,
@@ -49,6 +51,14 @@ class CrossEncoderReranker:
     def __init__(self, model: str | None = None, *, name: str = "cross_encoder") -> None:
         self.name = name
         self.model = model or (BGE_MODEL if name == "bge" else DEFAULT_MODEL)
+        # Loading a model downloads it from Hugging Face: the caller may not choose just any.
+        if self.model not in KNOWN_MODELS:
+            raise RerankerInvalid(
+                "invalid_parameters",
+                f"'{name}' takes one of these models: {', '.join(KNOWN_MODELS)}",
+                method=name,
+                allowed=list(KNOWN_MODELS),
+            )
         if not sentence_transformers_installed():
             raise RerankerUnavailable(
                 f"The '{name}' reranker needs the `local` extra (uv sync --extra local)",

@@ -8,10 +8,11 @@ the table but are only reachable through the benchmark routes.
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
+from retrivex.config import Settings
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.evaluation import Evaluation, EvaluationResult
 from retrivex.db.models.project import Project
@@ -58,12 +59,19 @@ async def evaluation_or_404(
     dependencies=[Depends(limit_model_calls)],
 )
 async def create_evaluation(
-    body: EvaluationCreate, user: CurrentUser, session: DbSession
+    body: EvaluationCreate, request: Request, user: CurrentUser, session: DbSession
 ) -> EvaluationOut:
     """Queue `evaluation.run` for `config` (and `comparison_config`) over the dataset. The 202 body
     is the `pending` record: poll it (or `job_id` under /jobs) until `completed` or `failed`."""
     project = await owned_or_404(session, Project, body.project_id, user, resource="project")
     dataset = await owned_or_404(session, TestDataset, body.dataset_id, user, resource="dataset")
+    settings: Settings = request.app.state.settings
+    calls = 0
+    for config in (body.config, body.comparison_config):
+        if config is not None:
+            evaluation_runs.check_run_models(settings, config)
+            calls += evaluation_runs.evaluation_calls(settings, project, len(dataset.items), config)
+    await request.app.state.usage.require(user.id, calls)
     run = await evaluation_runs.enqueue_evaluation(session, user, project, dataset, body)
     return evaluation_out(run)
 

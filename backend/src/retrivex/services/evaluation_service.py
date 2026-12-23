@@ -16,6 +16,7 @@ from retrivex.config import Settings
 from retrivex.evaluation import chunk_quality, metrics
 from retrivex.evaluation.metrics import INFO, METRIC_NAMES
 from retrivex.evaluation.schemas import MetricResult
+from retrivex.providers.allowlist import check_embedding_model, check_llm_model
 from retrivex.providers.embeddings.base import Embedder, get_embedder
 from retrivex.providers.llm.base import LLM, get_llm
 from retrivex.schemas.evaluate import (
@@ -71,6 +72,10 @@ def build_tools(
     model call (503); there is no fallback to another provider."""
     needs_llm = any(INFO[n].needs_llm for n in names)
     needs_embedder = any(INFO[n].needs_embedder for n in names)
+    if needs_llm and llm is None:
+        check_llm_model(settings, model)
+    if needs_embedder:
+        check_embedding_model(settings, embedding_model)
     return Tools(
         llm=(llm or get_llm(settings)) if needs_llm else None,
         embedder=get_embedder(embedding_model or settings.default_embedding_model, settings)
@@ -178,6 +183,8 @@ def _mean(values: list[float]) -> float | None:
 
 
 async def run_chunk_quality(settings: Settings, body: QualityRequest) -> QualityOut:
+    if body.include_coherence:
+        check_embedding_model(settings, body.embedding_model)
     embedder = (
         get_embedder(body.embedding_model or settings.default_embedding_model, settings)
         if body.include_coherence

@@ -29,6 +29,7 @@ from retrivex.bench.config import RerankerSpec, RetrieverSpec, SweepError, Sweep
 from retrivex.bench.golden import ChunkRange, CorpusDoc, GoldenItem, is_relevant, resolve_items
 from retrivex.bench.sweep import EmbeddingCache, SweepProgress, prepare_items, run_sweep
 from retrivex.chunking.base import ChunkConfig
+from retrivex.config import Settings
 from retrivex.db.models.chunk import Chunk
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.document import Document
@@ -41,6 +42,7 @@ from retrivex.evaluation import runner
 from retrivex.evaluation.schemas import MetricResult
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobCancelledError, JobContext, register
+from retrivex.providers.allowlist import check_embedding_model, check_llm_model
 from retrivex.providers.errors import ProviderError
 from retrivex.providers.llm.base import get_llm
 from retrivex.rerank.base import RerankerError
@@ -49,7 +51,7 @@ from retrivex.safe_errors import describe_database_error, is_database_error
 from retrivex.schemas.evaluate import ContextChunk, EvaluateItem
 from retrivex.schemas.evaluations import BenchmarkCreate, EvaluationConfig, EvaluationCreate
 from retrivex.schemas.pipeline_test import PipelineConfig
-from retrivex.services import evaluation_service, pipeline_test, query_service
+from retrivex.services import call_estimates, evaluation_service, pipeline_test, query_service
 from retrivex.services.dataset_service import project_texts, stored_items
 from retrivex.services.evaluation_service import Tools
 
@@ -209,6 +211,64 @@ async def delete_run(session: AsyncSession, run: Evaluation) -> None:
             await queue.cancel(session, job)
     await session.delete(run)
     await session.commit()
+
+
+# -- what a run will cost ------------------------------------------------------------------------
+
+
+def check_run_models(settings: Settings, config: EvaluationConfig) -> None:
+    """422 before queueing for a model the server does not offer."""
+    check_embedding_model(settings, config.retrieval.embedding_model)
+    if config.generation is not None:
+        check_llm_model(settings, config.generation.model)
+    if config.rerank.method and config.rerank.method.startswith("llm_"):
+        check_llm_model(settings, config.rerank.model)
+
+
+def evaluation_calls(
+    settings: Settings, project: Project, items: int, config: EvaluationConfig
+) -> int:
+    """About how many paid calls one side of an evaluation makes."""
+    if not call_estimates.anything_paid(settings):
+        return 0
+    params = pipeline_test.query_params_from_config("q", config.retrieval, config.rerank)
+    per_item = call_estimates.query_calls(settings, None, project, params)
+    if config.generation is not None:
+        llm = call_estimates.paid_llm(settings)
+        embed = call_estimates.paid_embedding(settings, config.retrieval.embedding_model)
+        # answer and judge, two claim metrics, relevancy
+        per_item += llm * (2 if config.judge else 1)
+        per_item += 2 * llm * (1 + call_estimates.UNSEEN_CLAIMS) + 2 * embed
+    return items * per_item
+
+
+def benchmark_calls(settings: Settings, spec: SweepSpec, items: int) -> int:
+    """About how many paid calls a sweep makes: index and query embeddings, then per cell the
+    reranking and augmentation of every question."""
+    llm = call_estimates.paid_llm(settings)
+    for reranker in spec.rerankers:
+        if reranker.name.startswith("llm_"):
+            check_llm_model(settings, reranker.model)
+    total = 0
+    for model in spec.embedding_models:
+        check_embedding_model(settings, model)
+        total += len(spec.chunkers) * call_estimates.paid_embedding(settings, model) * (1 + items)
+    per_query = 0
+    for reranker in spec.rerankers:
+        if reranker.enabled:
+            per_query += len(spec.retrievers) * call_estimates.rerank_calls(
+                settings,
+                None,
+                reranker.name,
+                reranker.model,
+                dict(reranker.parameters),
+                spec.candidates,
+            )
+    for retriever in spec.retrievers:
+        names = (retriever.name, retriever.params.get("base_method"))
+        if {"hyde", "multi_query", "query_expansion"} & set(names):
+            per_query += llm * len(spec.rerankers)
+    return total + len(spec.chunkers) * len(spec.embedding_models) * items * per_query
 
 
 # -- shared helpers -----------------------------------------------------------------------------
@@ -400,7 +460,13 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
                 await ctx.raise_if_cancelled()
                 started = time.perf_counter()
                 result = await _run_item(
-                    session, ctx, project, item, cfg, tools.get(side), relevant.get(item.id, 0)
+                    session,
+                    ctx,
+                    project,
+                    item,
+                    cfg,
+                    tools.get(side),
+                    relevant.get(item.id, 0),
                 )
                 latency = round((time.perf_counter() - started) * 1000)
                 row = result.to_row(run.id, side, item, latency)

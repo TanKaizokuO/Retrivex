@@ -4,6 +4,7 @@ import asyncio
 import json
 from typing import Any
 
+from retrivex.providers.allowlist import model_not_allowed
 from retrivex.providers.errors import ProviderError
 from retrivex.providers.http import (
     DEFAULT_BACKOFF_SECONDS,
@@ -36,7 +37,9 @@ class OpenAICompatLLM(BaseLLM):
         retries: int = DEFAULT_RETRIES,
         backoff: float = DEFAULT_BACKOFF_SECONDS,
         sleep: Sleep = asyncio.sleep,
+        allowed_models: frozenset[str] | None = None,
     ) -> None:
+        self._allowed = allowed_models
         self.default_model = default_model
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._api_key = api_key
@@ -44,6 +47,10 @@ class OpenAICompatLLM(BaseLLM):
         self._retries = retries
         self._backoff = backoff
         self._sleep = sleep
+
+    def _check_model(self, model: str) -> None:
+        if self._allowed is not None and model not in self._allowed:
+            raise model_not_allowed("LLM", model, sorted(self._allowed))
 
     async def _complete(
         self,

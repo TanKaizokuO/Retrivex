@@ -20,7 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from retrivex.config import Settings
 from retrivex.jobs import queue
+from retrivex.providers.metering import reset_meter, set_meter
 from retrivex.safe_errors import describe_database_error, is_database_error
+from retrivex.usage import UsageLedger
 
 log = logging.getLogger(__name__)
 
@@ -111,9 +113,11 @@ class Worker:
         *,
         worker_id: str | None = None,
         handlers: dict[str, Handler] | None = None,
+        ledger: UsageLedger | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.settings = settings
+        self.ledger = ledger or UsageLedger(sessionmaker, settings.daily_model_call_cap)
         self.worker_id = worker_id or _default_worker_id()
         self.handlers = handlers if handlers is not None else HANDLERS
         self._tasks: list[asyncio.Task[None]] = []
@@ -151,7 +155,10 @@ class Worker:
             )
             return
         lost = asyncio.Event()
+        # The task copies the context, so the job's model calls count against its owner.
+        token = set_meter(self.ledger.meter(ctx.owner_id))
         running = asyncio.ensure_future(handler(ctx))
+        reset_meter(token)
         beat = asyncio.create_task(self._heartbeat_loop(ctx, running, lost))
         try:
             result = await running

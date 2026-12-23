@@ -22,6 +22,7 @@ from retrivex.rerank.base import (
     RerankUsage,
     StageReport,
     check_top_k,
+    model_calls,
 )
 from retrivex.retrieval.base import RetrievedChunk
 
@@ -43,6 +44,13 @@ class CascadeReranker:
         if not stages:
             raise ValueError("a cascade needs at least one stage")
         self._stages = tuple(stages)
+
+    def model_calls(self, candidates: int) -> int:
+        total = 0
+        for stage in self._stages:
+            total += model_calls(stage.reranker, candidates)
+            candidates = min(candidates, stage.keep or candidates)
+        return total
 
     async def rerank(self, query: str, items: Sequence[RetrievedChunk], top_k: int) -> RerankResult:
         check_top_k(top_k)

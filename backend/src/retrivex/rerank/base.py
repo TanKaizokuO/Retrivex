@@ -164,3 +164,9 @@ def sort_by_score(
     scored = [(i, it) for i, it in enumerate(items) if it.chunk_id in scores]
     scored.sort(key=lambda pair: (-scores[pair[1].chunk_id], pair[0]))
     return [it for _, it in scored] + [it for it in items if it.chunk_id not in scores]
+
+
+def model_calls(reranker: object, candidates: int) -> int:
+    """Paid model calls `reranker` makes for `candidates` documents (0 for offline methods)."""
+    count = getattr(reranker, "model_calls", None)
+    return int(count(candidates)) if count is not None else 0

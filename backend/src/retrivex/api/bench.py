@@ -70,13 +70,20 @@ async def _benchmark_or_404(
     dependencies=[Depends(limit_model_calls)],
 )
 async def create_benchmark(
-    project_id: uuid.UUID, body: BenchmarkCreate, user: CurrentUser, session: DbSession
+    project_id: uuid.UUID,
+    body: BenchmarkCreate,
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
 ) -> BenchmarkSummaryOut:
     """Queue `benchmark.run`. The 202 body is the `pending` record (with its `job_id`); the results
     document appears in `GET /benchmarks/{id}` when it completes. A dataset whose evidence is not
     in the project's documents is a 400 here."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
     dataset = await owned_or_404(session, TestDataset, body.dataset_id, user, resource="dataset")
+    spec = body.sweep or evaluation_runs.default_sweep()
+    calls = evaluation_runs.benchmark_calls(request.app.state.settings, spec, len(dataset.items))
+    await request.app.state.usage.require(user.id, calls)
     run = await evaluation_runs.enqueue_benchmark(session, user, project, dataset, body)
     return _summary_out(run)
 

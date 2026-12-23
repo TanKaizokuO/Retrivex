@@ -14,6 +14,7 @@ from retrivex.db.models.project import Project
 from retrivex.errors import AppError, ErrorCode
 from retrivex.ingest.archive import REASON_TOO_LARGE, ArchiveRejected
 from retrivex.ingest.validation import UploadRejected
+from retrivex.providers.allowlist import check_llm_model
 from retrivex.ratelimit import limit_model_calls
 from retrivex.schemas.analysis import (
     AiAnalyzeRequest,
@@ -23,7 +24,7 @@ from retrivex.schemas.analysis import (
     Priority,
 )
 from retrivex.schemas.jobs import JobAccepted
-from retrivex.services import ai_analyze
+from retrivex.services import ai_analyze, call_estimates
 
 router = APIRouter(tags=["analysis"], dependencies=[Depends(current_user)])
 
@@ -173,6 +174,7 @@ async def analyze_project(
 )
 async def ai_analyze_project(
     project_id: uuid.UUID,
+    request: Request,
     user: CurrentUser,
     session: DbSession,
     body: AiAnalyzeRequest | None = None,
@@ -182,5 +184,8 @@ async def ai_analyze_project(
     completes and its result says `source: fallback`."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
     options = (body or AiAnalyzeRequest()).model_dump()
+    settings = _settings(request)
+    check_llm_model(settings, options["model"])
+    await request.app.state.usage.require(user.id, 2 * call_estimates.paid_llm(settings))
     job_id = await ai_analyze.enqueue_ai_analysis(session, user, project, **options)
     return JobAccepted(job_id=job_id)

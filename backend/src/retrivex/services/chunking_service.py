@@ -40,6 +40,7 @@ from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobContext, register
+from retrivex.providers.allowlist import check_embedding_model
 from retrivex.providers.embeddings.base import Embedder, get_embedder
 from retrivex.providers.llm.base import LLM, get_llm
 from retrivex.services import embedding_service, project_stats
@@ -191,6 +192,7 @@ async def enqueue_chunk_run(
     if resolved.method == "contextual":
         get_spec(resolved.base_method)
     model_id = resolve_embedding_model(project, embedding_model, settings)
+    check_embedding_model(settings, model_id)
     get_embedder(model_id, settings)  # unknown / unavailable model -> typed error before queueing
     active = (
         await session.execute(

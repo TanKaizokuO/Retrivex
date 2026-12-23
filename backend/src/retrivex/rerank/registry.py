@@ -16,6 +16,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from retrivex.config import Settings
+from retrivex.providers.allowlist import check_embedding_model, check_llm_model
 from retrivex.providers.embeddings.base import Embedder, get_embedder
 from retrivex.providers.embeddings.local import sentence_transformers_installed
 from retrivex.providers.errors import ProviderUnavailable
@@ -74,6 +75,7 @@ class BuildContext:
         name = model_id or self.settings.default_embedding_model
         if self.embedder_factory is not None:
             return self.embedder_factory(name)
+        check_embedding_model(self.settings, name)
         return get_embedder(name, self.settings)
 
 
@@ -421,6 +423,8 @@ def build(
             "invalid_parameters", f"'{info.name}' does not take a model", method=info.name
         )
     name = info.name
+    if name in ("llm_pointwise", "llm_listwise") and ctx.llm is None:
+        check_llm_model(ctx.settings, model)
     if name in ("bm25", "flashrank"):
         assert isinstance(params, Bm25Params)
         return BM25Reranker(name=name, k1=params.k1, b=params.b)

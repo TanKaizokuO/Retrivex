@@ -13,6 +13,7 @@ from retrivex.db.models.chunk import Chunk, ChunkEmbedding
 from retrivex.db.models.document import Document
 from retrivex.db.models.project import Project
 from retrivex.errors import AppError, ErrorCode
+from retrivex.providers.allowlist import check_embedding_model
 from retrivex.providers.embeddings import catalogue
 from retrivex.providers.embeddings.base import get_embedder
 from retrivex.ratelimit import check_model_call_limit, limit_model_calls
@@ -264,6 +265,7 @@ async def similar_chunks(
     else:
         assert body.text is not None
         check_model_call_limit(request, user)
+        check_embedding_model(_settings(request), model_id)
         embedder = get_embedder(model_id, _settings(request))
         vector = await embedder.embed_query(body.text)
         provider = embedder.provider

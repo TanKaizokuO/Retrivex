@@ -16,12 +16,14 @@ from pydantic import BaseModel, ValidationError
 
 from retrivex.config import Settings, get_settings
 from retrivex.cost.pricing import CHAT_PRICES
+from retrivex.providers.allowlist import allowed_llm_models
 from retrivex.providers.errors import (
     REASON_NOT_CONFIGURED,
     EmptyReplyError,
     ProviderError,
     ProviderUnavailable,
 )
+from retrivex.providers.metering import charge_model_calls, is_paid
 
 DEFAULT_MAX_TOKENS = 1024
 JSON_RETRY_REMINDER = (
@@ -121,6 +123,9 @@ class BaseLLM(ABC):
     provider: str
     default_model: str
 
+    def _check_model(self, model: str) -> None:  # noqa: B027  optional hook
+        """Refuse a model this client may not call."""
+
     @abstractmethod
     async def _complete(
         self,
@@ -143,6 +148,9 @@ class BaseLLM(ABC):
         max_tokens: int = DEFAULT_MAX_TOKENS,
         json_schema: dict[str, Any] | None = None,
     ) -> LLMResult:
+        self._check_model(model or self.default_model)
+        if is_paid(self.provider):
+            await charge_model_calls()
         started = time.perf_counter()
         raw = await self._complete(
             messages,
@@ -263,4 +271,5 @@ def get_llm(settings: Settings | None = None) -> LLM:
         base_url=cfg.llm_base_url or "https://api.openai.com/v1",
         api_key=api_key.get_secret_value() if api_key else None,
         default_model=cfg.llm_model,
+        allowed_models=frozenset(allowed_llm_models(cfg)),
     )

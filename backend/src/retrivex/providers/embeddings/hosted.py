@@ -12,6 +12,7 @@ from retrivex.providers.http import (
     Sleep,
     post_json,
 )
+from retrivex.providers.metering import charge_model_calls
 
 OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
 COHERE_EMBED_URL = "https://api.cohere.com/v2/embed"
@@ -49,6 +50,7 @@ class _HostedEmbedder:
         self._sleep = sleep
 
     async def _post(self, payload: dict[str, Any], batch_index: int) -> dict[str, Any]:
+        await charge_model_calls()  # one paid request per batch
         return await post_json(
             self._url,
             provider=self.provider,

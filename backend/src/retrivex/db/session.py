@@ -9,8 +9,17 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 from retrivex.config import Settings
+
+
+def create_unpooled_engine(settings: Settings) -> AsyncEngine:
+    """An engine that opens a connection per use (nothing to dispose). For the usage ledger, which
+    must not wait for the pool while its caller holds a pooled connection."""
+    return create_async_engine(
+        settings.database_url, echo=False, poolclass=NullPool, hide_parameters=True
+    )
 
 
 def create_engine(settings: Settings) -> AsyncEngine:

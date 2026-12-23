@@ -4,13 +4,15 @@ Datasets are owned by the caller (a foreign id is 404). Importing reads JSONL; s
 job (202 `{job_id}`) and counts as a model-calling route.
 """
 
+import math
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy import func, select
 
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
+from retrivex.bench import synth
 from retrivex.bench.golden import GoldenError, parse_jsonl
 from retrivex.body_limit import DATASET_IMPORT_MAX_BYTES as MAX_IMPORT_BYTES
 from retrivex.db.models.dataset import TestDataset
@@ -28,7 +30,7 @@ from retrivex.schemas.datasets import (
     UnresolvedEvidence,
 )
 from retrivex.schemas.jobs import JobAccepted
-from retrivex.services import dataset_service, sample_queries
+from retrivex.services import call_estimates, dataset_service, sample_queries
 
 router = APIRouter(tags=["datasets"], dependencies=[Depends(current_user)])
 
@@ -192,11 +194,19 @@ async def delete_dataset(
     dependencies=[Depends(limit_model_calls)],
 )
 async def synthesize_dataset(
-    project_id: uuid.UUID, body: SynthesizeRequest, user: CurrentUser, session: DbSession
+    project_id: uuid.UUID,
+    body: SynthesizeRequest,
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
 ) -> JobAccepted:
     """Queue `dataset.synthesize`: question and answer pairs with evidence from the project's
     documents, stored as a `synthetic` dataset (the dataset id is in the job result)."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
+    if body.mode != "offline":
+        calls = math.ceil(body.n / synth.PAIRS_PER_CALL)
+        paid = call_estimates.paid_llm(request.app.state.settings)
+        await request.app.state.usage.require(user.id, paid * calls)
     job_id = await dataset_service.enqueue_synthesis(session, user, project, body)
     return JobAccepted(job_id=job_id)
 

@@ -7,14 +7,17 @@ truth is 422.
 
 from fastapi import APIRouter, Depends, Request
 
-from retrivex.auth.deps import current_user
+from retrivex.auth.deps import CurrentUser, current_user
 from retrivex.config import Settings
+from retrivex.db.models.user import User
 from retrivex.evaluation.metrics import DEFAULT_TOP_K, METRICS
+from retrivex.providers.allowlist import check_embedding_model, check_llm_model
 from retrivex.providers.llm.base import LLM
-from retrivex.ratelimit import limit_model_calls
+from retrivex.ratelimit import charge_estimate, limit_model_calls
 from retrivex.schemas.evaluate import (
     BatchOut,
     BatchRequest,
+    EvaluateItem,
     MetricInfoOut,
     MetricsOut,
     QualityOut,
@@ -22,7 +25,7 @@ from retrivex.schemas.evaluate import (
     RunOut,
     RunRequest,
 )
-from retrivex.services import evaluation_service
+from retrivex.services import call_estimates, evaluation_service
 
 router = APIRouter(prefix="/evaluate", tags=["evaluate"], dependencies=[Depends(current_user)])
 
@@ -35,6 +38,24 @@ LABEL_RULE = (
 
 def _llm(request: Request) -> LLM | None:
     return getattr(request.app.state, "llm", None)  # tests may inject one
+
+
+async def _count_calls(
+    request: Request,
+    user: User,
+    requested: list[str] | None,
+    items: list[EvaluateItem],
+    model: str | None,
+    embedding_model: str | None,
+) -> None:
+    settings: Settings = request.app.state.settings
+    names = evaluation_service.select_metrics(requested, items)
+    if "answer_relevancy" in names:  # refused models are not counted
+        check_embedding_model(settings, embedding_model)
+    if _llm(request) is None:
+        check_llm_model(settings, model)
+    calls = call_estimates.metric_calls(settings, _llm(request), names, items, embedding_model)
+    await charge_estimate(request, user, calls)
 
 
 @router.get("/metrics", response_model=MetricsOut)
@@ -61,18 +82,24 @@ async def list_metrics() -> MetricsOut:
 
 
 @router.post("/run", response_model=RunOut, dependencies=[Depends(limit_model_calls)])
-async def run(body: RunRequest, request: Request) -> RunOut:
+async def run(body: RunRequest, request: Request, user: CurrentUser) -> RunOut:
     settings: Settings = request.app.state.settings
+    item = EvaluateItem.model_validate(body.model_dump(include=set(EvaluateItem.model_fields)))
+    await _count_calls(request, user, body.metrics, [item], body.model, body.embedding_model)
     return await evaluation_service.run_single(settings, body, llm=_llm(request))
 
 
 @router.post("/run/batch", response_model=BatchOut, dependencies=[Depends(limit_model_calls)])
-async def run_batch(body: BatchRequest, request: Request) -> BatchOut:
+async def run_batch(body: BatchRequest, request: Request, user: CurrentUser) -> BatchOut:
     settings: Settings = request.app.state.settings
+    await _count_calls(request, user, body.metrics, body.items, body.model, body.embedding_model)
     return await evaluation_service.run_batch(settings, body, llm=_llm(request))
 
 
 @router.post("/chunk-quality", response_model=QualityOut, dependencies=[Depends(limit_model_calls)])
-async def chunk_quality(body: QualityRequest, request: Request) -> QualityOut:
+async def chunk_quality(body: QualityRequest, request: Request, user: CurrentUser) -> QualityOut:
     settings: Settings = request.app.state.settings
+    if body.include_coherence:
+        calls = call_estimates.paid_embedding(settings, body.embedding_model)
+        await charge_estimate(request, user, calls)
     return await evaluation_service.run_chunk_quality(settings, body)

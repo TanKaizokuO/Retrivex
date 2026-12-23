@@ -16,6 +16,7 @@ from fastapi import Depends, Request
 from retrivex.auth.deps import current_user
 from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
+from retrivex.usage import too_large
 
 WINDOW_SECONDS = 60.0
 MAX_KEYS = 10_000
@@ -85,6 +86,20 @@ def rate_limited(retry_after: float, message: str, **details: object) -> AppErro
 async def limit_model_calls(request: Request, user: Annotated[User, Depends(current_user)]) -> None:
     """Dependency for every model-calling route: 429 `RATE_LIMIT_EXCEEDED` over the limit."""
     check_model_call_limit(request, user)
+
+
+async def charge_estimate(request: Request, user: User, calls: int) -> None:
+    """For a request about to make about `calls` paid model calls (0 when offline), after it was
+    counted once: refuse what can never fit, then count the rest against the minute. The daily cap
+    itself is charged call by call (`usage`); here it only rejects what could not finish."""
+    if calls <= 0:
+        return
+    limiter: SlidingWindowLimiter = request.app.state.rate_limiter
+    if calls > limiter.limit:
+        raise too_large(calls, limiter.limit, "per-minute")
+    await request.app.state.usage.require(user.id, calls)
+    if calls > 1:
+        _charge(limiter, user.id, calls - 1)
 
 
 def check_model_call_limit(request: Request, user: User) -> None:

@@ -13,13 +13,14 @@ from retrivex.chunking.bridges import build_context
 from retrivex.config import Settings
 from retrivex.providers.embeddings.base import get_embedder
 from retrivex.providers.llm.base import get_llm
-from retrivex.ratelimit import check_model_call_limit
+from retrivex.ratelimit import charge_estimate, check_model_call_limit
 from retrivex.schemas.preview import (
     ChunkingPreviewRequest,
     ChunkingPreviewResponse,
     PreviewChunk,
     PreviewMetrics,
 )
+from retrivex.services import call_estimates
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,8 @@ async def preview_chunking(
     needs_embedder = spec.needs_embedder or (base is not None and base.needs_embedder)
     if spec.needs_llm or needs_embedder:
         check_model_call_limit(request, user)
+        calls = call_estimates.preview_calls(settings, body.text, config)
+        await charge_estimate(request, user, calls)
 
     context: ChunkingContext
     embedding_model: str | None = None

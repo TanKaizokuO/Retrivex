@@ -17,6 +17,7 @@ from retrivex.errors import AppError, ErrorCode
 from retrivex.jobs import queue
 from retrivex.schemas.common import Page
 from retrivex.schemas.jobs import JobOut
+from retrivex.usage import USAGE_KIND
 
 router = APIRouter(prefix="/jobs", tags=["jobs"], dependencies=[Depends(current_user)])
 
@@ -49,7 +50,7 @@ async def list_jobs(
     user: CurrentUser, session: DbSession, params: Annotated[_ListParams, Depends()]
 ) -> Page[JobOut]:
     """The caller's jobs, newest first, optionally filtered by `kind` and `status`."""
-    conditions = [Job.owner_id == user.id]
+    conditions = [Job.owner_id == user.id, Job.kind != USAGE_KIND]
     if params.kind is not None:
         conditions.append(Job.kind == params.kind)
     if params.status is not None:

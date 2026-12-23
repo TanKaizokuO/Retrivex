@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from retrivex.providers.errors import ProviderError, ProviderUnavailable
 from retrivex.providers.llm.base import LLM, LLMResult, LLMTask, parse_json_reply
 from retrivex.providers.llm.prompts import build_listwise_messages, build_pointwise_messages
+from retrivex.providers.metering import is_paid
 from retrivex.rerank.base import (
     RerankerFailed,
     RerankResult,
@@ -68,6 +69,9 @@ class LLMPointwiseReranker:
         self._llm = llm
         self._model = model
         self._concurrency = max(1, concurrency)
+
+    def model_calls(self, candidates: int) -> int:
+        return candidates if is_paid(self._llm.provider) else 0
 
     async def rerank(self, query: str, items: Sequence[RetrievedChunk], top_k: int) -> RerankResult:
         check_top_k(top_k)
@@ -197,6 +201,11 @@ class LLMListwiseReranker:
         self._model = model
         self._window = window_size
         self._step = step_size
+
+    def model_calls(self, candidates: int) -> int:
+        if not candidates or not is_paid(self._llm.provider):
+            return 0
+        return len(window_starts(candidates, self._window, self._step))
 
     async def rerank(self, query: str, items: Sequence[RetrievedChunk], top_k: int) -> RerankResult:
         check_top_k(top_k)

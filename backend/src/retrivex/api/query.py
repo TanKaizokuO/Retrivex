@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, Request
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
 from retrivex.config import Settings
 from retrivex.db.models.project import Project
+from retrivex.db.models.user import User
+from retrivex.providers.allowlist import check_llm_model
 from retrivex.providers.llm.base import LLM
-from retrivex.ratelimit import limit_model_calls
+from retrivex.ratelimit import charge_estimate, limit_model_calls
 from retrivex.retrieval.base import AugmentationResult, RetrievedChunk
 from retrivex.schemas.pipeline_test import (
     AnswerOut,
@@ -35,7 +37,7 @@ from retrivex.schemas.query import (
     StageOut,
     TraceOut,
 )
-from retrivex.services import pipeline_test, query_service
+from retrivex.services import call_estimates, pipeline_test, query_service
 from retrivex.services.pipeline_test import PipelineOutcome
 from retrivex.services.query_service import QueryOutcome, QueryParams, RerankParams
 
@@ -152,6 +154,12 @@ def query_out(outcome: QueryOutcome) -> QueryOut:
     )
 
 
+async def _count_calls(request: Request, user: User, project: Project, body: QueryRequest) -> None:
+    llm: LLM | None = getattr(request.app.state, "llm", None)
+    calls = call_estimates.query_calls(request.app.state.settings, llm, project, query_params(body))
+    await charge_estimate(request, user, calls)
+
+
 async def _run(
     request: Request, project: Project, body: QueryRequest, session: DbSession
 ) -> QueryOutcome:
@@ -175,6 +183,7 @@ async def query_project(
     """Scored chunks for a query (no generated answer). Every method comes from one registry; an
     unknown or unavailable one is 400 with `details.reason`."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
+    await _count_calls(request, user, project, body)
     return query_out(await _run(request, project, body, session))
 
 
@@ -193,6 +202,7 @@ async def query_project_enriched(
     """The query response plus timings, score statistics and index coverage. Same selection
     logic as `/query`: every method and augmentation is honoured."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
+    await _count_calls(request, user, project, body)
     outcome = await _run(request, project, body, session)
     stats = query_service.score_stats([c.score for c in outcome.chunks])
     total, embedded, coverage, avg_chars = await query_service.index_stats(
@@ -324,13 +334,12 @@ async def pipeline_test_project(
     project = await owned_or_404(session, Project, project_id, user, resource="project")
     settings: Settings = request.app.state.settings
     llm: LLM | None = getattr(request.app.state, "llm", None)
-    outcome = await pipeline_test.run_pipeline_test(
-        session,
-        settings,
-        project,
-        pipeline_test.params_from_config(body.query, body.config),
-        llm=llm,
-    )
+    params = pipeline_test.params_from_config(body.query, body.config)
+    check_llm_model(settings, params.generation.model)
+    calls = call_estimates.query_calls(settings, llm, project, params.query)
+    calls += call_estimates.paid_llm(settings, llm) * (2 if params.judge else 1)
+    await charge_estimate(request, user, calls)
+    outcome = await pipeline_test.run_pipeline_test(session, settings, project, params, llm=llm)
     return _pipeline_out(outcome)
 
 
@@ -352,6 +361,7 @@ async def chunk_judge_project(
     project = await owned_or_404(session, Project, project_id, user, resource="project")
     settings: Settings = request.app.state.settings
     llm: LLM | None = getattr(request.app.state, "llm", None)
+    check_llm_model(settings, body.model)
     judgement, count = await pipeline_test.run_chunk_judge(
         session,
         settings,

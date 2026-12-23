@@ -21,6 +21,7 @@ from retrivex.config import Settings
 from retrivex.db.models.document import Document
 from retrivex.db.models.project import Project
 from retrivex.errors import AppError, ErrorCode
+from retrivex.providers.allowlist import check_embedding_model
 from retrivex.providers.embeddings import catalogue
 from retrivex.providers.embeddings.base import Embedder, get_embedder
 from retrivex.providers.errors import ProviderError
@@ -116,6 +117,7 @@ def resolve_model(project: Project, requested: str | None, settings: Settings) -
             f"Unknown embedding model '{model_id}'",
             details={"resource": "embedding_model", "id": model_id},
         )
+    check_embedding_model(settings, spec.id)
     return spec.id, spec.dimensions
 
 

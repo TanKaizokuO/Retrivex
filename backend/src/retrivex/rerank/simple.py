@@ -13,6 +13,7 @@ import numpy as np
 from retrivex.chunking.context_text import one_line
 from retrivex.providers.embeddings.base import Embedder
 from retrivex.providers.errors import ProviderError
+from retrivex.providers.metering import is_paid
 from retrivex.rerank.base import (
     Reranker,
     RerankerFailed,
@@ -20,6 +21,7 @@ from retrivex.rerank.base import (
     RerankResult,
     check_top_k,
     finish,
+    model_calls,
 )
 from retrivex.retrieval.base import RRF_K, RetrievedChunk
 from retrivex.retrieval.ensemble import rrf_fuse
@@ -80,6 +82,9 @@ class LostInMiddleReranker:
 
     def __init__(self, pre_reranker: Reranker | None = None) -> None:
         self._pre = pre_reranker
+
+    def model_calls(self, candidates: int) -> int:
+        return model_calls(self._pre, candidates)
 
     async def rerank(self, query: str, items: Sequence[RetrievedChunk], top_k: int) -> RerankResult:
         check_top_k(top_k)
@@ -148,6 +153,9 @@ class DiversityReranker:
         self._embedder = embedder
         self._lambda = lambda_param
 
+    def model_calls(self, candidates: int) -> int:
+        return 2 if candidates and is_paid(self._embedder.provider) else 0
+
     async def rerank(self, query: str, items: Sequence[RetrievedChunk], top_k: int) -> RerankResult:
         check_top_k(top_k)
         if not items:
@@ -210,6 +218,9 @@ class ContextualReranker:
     def __init__(self, base: Reranker, metadata_keys: Sequence[str] = DEFAULT_CONTEXT_KEYS) -> None:
         self._base = base
         self._keys = tuple(metadata_keys)
+
+    def model_calls(self, candidates: int) -> int:
+        return model_calls(self._base, candidates)
 
     async def rerank(self, query: str, items: Sequence[RetrievedChunk], top_k: int) -> RerankResult:
         check_top_k(top_k)

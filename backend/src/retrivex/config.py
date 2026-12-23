@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     analyze_max_text_mb: int = Field(default=100, gt=0)
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
     rate_limit_per_minute: int = Field(default=100, gt=0)
+    # Paid model calls per user per UTC day; 0 refuses all of them. Offline providers are free.
+    daily_model_call_cap: int = Field(default=2000, ge=0)
+    # Models a request may name besides `llm_model` / `default_embedding_model`.
+    allowed_llm_models: Annotated[list[str], NoDecode] = []
+    allowed_embedding_models: Annotated[list[str], NoDecode] = []
     allow_registration: bool = True
     # Sign-in throttle (`auth.throttle`): logins per minute, registrations per hour.
     login_rate_limit_per_ip: int = Field(default=20, gt=0)
@@ -75,10 +80,12 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=10, ge=0)
     readiness_timeout_seconds: float = Field(default=3.0, gt=0)
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator(
+        "cors_origins", "allowed_llm_models", "allowed_embedding_models", mode="before"
+    )
     @classmethod
     def _split_origins(cls, value: object) -> object:
-        """Accept a comma-separated string (or a JSON-style list) of origins."""
+        """Accept a comma-separated string (or a JSON-style list)."""
         if isinstance(value, str):
             text = value.strip()
             if text.startswith("["):
@@ -107,10 +114,15 @@ class Settings(BaseSettings):
     def _require_secret_in_production(self) -> "Settings":
         if self.environment == "production":
             secret = self.secret_key.get_secret_value()
-            if secret == DEV_SECRET_PLACEHOLDER or len(secret) < MIN_PRODUCTION_SECRET_LENGTH:
+            if "change-me" in secret.lower() or len(secret) < MIN_PRODUCTION_SECRET_LENGTH:
                 raise ValueError(
                     "RETRIVEX_SECRET_KEY must be set to a non-default value of at least "
                     f"{MIN_PRODUCTION_SECRET_LENGTH} characters when "
+                    "RETRIVEX_ENVIRONMENT=production"
+                )
+            if "*" in self.cors_origins:  # credentials are allowed, so this admits every site
+                raise ValueError(
+                    "RETRIVEX_CORS_ORIGINS must list origins, not *, when "
                     "RETRIVEX_ENVIRONMENT=production"
                 )
         return self
@@ -119,7 +131,7 @@ class Settings(BaseSettings):
 def _parse_json_list(text: str) -> list[str]:
     parsed = json.loads(text)
     if not isinstance(parsed, list) or not all(isinstance(item, str) for item in parsed):
-        raise ValueError("cors_origins must be a list of strings")
+        raise ValueError("a list setting must be a list of strings")
     return parsed
 
 
