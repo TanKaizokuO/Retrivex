@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.bench import synth
-from retrivex.bench.golden import GoldenItem, resolve_items
+from retrivex.bench.golden import GoldenItem, evidence_limit_problem, resolve_items
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.document import Document
 from retrivex.db.models.job import Job
@@ -57,9 +57,13 @@ async def prepare_items(
     ids = [item.id for item in items]
     if len(set(ids)) != len(ids):
         raise AppError(ErrorCode.BAD_REQUEST, "Item ids must be unique")
+    problem = evidence_limit_problem(items)
+    if problem is not None:
+        raise AppError(ErrorCode.BAD_REQUEST, problem, details={"reason": "evidence_limit"})
     unresolved: list[UnresolvedEvidence] = []
     if project_id is not None:
-        resolution = resolve_items(items, await project_texts(session, project_id))
+        texts = await project_texts(session, project_id)
+        resolution = await anyio.to_thread.run_sync(resolve_items, items, texts)
         items = resolution.items
         unresolved = [
             UnresolvedEvidence(item_id=i, quote_index=q) for i, q in resolution.unresolved

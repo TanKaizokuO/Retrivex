@@ -69,6 +69,8 @@ BENCHMARK_KIND = "benchmark.run"
 MAX_ERROR_CHARS = 2000
 ANSWER_METRICS = ("faithfulness", "answer_relevancy")
 DEFAULT_SWEEP_NAME = "project-default"
+# Queued or running benchmarks of one user: one leaves a worker slot for everybody else.
+MAX_ACTIVE_BENCHMARKS = 1
 
 
 def default_sweep() -> SweepSpec:
@@ -193,11 +195,12 @@ async def enqueue_benchmark(
             details={"reason": "no_documents"},
         )
     try:
-        prepare_items(spec, docs, stored_items(dataset))
+        await anyio.to_thread.run_sync(prepare_items, spec, docs, stored_items(dataset))
     except SweepError as exc:
         raise AppError(
             ErrorCode.BAD_REQUEST, str(exc), details={"reason": "dataset_does_not_fit"}
         ) from exc
+    await _check_benchmark_slot(session, user)
     run = Evaluation(
         owner_id=user.id,
         project_id=project.id,
@@ -208,6 +211,31 @@ async def enqueue_benchmark(
         config={"sweep": spec.model_dump(mode="json")},
     )
     return await _create_run(session, user, run, BENCHMARK_KIND, spec.size)
+
+
+async def _check_benchmark_slot(session: AsyncSession, user: User) -> None:
+    """409 when the user has `MAX_ACTIVE_BENCHMARKS` queued or running. The user's row stays
+    locked until the new job is committed, so two requests cannot both pass."""
+    await session.execute(select(User.id).where(User.id == user.id).with_for_update(key_share=True))
+    active = (
+        (
+            await session.execute(
+                select(Job.id).where(
+                    Job.owner_id == user.id,
+                    Job.kind == BENCHMARK_KIND,
+                    Job.status.in_(queue.ACTIVE_STATUSES),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if len(active) >= MAX_ACTIVE_BENCHMARKS:
+        raise AppError(
+            ErrorCode.ALREADY_EXISTS,
+            "A benchmark of yours is already queued or running; wait for it or cancel it",
+            details={"resource": "job", "id": str(active[0])},
+        )
 
 
 async def delete_run(session: AsyncSession, run: Evaluation) -> None:
@@ -450,7 +478,8 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
             sides.append(("comparison", EvaluationConfig.model_validate(run.comparison_config)))
 
         golden = stored_items(dataset)
-        resolution = resolve_items(golden, await project_texts(session, project.id))
+        texts = await project_texts(session, project.id)
+        resolution = await anyio.to_thread.run_sync(resolve_items, golden, texts)
         items = resolution.items
         relevant = {
             side: await _relevant_counts(session, settings, project, items, cfg)
@@ -748,7 +777,7 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
         await session.commit()
         project_name, dataset_name = project.name, dataset.name
     await ctx.set_progress(1, "Running")
-    selected, resolved = prepare_items(spec, docs, items)
+    selected, resolved = await anyio.to_thread.run_sync(prepare_items, spec, docs, items)
 
     main_loop = asyncio.get_running_loop()
     pending: list[Future[None]] = []

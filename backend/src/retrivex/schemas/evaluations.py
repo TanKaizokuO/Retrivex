@@ -5,11 +5,12 @@ sections (camelCase and snake_case keys accepted), an optional `generation` sect
 retrieval only) and `judge` (needs `generation`).
 """
 
+import json
 import uuid
 from datetime import datetime
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from retrivex.bench.config import SweepSpec
 from retrivex.schemas.pipeline_test import (
@@ -21,6 +22,10 @@ from retrivex.schemas.pipeline_test import (
 
 EvaluationStatus = Literal["pending", "running", "completed", "failed"]
 ResultSide = Literal["primary", "comparison"]
+# Limits on a sweep sent to the API; the CLI's sweep files are not held to them.
+MAX_SWEEP_CELLS = 200
+MAX_SWEEP_CHARS = 64 * 1024  # of the whole spec as JSON: every cell serialises its parameters
+_SWEEP_AXES = ("chunkers", "embedding_models", "retrievers", "rerankers")
 
 
 class EvaluationConfig(BaseModel):
@@ -116,6 +121,24 @@ class BenchmarkCreate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     dataset_id: uuid.UUID
     sweep: SweepSpec | None = None
+
+    @field_validator("sweep", mode="before")
+    @classmethod
+    def _bounded_sweep(cls, data: object) -> object:
+        """Refused by counting, before any element or cell is built (`SweepSpec` walks the whole
+        cross product on the event loop)."""
+        if not isinstance(data, dict):
+            return data
+        cells = 1
+        for axis in _SWEEP_AXES:
+            values = data.get(axis)
+            if isinstance(values, list):
+                cells *= max(len(values), 1)
+        if cells > MAX_SWEEP_CELLS:
+            raise ValueError(f"the sweep has {cells} cells; the limit is {MAX_SWEEP_CELLS}")
+        if len(json.dumps(data, default=str)) > MAX_SWEEP_CHARS:
+            raise ValueError(f"the sweep spec is over {MAX_SWEEP_CHARS} characters of JSON")
+        return data
 
 
 class BenchmarkSummaryOut(BaseModel):

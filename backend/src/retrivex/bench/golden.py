@@ -13,6 +13,7 @@ unanswerable question) has no spans and no chunk is relevant to it. The labels i
 """
 
 import json
+from array import array
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +22,9 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 MIN_EVIDENCE_CHARS = 25
+# Limits on what the API accepts. Datasets already stored are not held to them.
+MAX_EVIDENCE_QUOTES = 20  # per item
+MAX_QUOTE_CHARS = 4000
 RELEVANCE_THRESHOLD = 0.5
 MANIFEST_NAME = "manifest.json"
 AMBIGUOUS_QUOTE = "evidence quote found more than once; quote a longer passage"
@@ -112,16 +116,46 @@ def normalize_with_map(text: str) -> tuple[str, list[int]]:
     return "".join(chars), offsets
 
 
+def evidence_limit_problem(items: Iterable[GoldenItem]) -> str | None:
+    """Why the evidence of some item is over the limits (naming the item, never its text)."""
+    for item in items:
+        if len(item.evidence) > MAX_EVIDENCE_QUOTES:
+            return f"item {item.id!r} has more than {MAX_EVIDENCE_QUOTES} evidence quotes"
+        if any(len(quote) > MAX_QUOTE_CHARS for quote in item.evidence):
+            return f"item {item.id!r} has an evidence quote over {MAX_QUOTE_CHARS} characters"
+    return None
+
+
+class NormalisedText:
+    """One document normalised once, to match many quotes against it."""
+
+    def __init__(self, text: str) -> None:
+        self.haystack, offsets = normalize_with_map(text)
+        self._offsets = array("q", offsets)  # a list of ints would be several times larger
+
+    def resolve(self, quote: str, *, doc: str = "") -> Span | None:
+        """The span of the first occurrence of `quote` (whitespace-normalised), or None."""
+        needle = normalize_with_map(quote)[0]
+        found = self.haystack.find(needle) if needle else -1
+        if found < 0:
+            return None
+        end = self._offsets[found + len(needle) - 1] + 1
+        return Span(doc=doc, start=self._offsets[found], end=end)
+
+    def repeats(self, quote: str) -> bool:
+        """Whether `quote` occurs more than once (overlapping matches included)."""
+        needle = normalize_with_map(quote)[0]
+        first = self.haystack.find(needle) if needle else -1
+        return first >= 0 and self.haystack.find(needle, first + 1) >= 0
+
+    def count(self, quote: str) -> int:
+        """How often `quote` occurs, overlapping matches included."""
+        return _occurrences(self.haystack, normalize_with_map(quote)[0])
+
+
 def resolve_quote(text: str, quote: str, *, doc: str = "") -> Span | None:
     """The span of the first occurrence of `quote` in `text` (whitespace-normalised), or None."""
-    haystack, offsets = normalize_with_map(text)
-    needle, _ = normalize_with_map(quote)
-    if not needle:
-        return None
-    found = haystack.find(needle)
-    if found < 0:
-        return None
-    return Span(doc=doc, start=offsets[found], end=offsets[found + len(needle) - 1] + 1)
+    return NormalisedText(text).resolve(quote, doc=doc)
 
 
 def _occurrences(haystack: str, needle: str) -> int:
@@ -134,7 +168,7 @@ def _occurrences(haystack: str, needle: str) -> int:
 
 def count_quote(text: str, quote: str) -> int:
     """How often `quote` occurs in `text` (whitespace-normalised, overlaps counted)."""
-    return _occurrences(normalize_with_map(text)[0], normalize_with_map(quote)[0])
+    return NormalisedText(text).count(quote)
 
 
 @dataclass(frozen=True)
@@ -152,15 +186,24 @@ class Resolution:
         return not self.unresolved
 
 
-def resolve_item(item: GoldenItem, texts: Mapping[str, str]) -> tuple[GoldenItem, list[int]]:
-    """`item` with `spans`, and the indexes of the quotes that were not found in its document."""
+def resolve_item(
+    item: GoldenItem,
+    texts: Mapping[str, str],
+    documents: dict[str, NormalisedText] | None = None,
+) -> tuple[GoldenItem, list[int]]:
+    """`item` with `spans`, and the indexes of the quotes that were not found in its document.
+    `documents` keeps the normalised documents between calls."""
     if not item.evidence:
         return item.model_copy(update={"spans": []}), []
-    text = texts.get(item.doc or "")
+    doc = item.doc or ""
+    documents = {} if documents is None else documents
+    if doc in texts and doc not in documents:
+        documents[doc] = NormalisedText(texts[doc])
+    document = documents.get(doc)
     spans: list[Span] = []
     missing: list[int] = []
     for index, quote in enumerate(item.evidence):
-        span = None if text is None else resolve_quote(text, quote, doc=item.doc or "")
+        span = None if document is None else document.resolve(quote, doc=doc)
         if span is None:
             missing.append(index)
         else:
@@ -169,24 +212,22 @@ def resolve_item(item: GoldenItem, texts: Mapping[str, str]) -> tuple[GoldenItem
 
 
 def resolve_items(items: Iterable[GoldenItem], texts: Mapping[str, str]) -> Resolution:
-    """Resolve every item against `texts` (filename -> extracted text); never raises."""
+    """Resolve every item against `texts` (filename -> extracted text); never raises.
+
+    Each document is normalised once. CPU-bound: async callers run it in a thread."""
     resolved: list[GoldenItem] = []
     unresolved: list[tuple[str, int]] = []
     ambiguous: list[tuple[str, int]] = []
-    haystacks: dict[str, str] = {}  # each document is normalised once for the counting
+    documents: dict[str, NormalisedText] = {}
     for item in items:
-        done, missing = resolve_item(item, texts)
+        done, missing = resolve_item(item, texts, documents)
         resolved.append(done)
         unresolved.extend((item.id, index) for index in missing)
-        doc = item.doc or ""
-        if not item.evidence or doc not in texts:
+        document = documents.get(item.doc or "")
+        if document is None:
             continue
-        if doc not in haystacks:
-            haystacks[doc] = normalize_with_map(texts[doc])[0]
         ambiguous.extend(
-            (item.id, index)
-            for index, quote in enumerate(item.evidence)
-            if _occurrences(haystacks[doc], normalize_with_map(quote)[0]) > 1
+            (item.id, index) for index, q in enumerate(item.evidence) if document.repeats(q)
         )
     return Resolution(items=resolved, unresolved=unresolved, ambiguous=ambiguous)
 

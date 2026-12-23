@@ -15,17 +15,18 @@ Synthetic labels track a real golden set only roughly; reports say which items a
 
 import hashlib
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
+import anyio.to_thread
 from pydantic import BaseModel, ConfigDict, RootModel
 
 from retrivex.bench.golden import (
+    MAX_QUOTE_CHARS,
     MIN_EVIDENCE_CHARS,
     GoldenItem,
-    count_quote,
-    resolve_quote,
+    NormalisedText,
 )
 from retrivex.bench.prompts import build_synth_messages
 from retrivex.providers.llm.base import LLM, LLMTask, complete_json
@@ -181,16 +182,20 @@ def _to_item(cand: Candidate, group: str) -> GoldenItem:
     )
 
 
-def _with_spans(item: GoldenItem, texts: Mapping[str, str]) -> GoldenItem | None:
+def _with_spans(
+    item: GoldenItem, texts: Mapping[str, str], documents: dict[str, NormalisedText]
+) -> GoldenItem | None:
     """`item` with spans, or None when an evidence quote is not found exactly once in its
     document (the benchmark refuses a repeated one)."""
-    text = texts.get(item.doc or "")
-    if text is None:
+    doc = item.doc or ""
+    if doc not in texts:
         return None
+    if doc not in documents:
+        documents[doc] = NormalisedText(texts[doc])
     spans = []
     for quote in item.evidence:
-        span = resolve_quote(text, quote, doc=item.doc or "")
-        if span is None or count_quote(text, quote) > 1:
+        span = documents[doc].resolve(quote, doc=doc)
+        if span is None or documents[doc].repeats(quote):
             return None
         spans.append(span)
     return item.model_copy(update={"spans": spans})
@@ -204,6 +209,7 @@ def generate_offline(
     pools = {doc: candidates(doc, text) for doc, text in sorted(texts.items())}
     chosen: list[GoldenItem] = []
     seen_questions: set[str] = set()
+    documents: dict[str, NormalisedText] = {}
     depth = 0
     while len(chosen) < n and any(len(pool) > depth for pool in pools.values()):
         for doc, pool in pools.items():
@@ -215,7 +221,7 @@ def generate_offline(
             key = item.question.casefold()
             if key in seen_questions:
                 continue
-            resolved = _with_spans(item, texts)
+            resolved = _with_spans(item, texts, documents)
             if resolved is not None:
                 seen_questions.add(key)
                 chosen.append(resolved)
@@ -261,6 +267,47 @@ def passages(texts: Mapping[str, str]) -> list[tuple[str, str]]:
     return ordered
 
 
+def _keep_pairs(
+    pairs: Sequence[SynthPair],
+    doc: str,
+    passage: str,
+    texts: Mapping[str, str],
+    group: str,
+    documents: dict[str, NormalisedText],
+    seen: set[str],
+    result: SynthesisResult,
+) -> None:
+    """Add the pairs of one reply to `result`, or count them as rejected."""
+    in_passage = NormalisedText(passage)
+    for pair in pairs:
+        quote = pair.evidence.strip()
+        question = pair.question.strip()
+        found = None
+        if MIN_EVIDENCE_CHARS <= len(quote) <= MAX_QUOTE_CHARS:
+            found = in_passage.resolve(quote)
+        if not question or not pair.answer.strip() or found is None:
+            result.rejected += 1
+            continue
+        if question.casefold() in seen:
+            continue
+        item = GoldenItem(
+            id=_item_id(doc, question),
+            group=group,
+            question=question,
+            answer=pair.answer.strip(),
+            evidence=[quote],
+            doc=doc,
+            source="synthetic",
+            kind="synthetic",
+        )
+        resolved = _with_spans(item, texts, documents)
+        if resolved is None:
+            result.rejected += 1
+            continue
+        seen.add(question.casefold())
+        result.items.append(resolved)
+
+
 async def generate_with_llm(
     llm: LLM,
     texts: Mapping[str, str],
@@ -279,6 +326,7 @@ async def generate_with_llm(
     """
     result = SynthesisResult(items=[], mode="llm", provider=llm.provider)
     seen: set[str] = set()
+    documents: dict[str, NormalisedText] = {}
     for doc, passage in passages(texts):
         if len(result.items) >= n:
             break
@@ -305,31 +353,17 @@ async def generate_with_llm(
         if completion.source == "fallback":
             result.errors.append(f"{doc}: {completion.error}")
             continue
-        for pair in completion.value.root[:count]:
-            quote = pair.evidence.strip()
-            question = pair.question.strip()
-            found = resolve_quote(passage, quote) if len(quote) >= MIN_EVIDENCE_CHARS else None
-            if not question or not pair.answer.strip() or found is None:
-                result.rejected += 1
-                continue
-            if question.casefold() in seen:
-                continue
-            item = GoldenItem(
-                id=_item_id(doc, question),
-                group=(groups or {}).get(doc, "synthetic"),
-                question=question,
-                answer=pair.answer.strip(),
-                evidence=[quote],
-                doc=doc,
-                source="synthetic",
-                kind="synthetic",
-            )
-            resolved = _with_spans(item, texts)
-            if resolved is None:
-                result.rejected += 1
-                continue
-            seen.add(question.casefold())
-            result.items.append(resolved)
+        await anyio.to_thread.run_sync(
+            _keep_pairs,
+            completion.value.root[:count],
+            doc,
+            passage,
+            texts,
+            (groups or {}).get(doc, "synthetic"),
+            documents,
+            seen,
+            result,
+        )
     result.items = result.items[:n]
     return result
 
