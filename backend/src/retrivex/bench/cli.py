@@ -19,6 +19,7 @@ app = typer.Typer(help="Benchmark harness.", no_args_is_help=True)
 DEFAULT_CORPUS = Path("samples/corpus")
 DEFAULT_GOLDEN = Path("samples/golden/acme.jsonl")
 DEFAULT_REPORT = Path("docs/benchmark-report.md")
+HELDOUT_REPORT = Path("docs/heldout-report.md")
 DEFAULT_SWEEP = Path("bench/sweeps/default.json")
 DEFAULT_AB_SWEEP = Path("bench/sweeps/contextual_ab.json")
 # The result directories the report merges.
@@ -231,8 +232,12 @@ def _write_report(results_root: Path, report_path: Path) -> Path | None:
     sweeps = [d for d in results if "kind" not in d]
     target = _resolve_output(report_path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    # Only the repository's own results link to its held-out report.
+    published = results_root.resolve() == (ROOT / "bench" / "results").resolve()
+    heldout = HELDOUT_REPORT.name if published and (ROOT / HELDOUT_REPORT).is_file() else None
     target.write_text(
-        report.render_benchmark_report(calibrations, abs_, parities, sweeps), encoding="utf-8"
+        report.render_benchmark_report(calibrations, abs_, parities, sweeps, heldout=heldout),
+        encoding="utf-8",
     )
     return target
 
@@ -250,6 +255,18 @@ def _report_for(out: Path, report_path: Path | None) -> str:
     return f"report {target}" if target else "no report written (no result directory to report on)"
 
 
+def _load_recommendations(path: Path, embedder: str) -> dict[str, Any]:
+    """The `run_calibration` arguments from a file of `scripts/export_recommendations.py`."""
+    import json
+
+    data = json.loads(_resolve(path).read_text(encoding="utf-8"))
+    if data["embedder"] != embedder:
+        raise SweepError(
+            f"the recommendations were exported for '{data['embedder'][:60]}', not '{embedder}'"
+        )
+    return {"recommendations": data["groups"], "rules_revision": int(data["rules_revision"])}
+
+
 def _p22_run(
     kind: str,
     embedder: str | None,
@@ -260,6 +277,7 @@ def _p22_run(
     cache_dir: Path | None,
     report_path: Path | None,
     quiet: bool,
+    recommendations: Path | None = None,
 ) -> dict[str, Any]:
     """Run `calibrate` or `ab`, write its results and regenerate the benchmark report."""
     import json
@@ -302,6 +320,9 @@ def _p22_run(
         check_groups(docs, items, spec.groups, require_answerable=kind == "calibration")
         prepare_items(spec, docs, items)
         run = calibrate.run_calibration if kind == "calibration" else calibrate.run_ab
+        supplied: dict[str, Any] = {}
+        if recommendations is not None:
+            supplied = _load_recommendations(recommendations, spec.embedding_models[0])
         document = asyncio.run(
             run(
                 spec,
@@ -311,6 +332,7 @@ def _p22_run(
                 golden=golden_path.name,
                 cache=EmbeddingCache(cache_dir if cache_dir is not None else out.parent / ".cache"),
                 progress=progress,
+                **supplied,
             )
         )
         document["environment"].update(identity)
@@ -373,10 +395,29 @@ def calibrate_command(
     cache_dir: CacheOption = None,
     report_path: ReportOption = None,
     quiet: QuietOption = False,
+    recommendations: Annotated[
+        Path | None,
+        typer.Option(
+            "--recommendations",
+            help="Measure these exported recommendations instead of asking the rules.",
+        ),
+    ] = None,
 ) -> None:
     """Measure the rule recommendation of each corpus group against the sweep grid."""
+    if recommendations is not None and out is None:
+        typer.echo("error: --out is required with --recommendations", err=True)
+        raise typer.Exit(code=2)
     document = _p22_run(
-        "calibration", embedder, sweep, out, corpus, golden, cache_dir, report_path, quiet
+        "calibration",
+        embedder,
+        sweep,
+        out,
+        corpus,
+        golden,
+        cache_dir,
+        report_path,
+        quiet,
+        recommendations,
     )
     from retrivex.bench import report
 
@@ -409,6 +450,81 @@ def ab_command(
 ) -> None:
     """Contextual against plain recursive chunking on failure rate@20."""
     _p22_run("contextual_ab", embedder, sweep, out, corpus, golden, cache_dir, report_path, quiet)
+
+
+@app.command("heldout-report")
+def heldout_report_command(
+    r4: Annotated[Path, typer.Option("--r4", help="Calibration of the committed rules.")],
+    r3: Annotated[Path, typer.Option("--r3", help="Calibration of the previous rules.")],
+    corpus: Annotated[Path, typer.Option("--corpus", help="The corpus both measured.")],
+    golden: Annotated[Path, typer.Option("--golden", help="The golden file both measured.")],
+    exclusions: Annotated[
+        Path, typer.Option("--exclusions", help="JSON list of excluded questions (id, reason).")
+    ],
+    set_fingerprint: Annotated[
+        str, typer.Option("--set-fingerprint", help="SHA-256 of the sealed set.")
+    ],
+    out: Annotated[Path, typer.Option("--out", help="Directory of heldout_comparison.json.")],
+    report_path: Annotated[Path, typer.Option("--report", help="Markdown report to write.")],
+    cache_dir: CacheOption = None,
+) -> None:
+    """Compare the two held-out calibrations and write the comparison and its report."""
+    import json
+
+    from retrivex.bench import calibrate, heldout, report
+    from retrivex.bench.golden import GoldenError, load_corpus, load_golden
+    from retrivex.bench.sweep import EmbeddingCache
+
+    try:
+        documents = [
+            json.loads((_resolve(d) / report.RESULTS_JSON).read_text(encoding="utf-8"))
+            for d in (r4, r3)
+        ]
+        corpus_dir, golden_path = _resolve(corpus), _resolve(golden)
+        docs, items = load_corpus(corpus_dir), load_golden(golden_path)
+        corpus_sha, golden_sha = _hashes(docs, golden_path)
+        for document in documents:
+            env = document["environment"]
+            if (env["corpus_sha256"], env["golden_sha256"]) != (corpus_sha, golden_sha):
+                raise SweepError("a result was measured on another corpus or golden file")
+        excluded = json.loads(_resolve(exclusions).read_text(encoding="utf-8"))
+        if {e["id"] for e in excluded} & {i.id for i in items}:
+            raise SweepError("an excluded question is still in the golden file")
+        model = documents[0]["spec"]["embedding_models"][0]
+        _check_embedder(model)
+        results = _resolve_output(out)
+        cache = EmbeddingCache(
+            cache_dir if cache_dir is not None else _resolve(r4).parent / ".cache"
+        )
+        scores = asyncio.run(
+            heldout.score_arms(
+                documents[0],
+                documents[1],
+                docs,
+                items,
+                cache=cache,
+                settings=calibrate.offline_settings(model),
+            )
+        )
+        comparison = heldout.compare(
+            documents[0],
+            documents[1],
+            scores,
+            exclusions=excluded,
+            set_fingerprint=set_fingerprint,
+        )
+        results.mkdir(parents=True, exist_ok=True)
+        json_path = results / heldout.COMPARISON_JSON
+        json_path.write_text(json.dumps(comparison, indent=2) + "\n", encoding="utf-8")
+        target = _resolve_output(report_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(heldout.render(comparison), encoding="utf-8")
+        if target.resolve() == (ROOT / HELDOUT_REPORT).resolve():  # add its link
+            _write_report(ROOT / "bench" / "results", ROOT / DEFAULT_REPORT)
+    except (SweepError, GoldenError, OSError, ValueError, KeyError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"wrote {json_path} and {target}")
 
 
 async def _measure_parity(database_url: str, embedder: str, corpus: Path, golden: Path) -> Any:

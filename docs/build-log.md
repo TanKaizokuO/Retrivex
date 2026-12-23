@@ -827,3 +827,96 @@ Follow-ups:
   - The LLM selector leaves out word-based rerankers by the **first-ranked** embedder (plan item 8). With the hash as default, a local model that the rules or the LLM then pick (budget `free`, `local` extra) can still come with `bm25` from the LLM.
   - Alternatives for chunking and retrieval still offer `heading_based` and `semantic`, beside why-not entries that say they are not supported.
   - P28a: `choices.reranking` is null for `none`.
+
+## HOLDOUT, fixed before the run
+
+Written in step 0, before the set was opened. Section numbers are those of the plan (HOLDOUT). Where 1b and another section differ, 1b wins.
+
+### 3. Definitions, fixed now (copied from the plan)
+
+- **Unit: the manifest group.** Each group is analysed as one project, gets one recommendation, and counts once, whatever
+  its number of questions. Unanswerable questions do not enter MRR.
+- **Arms:** `r4` (rules at `review/R4`), `r3` (rules at `review/R3`), `default` (recursive 512/50, hybrid a=0.7, no
+  reranker), `random` (mean over the 48 headline cells: the exact expectation, no sampling). `r4` and `r3` are run exactly
+  as recommended, not as the nearest cell.
+- **Primary metric:** MRR@10 per group. **Primary quantity:** paired difference `r4 - X`, averaged over groups, for X =
+  random, default, r3. It does not depend on which cell is best.
+- **Regret** (what the in-sample report uses): best MRR@10 in the group minus the arm's. Best is taken over the 48 cells plus
+  the exact r4 and r3 cells, the same for every arm. The usual `headline` figures (best over the grid plus only the
+  recommended cell) stay in `results.json`; say in the report that the two can differ slightly.
+- **Secondary:** the same with `mrr@2000c`; top-1 and top-3 counts; groups won, tied, lost. Whole-corpus figures are listed,
+  not interpreted.
+- **Uncertainty:** (a) main: 10,000 bootstrap resamples of the groups, `random.Random(42)`, 2.5 and 97.5 percentiles of the
+  mean difference; (b) 10,000 resamples of questions within each group, groups kept, for r4 against default and r3. (a) is
+  about other collections, (b) about other questions on these ones. With fewer than 6 groups, (a) is printed with "too few
+  groups for a reliable interval".
+- **Verdict** from (a): `better` if the mean difference is above 0.01 and the interval is above 0; `worse` is the mirror
+  image; `same` if every group's difference is 0; otherwise `not distinguished`. With fewer than 6 groups the words are "is
+  higher/lower in these N groups" and never "better". 0.01 is the report's existing margin.
+- The hash embedder is not run: it is a stand-in, and a second table invites choosing the nicer one.
+
+### 1b. Amendments fixed by the orchestrator on 2026-12-24, before the set was opened (they win over the text below) (copied from the plan)
+
+1. **Gate.** The worker stops after step 0 and hands back. Step 1 starts only after the orchestrator has checked the rehearsal.
+2. **Stub-scored R3 arm (review A9, finding 3).** If the exact r3 result of a group has `uses_fake_llm`, it counts as not measured: that
+   group is left out of the `r4 - r3` difference and of r3's means only, and is named in the report with the reason. The differences
+   against random and default keep the group. If the r4 result is ever stub-scored, stop and report. Test for both.
+   When the r3 mean covers fewer groups than the others, the table says so, and r3's "best" still uses the shared definition.
+3. **Exclusions (M1).** A quote that occurs more than once in its document, and a question tagged with a group other than its
+   document's, are excluded for every arm like unresolved quotes, listed by id and reason, and count toward the limit of 7.
+   `calibrate` refuses such items, so they must be removed by the adapter, never by loosening the check.
+4. **Harness state.** Rounds M1 and R4 are in main. `calibrate` exits 1 after writing when a cell failed; it needs `--out` for a corpus
+   that is not the sample one, and `heldout_*` directories are not merged into the report. Rehearsal check: the R3 export run on `samples/`
+   must give 0.115 (bge, 0.1146), the R4 run 0.029 (0.0288), default 0.0435, random 0.1041.
+5. **Authorship.** The two sentences of `bench/report.py` about who wrote the corpus are for the sample corpus only: the held-out report
+   uses section 6's limitation text. Whether that text is true of the set is checked in step 2 against the set's own note, if it has one.
+6. Code under test is main at the commit where step 0 ends. `git diff review/R4` for `recommend/`, `analysis/`, `chunking/`, `retrieval/`
+   and `rerank/` must be empty there. Nothing else is merged into main until the run is committed.
+
+### 6. Report text, written before the numbers (copied from the plan)
+
+Title: "Held-out test of the recommender". Order: result sentences, table of arms (mean MRR@10, mean regret, top-1, top-3),
+table of differences (mean, both intervals, won/tied/lost), table per group (questions, r4 and r3 recommendation, MRR of
+each arm, best), exclusions, limitations, commits and fingerprint. `render` picks the sentences, never the worker:
+- **Always first:** "The rules were fixed at commit X before this set was opened. In k of N groups they recommend the fixed
+  default itself, so there this test cannot separate the two."
+- **Against random.** better: "On documents it was not tuned on, the recommender beats a randomly chosen configuration (+d
+  MRR@10, 95% interval a to b)." not distinguished: "The recommender is not shown to beat a randomly chosen configuration
+  (d, a to b)." worse: "The recommender does worse than a randomly chosen configuration (d, a to b). It should not be relied
+  on to choose a configuration."
+- **Against the default.** better: "It also beats always using the default (+d, a to b)." same: "It gives the same results as
+  always using the default: its advice adds nothing measurable here." not distinguished: "It is not shown to beat always
+  using the default (d, a to b); using the default is as good a choice on this evidence." worse: "Always using the default
+  would have been better (d, a to b). The exceptions the rules make to it cost quality here."
+- **Against the old rules.** better: "The R4 change helped: +d over the previous rules (a to b), as the in-sample analysis
+  predicted." not distinguished: "The R4 change is not shown to help on new data (d, a to b), although it did in-sample."
+  worse: "The R4 change made results worse on new data (d, a to b). The in-sample gain did not carry over."
+- **Limitations, always:** documents and questions were written by an AI agent, not by users, and the author had seen the
+  repository's default settings (512/50, hybrid) in CLAUDE.md/AGENTS.md, which could favour the default and therefore R4; N
+  groups from one author; short documents; one small embedder; in-memory search, not Postgres; no language model or
+  cross-encoder; augmentations not measured; only the 48-cell grid defines "best" and "random".
+- **Always last:** "No rule was changed because of this result. The set has now been used, and is no longer held out."
+
+### Added by the step-0 worker, before the set was opened
+
+The plan does not cover these; each is in `bench/heldout.py` and its tests.
+
+1. Fewer than 6 groups in a difference: the same thresholds (0.01 and the interval) decide, and `better` / `worse` read `higher` / `lower`. A `not distinguished` sentence gets "; too few groups for a reliable interval". New sentences:
+   - random, higher: "On documents it was not tuned on, the recommender's mean MRR@10 is higher in these N groups than that of a randomly chosen configuration (d, 95% interval a to b; too few groups for a reliable interval)."
+   - random, lower: "The recommender's mean MRR@10 is lower in these N groups than that of a randomly chosen configuration (d, a to b; ...). It should not be relied on to choose a configuration."
+   - default, higher: "Its mean MRR@10 is higher in these N groups than when the default is always used (d, a to b; ...)."
+   - default, lower: the same with "lower", then "The exceptions the rules make to it cost quality here."
+   - previous rules, higher: "With the R4 change, mean MRR@10 is higher in these N groups than with the previous rules (d, a to b; ...)."
+   - previous rules, lower: the same with "lower", then "The in-sample gain did not carry over."
+2. Section 6 has no `same` sentence against random or the previous rules: "The recommender scores the same as a randomly chosen configuration in every group." and "The R4 change makes no difference on new data: both sets of rules score the same in every group."
+3. No group measured for a comparison: "No group could be measured against ..."; for the previous rules "The previous rules could not be measured on any group, so the R4 change is not tested here."
+4. A group with any failed cell of the 48-cell headline grid leaves every difference, as one with a failed r4, r3 or default cell does (the harness's own rule for its means). A failed stubbed cell changes nothing.
+5. "No rule was changed because of this result ..." is the last line of the report. The percentiles of both bootstraps interpolate linearly; each uses its own `random.Random(42)`. `mrr@2000c` has means and group intervals, no verdict.
+6. `heldout-report` also needs `--corpus`, `--golden` (checked against the hashes in both results), `--exclusions` and `--set-fingerprint`. `calibrate --recommendations` refuses a file exported for another embedder or other groups.
+7. `scripts/adapt_holdout.py` exists already and is run in step 2 whatever the format, so the exclusions are always a file; it writes nothing when more than 7 questions would be left out.
+
+### Step 0: tooling and rehearsal
+
+- Built `bench/heldout.py`, `calibrate --recommendations`, `bench heldout-report`, `scripts/export_recommendations.py`, `scripts/adapt_holdout.py` and `tests/unit/test_heldout.py`; the benchmark report links `heldout-report.md` once it exists. No file under `recommend/`, `analysis/`, `chunking/`, `retrieval/` or `rerank/`, no grid and no committed result changed.
+- Rehearsal of step 3 on `samples/` with bge (into `logs/`, not committed; R3 rules from a worktree of `review/R3`): every cell of both runs equals the committed `calibration_bge_v3` and `_v2`. Mean regret as in the `results.json` headline: R4 0.0288, R3 0.1146, default 0.0435, random 0.1041, as expected. With the shared best of section 3: 0.0288, 0.1169, 0.0458, 0.1064 (only the code group's best differs, the exact R4 cell). Mean differences R4 minus random +0.0777, minus default +0.0171, minus R3 +0.0881, recomputed from the raw cells by a separate script. The report regenerates identically.
+- The sealed set was not opened.

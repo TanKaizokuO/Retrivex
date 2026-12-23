@@ -1614,6 +1614,7 @@ def _caveats(
     calibrations: Sequence[Mapping[str, Any]],
     abs_: Sequence[Mapping[str, Any]],
     others: Sequence[Mapping[str, Any]] = (),
+    heldout: str | None = None,
 ) -> list[str]:
     lines = ["## Read this first", ""]
     providers = {_embedder(d) for d in [*calibrations, *abs_]}
@@ -1671,6 +1672,11 @@ def _caveats(
             lines.append(f"- {_sources(documents)}.")
     else:
         lines.append(f"- {_sources(documents)}. Not the sample corpus.")
+    if heldout:
+        lines.append(
+            "- **Held-out test**: the rules were also run once on documents nobody tuned on: "
+            f"[{heldout}]({heldout})."
+        )
     return lines
 
 
@@ -1679,9 +1685,12 @@ def render_benchmark_report(
     abs_: Sequence[Mapping[str, Any]],
     parity: Sequence[Mapping[str, Any]] = (),
     sweeps: Sequence[Mapping[str, Any]] = (),
+    *,
+    heldout: str | None = None,
 ) -> str:
     """`docs/benchmark-report.md`, built only from result documents (calibrations carry their
-    `headline`, see `calibrate.headline_view`). A real embedder leads."""
+    `headline`, see `calibrate.headline_view`). A real embedder leads. `heldout` names the
+    held-out report beside it, when there is one."""
     runs, ab_runs = _current(calibrations), _current(abs_)
     others = [*parity, *sweeps]
     in_sample = all(_in_sample(d) for d in [*runs, *ab_runs, *others])
@@ -1730,7 +1739,7 @@ def render_benchmark_report(
             *_parity_section(parity),
             "",
         ]
-    lines += [*_caveats(runs, ab_runs, others), ""]
+    lines += [*_caveats(runs, ab_runs, others, heldout), ""]
     if runs:
         # One run per embedder: the grid cells of its earlier rules are the same.
         lines += [*_chunk_sizes_section(current, sweeps), ""]

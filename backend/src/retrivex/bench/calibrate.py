@@ -456,8 +456,17 @@ async def run_calibration(
     settings: Settings | None = None,
     cache: EmbeddingCache | None = None,
     progress: Progress | None = None,
+    recommendations: Mapping[str, Mapping[str, Any]] | None = None,
+    rules_revision: int | None = None,
 ) -> dict[str, Any]:
-    """The calibration `results.json` document."""
+    """The calibration `results.json` document.
+
+    `recommendations` (per group, as `group_recommendation` returns them) are measured as given
+    instead of asking the rules, and `rules_revision` says which rules made them."""
+    if (recommendations is None) != (rules_revision is None):
+        raise SweepError("supplied recommendations need their rules revision, and the reverse")
+    if recommendations is not None and set(recommendations) != {d.group for d in docs}:
+        raise SweepError("the supplied recommendations are for other groups than the corpus has")
     # A golden set that does not fit the corpus fails here, not after some groups have run.
     check_groups(docs, items, spec.groups)
     prepare_items(spec.model_copy(update={"documents": None}), docs, items)
@@ -478,7 +487,11 @@ async def run_calibration(
     environment: dict[str, Any] = {}
     for group in names:
         members = [d for d in docs if d.group == group]
-        recommendation = group_recommendation(members, cfg)
+        recommendation = (
+            group_recommendation(members, cfg)
+            if recommendations is None
+            else recommendations[group]
+        )
         match = map_to_grid(recommendation["primaries"], spec)
 
         async def sweep(grid: SweepSpec, documents: list[str] | None, group: str) -> dict[str, Any]:
@@ -561,7 +574,7 @@ async def run_calibration(
         "schema_version": 1,
         "kind": "calibration",
         "metric": report.MRR_KEY,
-        "rules_revision": RULES_REVISION,
+        "rules_revision": RULES_REVISION if rules_revision is None else rules_revision,
         "environment": {
             k: environment[k]
             for k in (
