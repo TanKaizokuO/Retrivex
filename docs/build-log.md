@@ -425,7 +425,19 @@ One entry per phase, appended by the builder (BUILD_PLAN.md 4.1 step 5).
   - Rerankers score `chunk.text` without the contextual prefix (embedding and BM25 retrieval include it). Consider passing `embed_text` to rerankers.
   - The best cells mostly use the `llm_pointwise` offline stub or keyword retrieval; re-run with real models (L4) before changing any rule on this evidence.
 
-## P22b — Real-embedder calibration and the short-document modifier — PARTIAL (decisions recorded before any run)
+## P22b — Real-embedder calibration and the short-document modifier — DONE
+- Features: X-BEN-04, X-BEN-05, F-SUG-04 (also F-EMB-06, F-REC-06).
+- Acceptance: `retrivex bench calibrate` for the hash and, with `--embedder BAAI/bge-small-en-v1.5`, for bge, before and after the rule change; `retrivex bench ab --embedder BAAI/bge-small-en-v1.5`; `make check` (1187 backend unit tests, 2 frontend) and `make test-int` (283 tests) exit 0 in the normal `backend/.venv` (`logs/p22b_check.log`, `logs/p22b_int.log`). Before the rule change the new code reproduced the committed P22 hash results exactly (run into a scratch directory).
+- Result, headline grid (48 cells per group), recommendation run exactly as recommended; mean regret in MRR@10, best and top-3 out of 4 groups:
+
+  | embedder | rules | recommender | random cell | fixed default |
+  |---|---|---|---|---|
+  | bge | original | 0.161 (0, 0) | 0.104 (0.12, 0.31) | 0.044 (0, 1) |
+  | bge | corrected | 0.115 (0, 0) | 0.104 (0.12, 0.31) | 0.044 (0, 1) |
+  | hash | original | 0.129 (0, 0) | 0.134 (0.12, 0.29) | 0.162 (0, 0) |
+  | hash | corrected | 0.095 (0, 0) | 0.134 (0.12, 0.29) | 0.162 (0, 0) |
+
+  With the real embedder the recommender beats neither a random cell nor the fixed default. The random-cell gap after the correction (0.011) is barely outside the 0.01 "no different" margin.
 
 Decisions, all made before the first run with `BAAI/bge-small-en-v1.5`:
 
@@ -437,3 +449,16 @@ Decisions, all made before the first run with `BAAI/bge-small-en-v1.5`:
    - The input stays the corpus word total. The shrink addresses having only a handful of chunks to choose from, and what retrieval chooses among is everything indexed together. A short file in a larger corpus already has its own boundary, and cutting it finer only removes context. A total under 500 words also implies every file is under 500, so both readings of "short" agree whenever it fires. This is our reading: the spec states no rationale.
 5. **Results are never overwritten.** `calibration/` and `contextual_ab/` (P22, hash) stay as they are; new runs go to new folders.
 6. **Verdict wording:** a mean regret within 0.01 MRR@10 of another is "no different". Four groups, no significance test.
+
+Implementation notes and deviations:
+- Separate environment `backend/.venv-local` (gitignored): `UV_PROJECT_ENVIRONMENT=.venv-local uv sync --extra local --locked` with `--no-install-package` for `torch`, `triton`, the `cuda-*` and `nvidia-*` packages, then `uv pip install --python .venv-local/bin/python torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu`. No lockfile change; run it with `uv run --no-sync`. Only `BAAI/bge-small-en-v1.5` was downloaded; runs used `HF_HUB_OFFLINE=1`.
+- `bench calibrate` / `bench ab` take `--embedder` (hash or local model only). Without `--out` the directory is named after the embedder and, for calibration, the rules revision (`modifiers.RULES_REVISION`, now 2): `calibration_bge/`, `calibration_v2/`, `calibration_bge_v2/`, `contextual_ab_bge/`. The report is built from every such directory.
+- `measured` in the recommend API now reads the current-revision directory of the recommended embedder and ranks over the headline grid (P22 ranked over all 72 cells). With the `local` extra the product recommends a cross-encoder, which was not calibrated, so `measured` is null there except where the reranker is still `flashrank` (for example priority `speed`).
+- The short-text warning and note now say "under 500 words in total" (wording only).
+- Contextual A/B with bge: every arm misses fewer than 5 of 75 questions, so it cannot discriminate. On hybrid without reranker MRR@10 falls from 0.876 to 0.797 with the context prefix.
+- Bugs found and fixed: queries were embedded without the BGE instruction; a calibration run with the `local` extra installed would have recommended, and downloaded, a cross-encoder, so its result depended on the environment.
+- Follow-ups (not changed here):
+  - Likely main cause of the loss with bge, read from the stored cells: the recommender falls back to `flashrank` (BM25), and a BM25 rerank lowers MRR@10 by 0.044 on average with bge (worse in 68 of 96 cell pairs), while it raises it by 0.055 with the hash. The reranker rule ignores the embedder. Review it on held-out data, and calibrate the cross-encoder it recommends when the extra is installed.
+  - The short-text shrink still has no measured support for any method.
+  - `multi_query` and `sub_query` rewrites are embedded through `embed_documents`, so they get no query instruction. `evaluation/metrics.py` answer relevance now embeds the question with it.
+  - A second corpus is needed before any rule change can be judged out of sample.
