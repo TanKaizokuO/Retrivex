@@ -14,10 +14,11 @@ Synthetic labels track a real golden set only roughly; reports say which items a
 """
 
 import hashlib
+import math
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 import anyio.to_thread
 from pydantic import BaseModel, ConfigDict, RootModel
@@ -29,7 +30,7 @@ from retrivex.bench.golden import (
     NormalisedText,
 )
 from retrivex.bench.prompts import build_synth_messages
-from retrivex.providers.llm.base import LLM, LLMTask, complete_json
+from retrivex.providers.llm.base import LLM, LLMResult, LLMTask, Message, complete_json
 
 MIN_SENTENCE_CHARS = 40
 MAX_SENTENCE_CHARS = 300
@@ -37,6 +38,10 @@ MIN_SENTENCE_WORDS = 6
 MAX_PASSAGE_CHARS = 3000
 PAIRS_PER_CALL = 2
 MAX_TOPIC_WORDS = 3
+# Bounds on the model calls of one synthesis (`max_llm_calls`).
+SPARE_CALLS = 4
+CALLS_PER_PASSAGE = 2  # `complete_json` retries once
+MAX_BARREN_PASSAGES = 3  # in a row, without a usable pair
 
 _BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+")
 _NUMBERING_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+")
@@ -308,6 +313,26 @@ def _keep_pairs(
         result.items.append(resolved)
 
 
+def max_llm_calls(n: int) -> int:
+    """The most model calls `generate_with_llm` makes for `n` items, retries included. This is
+    what a synthesis is estimated at."""
+    return CALLS_PER_PASSAGE * math.ceil(n / PAIRS_PER_CALL) + SPARE_CALLS
+
+
+class _CountedLLM:
+    """Counts every call, failed ones too: they are charged like the others."""
+
+    def __init__(self, llm: LLM) -> None:
+        self._llm = llm
+        self.provider = llm.provider
+        self.default_model = llm.default_model
+        self.calls = 0
+
+    async def complete(self, messages: list[Message], **kwargs: Any) -> LLMResult:
+        self.calls += 1
+        return await self._llm.complete(messages, **kwargs)
+
+
 async def generate_with_llm(
     llm: LLM,
     texts: Mapping[str, str],
@@ -317,7 +342,9 @@ async def generate_with_llm(
     model: str | None = None,
     before_call: Callable[[int, int], Awaitable[None]] | None = None,
 ) -> SynthesisResult:
-    """Ask the model for pairs passage by passage until `n` valid items exist.
+    """Ask the model for pairs passage by passage until `n` valid items exist, at most
+    `max_llm_calls(n)` calls, and no further after `MAX_BARREN_PASSAGES` passages in a row that
+    gave nothing (a model that is down or does not reply in JSON).
 
     A pair is kept only when its evidence quote (at least 25 characters) is found in the passage
     text; others count in `rejected`. A reply that is not valid JSON after one retry is recorded in
@@ -327,22 +354,30 @@ async def generate_with_llm(
     result = SynthesisResult(items=[], mode="llm", provider=llm.provider)
     seen: set[str] = set()
     documents: dict[str, NormalisedText] = {}
+    counted = _CountedLLM(llm)
+    barren = 0
     for doc, passage in passages(texts):
         if len(result.items) >= n:
+            break
+        if barren >= MAX_BARREN_PASSAGES:
+            result.errors.append(f"stopped: {barren} passages in a row gave no usable question")
+            break
+        if counted.calls + CALLS_PER_PASSAGE > max_llm_calls(n):
+            result.errors.append(f"stopped: the limit of {max_llm_calls(n)} model calls")
             break
         count = min(PAIRS_PER_CALL, n - len(result.items))
         if before_call is not None:
             await before_call(len(result.items), n)
         completion = await complete_json(
-            llm,
+            counted,
             SynthReply,
             build_synth_messages(passage, count),
             fallback=SynthReply([]),
             task=LLMTask.SYNTH_QA,
             model=model,
         )
+        result.llm_calls = counted.calls
         for call in completion.results:
-            result.llm_calls += 1
             result.prompt_tokens += call.usage.prompt_tokens
             result.completion_tokens += call.usage.completion_tokens
             result.cost_usd = (
@@ -352,7 +387,9 @@ async def generate_with_llm(
             )
         if completion.source == "fallback":
             result.errors.append(f"{doc}: {completion.error}")
+            barren += 1
             continue
+        kept = len(result.items)
         await anyio.to_thread.run_sync(
             _keep_pairs,
             completion.value.root[:count],
@@ -364,6 +401,7 @@ async def generate_with_llm(
             seen,
             result,
         )
+        barren = 0 if len(result.items) > kept else barren + 1
     result.items = result.items[:n]
     return result
 

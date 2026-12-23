@@ -7,14 +7,17 @@ item metrics as the sweep) and stored as an `EvaluationResult`. `benchmark.run` 
 `bench.sweep.run_sweep` over the project's ready documents and stores the results document.
 
 A request that cannot run at all (unknown method, unavailable reranker or model) fails the whole
-evaluation with that error; a provider failure on one item is recorded on that item and the run
-continues. Nothing here logs questions, answers or chunk text.
+evaluation with that error; a provider failure on one item (the reranker's too) is recorded on that
+item and the run continues. A step that only degraded (augmentation, rerank, answer, judge) is kept
+on the item's row and counted per side in the run's summary.
+Nothing here logs questions, answers or chunk text.
 """
 
 import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Mapping
 from concurrent.futures import Future
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -49,9 +52,17 @@ from retrivex.evaluation.schemas import MetricResult
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobCancelledError, JobContext, register
 from retrivex.providers.allowlist import check_embedding_model, check_llm_model
-from retrivex.providers.errors import ProviderError, ProviderUnavailable
+from retrivex.providers.errors import (
+    REASON_MISSING_KEY,
+    REASON_NOT_CONFIGURED,
+    REASON_NOT_INSTALLED,
+    REASON_UNKNOWN_MODEL,
+    REASON_UNSUPPORTED,
+    ProviderError,
+    ProviderUnavailable,
+)
 from retrivex.providers.llm.base import get_llm
-from retrivex.rerank.base import RerankerError
+from retrivex.rerank.base import RerankerError, RerankerFailed
 from retrivex.retrieval.base import RetrievalError
 from retrivex.retrieval.pg_backend import PgSearchBackend
 from retrivex.safe_errors import describe_database_error, is_database_error
@@ -59,7 +70,12 @@ from retrivex.schemas.evaluate import ContextChunk, EvaluateItem
 from retrivex.schemas.evaluations import BenchmarkCreate, EvaluationConfig, EvaluationCreate
 from retrivex.schemas.pipeline_test import PipelineConfig
 from retrivex.services import call_estimates, evaluation_service, pipeline_test, query_service
-from retrivex.services.dataset_service import project_texts, stored_items
+from retrivex.services.dataset_service import (
+    evidence_documents,
+    project_corpus,
+    refuse_ambiguous,
+    stored_items,
+)
 from retrivex.services.evaluation_service import Tools
 
 logger = logging.getLogger(__name__)
@@ -159,6 +175,8 @@ async def enqueue_evaluation(
     belongs to another project, or the project has no chunks."""
     await _check_dataset(session, project, dataset)
     await _check_project_ready(session, project)
+    corpus = await project_corpus(session, project.id)
+    refuse_ambiguous(evidence_documents(stored_items(dataset)), corpus.ambiguous)
     sides = 2 if body.comparison_config is not None else 1
     run = Evaluation(
         owner_id=user.id,
@@ -187,15 +205,17 @@ async def enqueue_benchmark(
     run."""
     await _check_dataset(session, project, dataset)
     spec = body.sweep or default_sweep()
-    docs = await _corpus_docs(session, project.id)
+    docs, ambiguous = await _corpus_docs(session, project.id)
     if not docs:
         raise AppError(
             ErrorCode.BAD_REQUEST,
             "The project has no ready documents",
             details={"reason": "no_documents"},
         )
+    items = stored_items(dataset)
+    _refuse_ambiguous_sweep(spec, items, ambiguous)
     try:
-        await anyio.to_thread.run_sync(prepare_items, spec, docs, stored_items(dataset))
+        await anyio.to_thread.run_sync(prepare_items, spec, docs, items)
     except SweepError as exc:
         raise AppError(
             ErrorCode.BAD_REQUEST, str(exc), details={"reason": "dataset_does_not_fit"}
@@ -324,30 +344,56 @@ async def _mark_failed(ctx: JobContext, evaluation_id: uuid.UUID, error: str) ->
             await session.commit()
 
 
-async def _corpus_docs(session: AsyncSession, project_id: uuid.UUID) -> list[CorpusDoc]:
-    """The project's ready documents with extracted text (first of any duplicate filename)."""
-    rows = (
-        await session.execute(
-            select(Document)
-            .where(
-                Document.project_id == project_id,
-                Document.status == "ready",
-                Document.extracted_text.is_not(None),
+async def _corpus_docs(
+    session: AsyncSession, project_id: uuid.UUID
+) -> tuple[list[CorpusDoc], frozenset[str]]:
+    """The project's ready documents with extracted text, and the filenames that different
+    documents share. Identical copies are one document; the later ones of a shared name are kept
+    as `name (copy 2).ext`, so the sweep searches every document."""
+    rows = list(
+        (
+            await session.execute(
+                select(Document)
+                .where(
+                    Document.project_id == project_id,
+                    Document.status == "ready",
+                    Document.extracted_text.is_not(None),
+                )
+                .order_by(Document.original_filename, Document.created_at, Document.id)
             )
-            .order_by(Document.original_filename, Document.id)
-        )
-    ).scalars()
+        ).scalars()
+    )
+    taken = {doc.original_filename for doc in rows}
     docs: dict[str, CorpusDoc] = {}
+    texts: dict[str, set[str]] = {}  # original filename -> its distinct texts
     for doc in rows:
-        if doc.extracted_text and doc.original_filename not in docs:
-            docs[doc.original_filename] = CorpusDoc(
-                name=doc.original_filename,
-                group=doc.file_type,
-                title=doc.original_filename,
-                text=doc.extracted_text,
-                metadata={**doc.doc_metadata, "file_type": doc.file_type},
-            )
-    return list(docs.values())
+        original = doc.original_filename
+        seen = texts.setdefault(original, set())
+        if not doc.extracted_text or doc.extracted_text in seen:
+            continue
+        seen.add(doc.extracted_text)
+        name, number = original, 1
+        while name in docs or (number > 1 and name in taken):
+            number += 1
+            stem, dot, extension = original.rpartition(".")
+            suffix = f" (copy {number})"
+            name = f"{stem}{suffix}.{extension}" if dot else original + suffix
+        docs[name] = CorpusDoc(
+            name=name,
+            group=doc.file_type,
+            title=name,
+            text=doc.extracted_text,
+            metadata={**doc.doc_metadata, "file_type": doc.file_type},
+        )
+    ambiguous = frozenset(name for name, distinct in texts.items() if len(distinct) > 1)
+    return list(docs.values()), ambiguous
+
+
+def _refuse_ambiguous_sweep(
+    spec: SweepSpec, items: list[GoldenItem], ambiguous: frozenset[str]
+) -> None:
+    """400 when the sweep or its evidence names a file that does not say which document."""
+    refuse_ambiguous([*evidence_documents(items), *(spec.documents or ())], ambiguous)
 
 
 async def _load(
@@ -414,17 +460,16 @@ async def _relevant_counts(
     project: Project,
     items: list[GoldenItem],
     cfg: EvaluationConfig,
+    evidence_names: Mapping[uuid.UUID, str],
 ) -> dict[str, int]:
     """For each answerable item, how many results a perfect ranking of `cfg`'s retriever could
     hold: chunks of the project's index, or windows for the window strategies."""
     documents = (
         await session.execute(
-            select(Document.id, Document.original_filename, Document.extracted_text).where(
-                Document.project_id == project.id
-            )
+            select(Document.id, Document.extracted_text).where(Document.project_id == project.id)
         )
     ).all()
-    names = {row.id: row.original_filename for row in documents}
+    names = {row.id: evidence_names.get(row.id, "") for row in documents}
     chunks = (
         await session.execute(
             select(Chunk.id, Chunk.document_id, Chunk.start_char, Chunk.end_char).where(
@@ -457,6 +502,62 @@ async def _relevant_counts(
     )
 
 
+class _Tally:
+    """What one side's items (those without an error) actually covered."""
+
+    COUNTS = (
+        "degraded_items",  # a retrieval leg or the query augmentation did not run
+        "partial_rerank_items",  # some candidates kept their order
+        "unanswered_items",  # no generated answer (generation configured)
+        "unjudged_items",  # no judge scores (judge configured)
+        "metric_problem_items",  # an answer metric was skipped or failed
+    )
+
+    def __init__(self, cfg: EvaluationConfig) -> None:
+        self.generates = cfg.generation is not None
+        self.judges = cfg.judge
+        self.counts = dict.fromkeys(self.COUNTS, 0)
+        self.scored: dict[str, set[str]] = {}  # metric -> ids of the items that have it
+
+    def add(self, item_id: str, scores: Mapping[str, float], info: Mapping[str, Any]) -> None:
+        flags = {
+            "degraded_items": info.get("retrieval_status") != "ok"
+            or info.get("augmentation_status", "ok") != "ok",
+            "partial_rerank_items": info.get("rerank_status", "ok") != "ok",
+            "unanswered_items": self.generates and info.get("answer_status") != "ok",
+            "unjudged_items": self.judges and info.get("judge_status") != "ok",
+            "metric_problem_items": "answer_metric_problems" in info,
+        }
+        for name, flagged in flags.items():
+            self.counts[name] += bool(flagged)
+        for metric in scores:
+            self.scored.setdefault(metric, set()).add(item_id)
+
+
+def _coverage(tallies: Mapping[str, _Tally]) -> dict[str, Any]:
+    """The summary's counts per side: degraded or missing steps, the number of items behind each
+    mean, and (`uneven_metrics`) the compared means that are over different items."""
+    out: dict[str, Any] = {
+        name: {side: tally.counts[name] for side, tally in tallies.items()}
+        for name in _Tally.COUNTS
+    }
+    out["metric_items"] = {
+        side: {metric: len(ids) for metric, ids in sorted(tally.scored.items())}
+        for side, tally in tallies.items()
+    }
+    primary, comparison = tallies["primary"], tallies.get("comparison")
+    out["uneven_metrics"] = (
+        []
+        if comparison is None
+        else sorted(
+            metric
+            for metric in primary.scored.keys() | comparison.scored.keys()
+            if primary.scored.get(metric) != comparison.scored.get(metric)
+        )
+    )
+    return out
+
+
 def _answer_scores(
     results: list[MetricResult],
 ) -> tuple[dict[str, float], dict[str, str]]:
@@ -478,11 +579,14 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
             sides.append(("comparison", EvaluationConfig.model_validate(run.comparison_config)))
 
         golden = stored_items(dataset)
-        texts = await project_texts(session, project.id)
-        resolution = await anyio.to_thread.run_sync(resolve_items, golden, texts)
+        corpus = await project_corpus(session, project.id)
+        refuse_ambiguous(evidence_documents(golden), corpus.ambiguous)
+        resolution = await anyio.to_thread.run_sync(resolve_items, golden, corpus.texts)
         items = resolution.items
+        # Relevance goes by document id: only the documents the spans were resolved in count.
+        names = corpus.names_by_id()
         relevant = {
-            side: await _relevant_counts(session, settings, project, items, cfg)
+            side: await _relevant_counts(session, settings, project, items, cfg, names)
             for side, cfg in sides
         }
 
@@ -515,6 +619,7 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
 
         rows: dict[str, list[dict[str, float]]] = {side: [] for side, _ in sides}
         errors: dict[str, int] = {side: 0 for side, _ in sides}
+        tallies = {side: _Tally(cfg) for side, cfg in sides}
         first_error: dict[str, str] = {}
         unpriced = 0
         unanswerable_top1: list[float] = []
@@ -535,8 +640,12 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
                     cfg,
                     tools.get(side),
                     relevant[side].get(item.id, 0),
+                    names,
                 )
                 latency = round((time.perf_counter() - started) * 1000)
+                if result.error is not None:  # the rollback expired the loaded rows
+                    await session.refresh(run)
+                    await session.refresh(project)
                 row = result.to_row(run.id, side, item, latency)
                 session.add(row)
                 if result.error is not None:
@@ -544,6 +653,7 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
                     first_error.setdefault(side, result.error)
                 else:
                     rows[side].append(row.scores)
+                    tallies[side].add(item.id, row.scores, row.metrics)
                     top1 = row.metrics.get("top1_score")
                     if side == "primary" and not item.answerable and top1 is not None:
                         unanswerable_top1.append(float(top1))
@@ -577,6 +687,7 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
             ),
             "label_sources": _label_sources(items),
             "generation": {side: cfg.generation is not None for side, cfg in sides},
+            **_coverage(tallies),
         }
         all_failed = errors["primary"] == len(items) or (
             "comparison" in errors and errors["comparison"] == len(items)
@@ -649,6 +760,25 @@ class _ItemRun:
         )
 
 
+# How a cascade stage that cannot be built here names itself (`rerank.cascade`).
+_UNAVAILABLE = (
+    "reranker_unavailable",
+    REASON_MISSING_KEY,
+    REASON_NOT_CONFIGURED,
+    REASON_NOT_INSTALLED,
+    REASON_UNKNOWN_MODEL,
+    REASON_UNSUPPORTED,
+)
+
+
+def _cannot_run(exc: RerankerFailed) -> bool:
+    """A cascade none of whose stages is available is an unavailable reranker, not a failure."""
+    stages = exc.details.get("stages")
+    if exc.cause != "all_stages_skipped" or not isinstance(stages, list):
+        return False
+    return all(str(stage.get("error") or "").startswith(_UNAVAILABLE) for stage in stages)
+
+
 async def _run_item(
     session: AsyncSession,
     ctx: JobContext,
@@ -657,6 +787,7 @@ async def _run_item(
     cfg: EvaluationConfig,
     tools: Tools | None,
     relevant_in_index: int,
+    evidence_names: Mapping[uuid.UUID, str],
 ) -> _ItemRun:
     out = _ItemRun()
     settings = ctx.settings
@@ -681,8 +812,10 @@ async def _run_item(
                 project,
                 pipeline_test.query_params_from_config(item.question, cfg.retrieval, cfg.rerank),
             )
-    except ProviderError as exc:  # a call failed on this item; the run goes on
+    except (ProviderError, RerankerFailed) as exc:  # a call failed on this item; the run goes on
         await session.rollback()
+        if isinstance(exc, RerankerFailed) and _cannot_run(exc):
+            raise
         out.error = _describe(exc)
         return out
     except (RetrievalError, RerankerError, AppError):
@@ -694,15 +827,22 @@ async def _run_item(
     out.score = runner.score_retrieval(
         item,
         ranking,
-        outcome.filenames,
+        evidence_names,
         relevant_in_index,
         rerank_kind=outcome.rerank.score_kind if outcome.rerank is not None else None,
     )
     out.cost_usd = outcome.trace.cost_usd
     out.providers = {"embedding": outcome.embedding_provider}
     out.info["retrieval_status"] = outcome.result.status
+    if outcome.augmentation is not None:
+        out.info["augmentation_status"] = outcome.augmentation.status
+        if outcome.augmentation.error:
+            out.info["augmentation_error"] = outcome.augmentation.error
     if outcome.rerank is not None:
         out.providers["rerank"] = outcome.rerank.provider
+        out.info["rerank_status"] = outcome.rerank.status
+        if outcome.rerank.error:
+            out.info["rerank_error"] = outcome.rerank.error
     if piped is None or tools is None:
         return out
 
@@ -764,8 +904,9 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
             return {"evaluation_id": str(evaluation_id), "status": "deleted"}
         run, project, dataset = loaded
         spec = SweepSpec.model_validate(run.config["sweep"])
-        docs = await _corpus_docs(session, project.id)
+        docs, ambiguous = await _corpus_docs(session, project.id)
         items = stored_items(dataset)
+        _refuse_ambiguous_sweep(spec, items, ambiguous)
         run.status = "running"
         run.error = None
         run.started_at = _now()

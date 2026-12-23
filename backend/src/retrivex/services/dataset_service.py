@@ -8,6 +8,8 @@ model, labelled in the result) and stores them as a `synthetic` dataset.
 
 import logging
 import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 import anyio
@@ -31,22 +33,71 @@ logger = logging.getLogger(__name__)
 
 JOB_KIND = "dataset.synthesize"
 DEFAULT_NAME = "Synthetic questions"
+MAX_NAMES_LISTED = 10
+
+
+@dataclass(frozen=True)
+class ProjectCorpus:
+    """The project's documents with extracted text, by original filename.
+
+    Evidence names a document only by filename, and filenames are not unique. `texts` holds the
+    first upload of each name and `ids` the documents carrying exactly that text (identical copies
+    count as one). A name in `ambiguous` is shared by documents with different text, so evidence
+    cannot be tied to one of them.
+    """
+
+    texts: dict[str, str]
+    ids: dict[str, set[uuid.UUID]]
+    ambiguous: frozenset[str]
+
+    def names_by_id(self) -> dict[uuid.UUID, str]:
+        """The documents evidence can point at; a chunk of any other document is never relevant."""
+        return {doc_id: name for name, ids in self.ids.items() for doc_id in ids}
+
+
+async def project_corpus(session: AsyncSession, project_id: uuid.UUID) -> ProjectCorpus:
+    rows = (
+        await session.execute(
+            select(Document.id, Document.original_filename, Document.extracted_text)
+            .where(Document.project_id == project_id, Document.extracted_text.is_not(None))
+            .order_by(Document.original_filename, Document.created_at, Document.id)
+        )
+    ).all()
+    texts: dict[str, str] = {}
+    ids: dict[str, set[uuid.UUID]] = {}
+    ambiguous: set[str] = set()
+    for doc_id, name, text in rows:
+        if not text:
+            continue
+        if texts.setdefault(name, text) == text:
+            ids.setdefault(name, set()).add(doc_id)
+        else:
+            ambiguous.add(name)
+    return ProjectCorpus(texts=texts, ids=ids, ambiguous=frozenset(ambiguous))
 
 
 async def project_texts(session: AsyncSession, project_id: uuid.UUID) -> dict[str, str]:
     """Extracted text of the project's documents that have any (original filename -> text)."""
-    rows = (
-        await session.execute(
-            select(Document.original_filename, Document.extracted_text)
-            .where(Document.project_id == project_id, Document.extracted_text.is_not(None))
-            .order_by(Document.original_filename, Document.id)
-        )
-    ).all()
-    texts: dict[str, str] = {}
-    for name, text in rows:
-        if text and name not in texts:
-            texts[name] = text
-    return texts
+    return (await project_corpus(session, project_id)).texts
+
+
+def refuse_ambiguous(names: Iterable[str | None], ambiguous: frozenset[str]) -> None:
+    """400 naming the files when one of `names` is shared by different documents."""
+    shared = sorted({name for name in names if name in ambiguous} - {None})
+    if not shared:
+        return
+    listed = ", ".join(repr(name) for name in shared[:MAX_NAMES_LISTED])
+    raise AppError(
+        ErrorCode.BAD_REQUEST,
+        f"Different documents of the project share the file name {listed}, so it does not say "
+        "which one is meant: delete one, or upload it under another name",
+        details={"reason": "ambiguous_document_name", "documents": shared[:MAX_NAMES_LISTED]},
+    )
+
+
+def evidence_documents(items: Iterable[GoldenItem]) -> set[str | None]:
+    """The filenames that spans are resolved in."""
+    return {item.doc for item in items if item.evidence}
 
 
 async def prepare_items(
@@ -62,8 +113,9 @@ async def prepare_items(
         raise AppError(ErrorCode.BAD_REQUEST, problem, details={"reason": "evidence_limit"})
     unresolved: list[UnresolvedEvidence] = []
     if project_id is not None:
-        texts = await project_texts(session, project_id)
-        resolution = await anyio.to_thread.run_sync(resolve_items, items, texts)
+        corpus = await project_corpus(session, project_id)
+        refuse_ambiguous(evidence_documents(items), corpus.ambiguous)
+        resolution = await anyio.to_thread.run_sync(resolve_items, items, corpus.texts)
         items = resolution.items
         unresolved = [
             UnresolvedEvidence(item_id=i, quote_index=q) for i, q in resolution.unresolved
@@ -133,7 +185,7 @@ async def synthesize_dataset(ctx: JobContext) -> dict[str, Any] | None:
     n = int(ctx.payload["n"])
     name = str(ctx.payload.get("name") or DEFAULT_NAME)
     async with ctx.sessionmaker() as session:
-        texts = await project_texts(session, project_id)
+        corpus = await project_corpus(session, project_id)
         groups = {
             doc: str(group)
             for doc, group in (
@@ -144,8 +196,16 @@ async def synthesize_dataset(ctx: JobContext) -> dict[str, Any] | None:
                 )
             ).all()
         }
-    if not texts:
+    if not corpus.texts:
         raise AppError(ErrorCode.BAD_REQUEST, "The project has no processed documents")
+    # A question about a shared name could not be tied to its document later.
+    texts = {doc: text for doc, text in corpus.texts.items() if doc not in corpus.ambiguous}
+    if not texts:
+        refuse_ambiguous(corpus.ambiguous, corpus.ambiguous)
+    left_out = [
+        f"{doc}: left out, different documents share this file name"
+        for doc in sorted(corpus.ambiguous)[:MAX_NAMES_LISTED]
+    ]
     await ctx.raise_if_cancelled()
 
     llm = get_llm(ctx.settings)
@@ -160,8 +220,10 @@ async def synthesize_dataset(ctx: JobContext) -> dict[str, Any] | None:
             await ctx.set_progress(min(90, 5 + 85 * done // max(wanted, 1)), "Generating")
 
         result = await synth.generate_with_llm(llm, texts, n, groups, before_call=before_call)
+    result.errors = [*left_out, *result.errors]
     if not result.items:
-        detail = "; ".join(result.errors[:3]) or "no usable sentences"
+        reasons = result.errors[len(left_out) :]
+        detail = "; ".join([*reasons[:2], *reasons[2:][-1:]]) or "no usable sentences"
         raise AppError(ErrorCode.BAD_REQUEST, f"No questions could be generated ({detail})")
     await ctx.raise_if_cancelled()
 

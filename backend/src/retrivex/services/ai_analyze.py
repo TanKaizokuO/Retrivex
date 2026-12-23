@@ -1,7 +1,8 @@
 """The `project.ai_analyze` job: rule analysis, LLM corpus profile (F-ANL-06) and LLM pipeline
 selection (F-REC-09), stored on the project.
 
-The latest selection is `analysis_result.ai_selection`; the latest profile is `content_profile`,
+The latest selection is `analysis_result.ai_selection` (with the `corpus_fingerprint` it was made
+for; a later rule analysis keeps it); the latest profile is `content_profile`,
 whose `analysis_history` keeps one compact entry per run (newest last, `HISTORY_LIMIT` at most).
 """
 
@@ -169,6 +170,7 @@ async def ai_analyze_project(ctx: JobContext) -> dict[str, Any] | None:
         model=model,
         llm_error=llm_error,
     )
+    selection["corpus_fingerprint"] = analysis["corpus_fingerprint"]
     await ctx.raise_if_cancelled()
 
     async with ctx.sessionmaker() as session:

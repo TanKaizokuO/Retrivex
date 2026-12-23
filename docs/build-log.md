@@ -774,3 +774,15 @@ Behaviour changes:
 3. Code files get no headings from their comments, only the `# File:` line. Stored chunks are not recomputed until a run with `force`.
 
 Follow-ups: `bench` corpus loading does not pass `file_type` (no effect on the sample corpus); `semantic` still cuts space-free lines mid-token; YAML files are still scanned for `#` headings.
+
+## Fix — datasets and evaluations (review A7)
+- Fixed the two HIGH and five MEDIUM findings, each with a test that failed on `8c02fd0`. The five LOW ones are left for a later round.
+- Limits (API only; CLI sweeps and stored datasets are not held to them): 200 sweep cells and 64 KiB of sweep JSON; one queued or running benchmark per user; 20 evidence quotes of 4,000 characters per item; a synthesis makes at most `2 * ceil(n / 2) + 4` model calls and stops after 3 passages in a row with nothing usable.
+- Decisions: a filename shared by documents with different text is refused wherever evidence names it (identical copies count as one), and relevance is matched by document id. A benchmark keeps every document, as `name (copy 2).ext`. A rule analysis keeps `ai_selection`, now carrying the `corpus_fingerprint` it was made for.
+- Control: the default hash sweep into `logs/control-a7` equals `bench/results/default/results.json` (72 cells, 5,868 values within 1e-9, latency excluded).
+
+Behaviour changes (no response schema changed): 422 for an oversized sweep; 409 for a second benchmark; 400 `evidence_limit` and `ambiguous_document_name`; new keys in an evaluation's `summary` (`degraded_items`, `partial_rerank_items`, `unanswered_items`, `unjudged_items`, `metric_problem_items`, `metric_items`, `uneven_metrics`) and result `metrics` (`rerank_status`, `augmentation_status`); the synthesis usage check asks for the call bound.
+
+Follow-ups:
+- The UI does not show the new counts or a stale AI selection yet.
+- `relevant_result_counts` still runs on the event loop (items x chunks x spans).

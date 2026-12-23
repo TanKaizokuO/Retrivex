@@ -8,7 +8,7 @@ top 5 covers its evidence sentence. The grade is A (hit@5 >= 0.9), B (>= 0.75), 
 import logging
 import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 import anyio
@@ -62,9 +62,14 @@ def _result(status: str, message: str | None, model_id: str, **values: Any) -> d
 
 
 async def _test_item(
-    session: AsyncSession, settings: Settings, project: Project, item: GoldenItem
+    session: AsyncSession,
+    settings: Settings,
+    project: Project,
+    item: GoldenItem,
+    names: Mapping[uuid.UUID, str],
 ) -> tuple[dict[str, Any], str]:
-    """(one `details` row, embedding provider)."""
+    """(one `details` row, embedding provider). `names` holds the documents the item's span can
+    be in (by id, so another document of the same name is a miss)."""
     outcome = await query_service.run_query(
         session,
         settings,
@@ -76,7 +81,7 @@ async def _test_item(
             position
             for position, c in enumerate(outcome.chunks, start=1)
             if is_relevant(
-                ChunkRange(outcome.filenames.get(c.document_id, ""), c.start_char, c.end_char),
+                ChunkRange(names.get(c.document_id, ""), c.start_char, c.end_char),
                 item.spans or [],
             )
         ),
@@ -103,7 +108,8 @@ async def validate_project(
     (every query failed to embed). Failed queries are counted and listed by reason in `errors`
     and are not part of the hit rate."""
     model_id, _ = query_service.resolve_model(project, None, settings)
-    texts = await dataset_service.project_texts(session, project.id)
+    corpus = await dataset_service.project_corpus(session, project.id)
+    texts, names = corpus.texts, corpus.names_by_id()
     if not texts:
         return _result("insufficient_data", "The project has no processed documents", model_id)
     if await embedding_service.count_embedded(session, project.id, model_id) == 0:
@@ -119,7 +125,7 @@ async def validate_project(
         if before_each is not None:
             await before_each(done, len(items))
         try:
-            detail, provider = await _test_item(session, settings, project, item)
+            detail, provider = await _test_item(session, settings, project, item, names)
         except (ProviderError, ProviderUnavailable) as exc:
             errors[str(getattr(exc, "reason", None) or "provider_error")] += 1
             continue

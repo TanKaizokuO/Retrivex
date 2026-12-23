@@ -298,6 +298,15 @@ async def project_sources(session: AsyncSession, project_id: uuid.UUID) -> list[
     return sources
 
 
+def _kept_selection(previous: dict[str, Any]) -> dict[str, Any]:
+    """The paid AI selection, which a rule analysis does not replace. It carries the fingerprint
+    of the corpus it was made for: one that differs from the analysis' own is stale."""
+    selection = previous.get("ai_selection")
+    if selection is None:
+        return {}
+    return {"ai_selection": {"corpus_fingerprint": previous.get("corpus_fingerprint"), **selection}}
+
+
 async def analyze_project(
     session: AsyncSession,
     settings: Settings,
@@ -320,7 +329,11 @@ async def analyze_project(
     )
     result["project_id"] = str(project.id)
     if result["status"] != "failed":
+        # Read again under a row lock: an AI analysis may have stored a selection meanwhile.
+        await session.refresh(project, with_for_update=True)
+        kept = _kept_selection(project.analysis_result or {})
         project.analysis_result = {
+            **kept,
             "corpus_fingerprint": result["corpus_fingerprint"],
             "document_type": result["document_type"],
             "corpus_size": result["corpus_size"],

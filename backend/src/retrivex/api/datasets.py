@@ -4,7 +4,6 @@ Datasets are owned by the caller (a foreign id is 404). Importing reads JSONL; s
 job (202 `{job_id}`) and counts as a model-calling route.
 """
 
-import math
 import uuid
 from typing import Annotated
 
@@ -204,7 +203,7 @@ async def synthesize_dataset(
     documents, stored as a `synthetic` dataset (the dataset id is in the job result)."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
     if body.mode != "offline":
-        calls = math.ceil(body.n / synth.PAIRS_PER_CALL)
+        calls = synth.max_llm_calls(body.n)
         paid = call_estimates.paid_llm(request.app.state.settings)
         await request.app.state.usage.require(user.id, paid * calls)
     job_id = await dataset_service.enqueue_synthesis(session, user, project, body)

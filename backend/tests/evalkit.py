@@ -13,7 +13,13 @@ from retrivex.config import Settings
 from retrivex.ingest.processing import JOB_KIND as PROCESS_KIND
 from retrivex.ingest.processing import process_document
 from retrivex.jobs.worker import Worker
-from retrivex.services import ai_analyze, chunking_service, evaluation_runs, validate
+from retrivex.services import (
+    ai_analyze,
+    chunking_service,
+    dataset_service,
+    evaluation_runs,
+    validate,
+)
 
 P = "/api/v1/projects"
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +51,7 @@ def make_worker(app: FastAPI, settings: Settings) -> Worker:
             evaluation_runs.BENCHMARK_KIND: evaluation_runs.run_benchmark,
             ai_analyze.JOB_KIND: ai_analyze.ai_analyze_project,
             validate.JOB_KIND: validate.validate_project_job,
+            dataset_service.JOB_KIND: dataset_service.synthesize_dataset,
         },
     )
 
