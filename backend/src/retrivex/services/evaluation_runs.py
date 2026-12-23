@@ -389,8 +389,9 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
                     first_error.setdefault(side, result.error)
                 else:
                     rows[side].append(row.scores)
-                    if side == "primary" and not item.answerable:
-                        unanswerable_top1.append(float(row.metrics.get("top1_score", 0.0)))
+                    top1 = row.metrics.get("top1_score")
+                    if side == "primary" and not item.answerable and top1 is not None:
+                        unanswerable_top1.append(float(top1))
                 if result.cost_usd is None and result.error is None:
                     unpriced += 1
                 total_cost += Decimal(str(result.cost_usd or 0))
@@ -535,7 +536,13 @@ async def _run_item(
 
     ranking = outcome.chunks
     out.chunk_ids = [str(c.chunk_id) for c in ranking]
-    out.score = runner.score_retrieval(item, ranking, outcome.filenames, relevant_in_index)
+    out.score = runner.score_retrieval(
+        item,
+        ranking,
+        outcome.filenames,
+        relevant_in_index,
+        rerank_kind=outcome.rerank.score_kind if outcome.rerank is not None else None,
+    )
     out.cost_usd = outcome.trace.cost_usd
     out.providers = {"embedding": outcome.embedding_provider}
     out.info["retrieval_status"] = outcome.result.status

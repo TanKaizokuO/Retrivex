@@ -17,6 +17,7 @@ from typing import Any
 from retrivex.bench.golden import GoldenItem
 from retrivex.bench.sweep import RECALL_K, item_metrics, ranking_labels, span_recall
 from retrivex.evaluation.metrics import average_precision
+from retrivex.evaluation.top1 import raw_top1
 from retrivex.retrieval.base import RetrievedChunk
 
 K_VALUES = (1, 3, 5, 10)
@@ -38,11 +39,16 @@ def score_retrieval(
     ranking: Sequence[RetrievedChunk],
     names: Mapping[uuid.UUID, str],
     relevant_in_index: int,
+    *,
+    rerank_kind: str | None = None,
 ) -> RetrievalScore:
     """Retrieval scores of one item over the final `ranking` (best first)."""
-    top1 = ranking[0].score if ranking else 0.0
+    top1, scale = raw_top1(ranking, rerank_kind)
     if not item.answerable:
-        return RetrievalScore(info={"answerable": False, "top1_score": top1})
+        info: dict[str, Any] = {"answerable": False, "top1_score": top1}
+        if scale is not None:
+            info["top1_score_scale"] = scale
+        return RetrievalScore(info=info)
     if not item.spans:
         return RetrievalScore(
             info={

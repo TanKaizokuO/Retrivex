@@ -19,7 +19,15 @@ from typing import Any
 
 from retrivex import __version__
 from retrivex.bench.config import SCHEMA_VERSION
-from retrivex.bench.sweep import MRR_K, NDCG_K, RECALL_K, SweepRun
+from retrivex.bench.sweep import (
+    BUDGET_CHARS,
+    BUDGET_HIT,
+    BUDGET_MRR,
+    MRR_K,
+    NDCG_K,
+    RECALL_K,
+    SweepRun,
+)
 
 RESULTS_JSON = "results.json"
 RESULTS_MD = "results.md"
@@ -97,11 +105,12 @@ def _ok(configs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [c for c in configs if c["status"] == "ok"]
 
 
-def ranked(configs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Successful cells by MRR@10, best first (ties by nDCG@10, then id, so the order is stable)."""
+def ranked(configs: list[dict[str, Any]], key: str = MRR_KEY) -> list[dict[str, Any]]:
+    """Successful cells by `key` (MRR@10), best first (ties by nDCG@10, then id, so the order is
+    stable)."""
     return sorted(
         _ok(configs),
-        key=lambda c: (-c["metrics"][MRR_KEY], -c["metrics"][f"ndcg@{NDCG_K}"], c["id"]),
+        key=lambda c: (-c["metrics"][key], -c["metrics"][f"ndcg@{NDCG_K}"], c["id"]),
     )
 
 
@@ -172,9 +181,13 @@ def render_markdown(document: dict[str, Any]) -> str:
         f"- Seed {spec['seed']}, commit {env['git_sha']}, generated {env['generated_at']}.",
         "",
         "Metrics average the answerable items only; an item no chunk of a cell can satisfy counts "
-        "as 0 (column `unreach.`). Unanswerable questions are scored apart: `unans. top-1` is the "
-        "mean top-1 score of the final ranking (scores of different retrievers and rerankers are "
-        "not on one scale). Latency is retrieval plus reranking per query, without the query "
+        "as 0 (column `unreach.`). `hit@2000c` and `MRR@2000c` read only the first "
+        f"{BUDGET_CHARS:,} retrieved characters, so configurations with chunks of different sizes "
+        "read the same amount of text. Unanswerable questions are scored apart: `unans. top-1` is "
+        "the mean raw top-1 score (cosine for vector strategies, the keyword score for keyword "
+        "search, the reranker's own score when reranked; scales differ, so compare within one "
+        "only; n/a where the score is only a rank). Latency is retrieval plus reranking per "
+        "query, without the query "
         "embedding. Cost is the estimated ingest cost plus 1,000 queries; rerankers are priced at "
         "a flat $0.001 per query (cost model of P15), so offline cells are not what a real run "
         "costs.",
@@ -192,6 +205,8 @@ def render_markdown(document: dict[str, Any]) -> str:
         "MRR@10",
         "nDCG@10",
         "R@5",
+        "hit@2000c",
+        "MRR@2000c",
         "p50 ms",
         "p95 ms",
         "chunks",
@@ -217,6 +232,8 @@ def render_markdown(document: dict[str, Any]) -> str:
             _num(m[MRR_KEY]),
             _num(m[f"ndcg@{NDCG_K}"]),
             _num(m[f"recall@{RECALL_K}"]),
+            _num(m.get(BUDGET_HIT)),
+            _num(m.get(BUDGET_MRR)),
             _num(c["latency_ms"]["p50"], 2),
             _num(c["latency_ms"]["p95"], 2),
             str(int(c["chunks"]["count"])),
@@ -247,12 +264,13 @@ def render_markdown(document: dict[str, Any]) -> str:
             "",
             f"## Best cell by group: `{best[0]['id']}`",
             "",
-            "| group | items | hit@5 | MRR@10 |",
-            "|---|---|---|---|",
+            "| group | items | hit@5 | MRR@10 | hit@2000c | MRR@2000c |",
+            "|---|---|---|---|---|---|",
         ]
         for group, g in best[0]["per_group"].items():
             lines.append(
-                f"| {group} | {int(g['items'])} | {_num(g.get('hit@5'))} | {_num(g[MRR_KEY])} |"
+                f"| {group} | {int(g['items'])} | {_num(g.get('hit@5'))} | {_num(g[MRR_KEY])} "
+                f"| {_num(g.get(BUDGET_HIT))} | {_num(g.get(BUDGET_MRR))} |"
             )
     failed = [c for c in configs if c["status"] != "ok"]
     if failed:
@@ -526,7 +544,7 @@ def ab_tables(document: Mapping[str, Any]) -> list[str]:
         f"This is context, not a replication ([source]({ANTHROPIC_URL})). The offline context is "
         "deterministic (document title, heading path and the section's first sentence), not "
         f"written by an LLM (chunk context sources: {sources}). The embedder is {embedder}. "
-        "The reranker is BM25 and scores the chunk text **without** its context. "
+        "The reranker is BM25 and scores the text the retriever indexed, context included. "
         f"It receives {spec['candidates']} candidates, not 150.",
     ]
     return lines
@@ -608,6 +626,30 @@ def _group_rows(document: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def _budget_group_rows(document: Mapping[str, Any]) -> list[str]:
+    """The group table again, by MRR within the equal character budget."""
+    view = document["headline"]["budget"]
+    lines = [
+        f"The same choices by MRR within {BUDGET_CHARS:,} retrieved characters (the recommended "
+        "and default chunk sizes differ, so compare these as well):",
+        "",
+        "| group | exact: MRR@2000c (rank) | nearest cell (rank) | fixed default (rank) "
+        "| best MRR@2000c | cells at best |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, h in view["groups"].items():
+        lines.append(
+            f"| {name} | {_at(h['recommended_result'])} | {_at(h['result'])} | "
+            f"{_at(h['default_result'])} | {h['result']['best_mrr']:.3f} | "
+            f"{h['result']['best_count']} |"
+        )
+    return lines
+
+
+def _budget_summary_rows(view: Mapping[str, Any], prefix: str = "") -> list[str]:
+    return _headline_rows(view["budget"], prefix)
+
+
 def headline_tables(document: Mapping[str, Any]) -> list[str]:
     """The summary and per-group tables of one run over the headline grid."""
     view = document["headline"]
@@ -620,6 +662,14 @@ def headline_tables(document: Mapping[str, Any]) -> list[str]:
         *_headline_rows(view),
         "",
         *_group_rows(document),
+        "",
+        f"By MRR within {BUDGET_CHARS:,} retrieved characters:",
+        "",
+        "| choice | best (ties count) | top-3 | mean regret | max regret |",
+        "|---|---|---|---|---|",
+        *_budget_summary_rows(view),
+        "",
+        *_budget_group_rows(document),
     ]
     best = [
         f"- **{name}**: {'; '.join(_short_cell(x) for x in h['result']['best_labels'])}"
@@ -680,14 +730,208 @@ def _also(document: Mapping[str, Any]) -> str:
     return f"{text} ({numbers})."
 
 
-def _summary_of_runs(documents: Sequence[Mapping[str, Any]]) -> list[str]:
+def _summary_of_runs(documents: Sequence[Mapping[str, Any]], *, budget: bool = False) -> list[str]:
     lines = [
         "| embedder | rules | choice | best (ties count) | top-3 | mean regret | max regret |",
         "|---|---|---|---|---|---|---|",
     ]
     for d in documents:
         prefix = f"| `{_embedder(d)[0]}` | {RULE_LABELS[_revision(d)]} "
-        lines += _headline_rows(d["headline"], prefix)
+        view = d["headline"]["budget"] if budget else d["headline"]
+        lines += _headline_rows(view, prefix)
+    return lines
+
+
+# -- what changed, product parity, chunk sizes, MMR (review of 2026-12-23) ------------------------
+
+# Published before the review fixes, at commit 8206876: (embedder, recommender, random, fixed
+# default), mean regret in MRR@10 with the recommendation run exactly as recommended.
+EARLIER_HEADLINE = (
+    ("BAAI/bge-small-en-v1.5", 0.115, 0.104, 0.044),
+    ("retrivex-hash-384", 0.095, 0.134, 0.162),
+)
+
+
+def _what_changed() -> list[str]:
+    rows = [f"| `{m}` | {a:.3f} | {b:.3f} | {c:.3f} |" for m, a, b, c in EARLIER_HEADLINE]
+    return [
+        "## What was wrong with the earlier numbers",
+        "",
+        "A review of the code behind the previously published results (commit 8206876) found "
+        "these faults. All are fixed, and every result here was regenerated; the recommender "
+        "rules, golden set, corpus and grid are unchanged.",
+        "",
+        "- **The benchmark did not describe the product's keyword search.** Postgres required "
+        "every word of the question (`websearch_to_tsquery`); the in-memory BM25 of the "
+        "benchmark accepts any. Measured before the fix, on the 75 answerable questions (chunks "
+        "of 512/50): keyword MRR@10 0.260 on Postgres against 0.784 in memory, with no result at "
+        "all for 52 questions; hybrid 0.615 against 0.671 (hash) and 0.842 against 0.869 (bge). "
+        "The product now matches any term; the current figures are below.",
+        "- **MMR with a reranker was plain semantic search.** MMR chose 20 of 20 candidates. It "
+        "now chooses from twice as many as it returns, where the index has them.",
+        "- **A fixed k favours large chunks**, which read more text. Hit rate and MRR within "
+        f"{BUDGET_CHARS:,} retrieved characters are now shown beside the MRR@10 figures.",
+        "- **The unanswerable top-1 score was 1.0 by construction** (min-max scaling). It is now "
+        "the raw score, and left out where the score is only a rank.",
+        "- **nDCG's ideal ignored parent and sentence windows**, which could score a hit as 0.",
+        "- **Rerankers did not see the context** of contextual chunks, though retrieval did.",
+        "- Two reply parsers misread a count in a sentence and a verdict in bold.",
+        "",
+        "Headline figures published before these fixes (mean regret in MRR@10, lower is better):",
+        "",
+        "| embedder | recommender | random cell | fixed default |",
+        "|---|---|---|---|",
+        *rows,
+        "",
+        'The "corrected" rules are those of P22b: the short-document modifier no longer shrinks '
+        "a `code_aware` chunk. That correction was prompted by a result for the code group on "
+        "this same corpus, so it is not independently tested. Results from before it are in git "
+        "history and `docs/build-log.md`.",
+    ]
+
+
+def _parity_section(documents: Sequence[Mapping[str, Any]]) -> list[str]:
+    lines = ["## Benchmark against the product: keyword and hybrid search", ""]
+    if not documents:
+        note = "Not measured for these results: the comparison needs Postgres (`bench parity`)."
+        return [*lines, note]
+    first = documents[0]
+    chunking = first["chunking"]
+    lines += [
+        "The benchmark searches in memory (BM25, which weighs rare terms up); the product "
+        "searches Postgres (`ts_rank_cd`, which does not). Both match any term. The same "
+        f"{first['questions']} answerable questions over the same {first['chunks']} chunks "
+        f"({chunking['method']} {chunking['chunk_size']}/{chunking['overlap']}, "
+        f"top {first['top_k']}, alpha {first['alpha']}):",
+        "",
+        "| embedder | strategy | MRR@10 memory | MRR@10 Postgres | recall@10 memory "
+        "| recall@10 Postgres |",
+        "|---|---|---|---|---|---|",
+    ]
+    for d in documents:
+        for strategy, backends in d["results"].items():
+            memory, postgres = backends["memory"], backends["postgres"]
+            lines.append(
+                f"| `{_embedder(d)[0]}` | {strategy} | {memory['mrr@10']:.3f} | "
+                f"{postgres['mrr@10']:.3f} | {memory['recall@10']:.3f} | "
+                f"{postgres['recall@10']:.3f} |"
+            )
+    gaps = [
+        b["memory"]["mrr@10"] - b["postgres"]["mrr@10"]
+        for d in documents
+        for b in d["results"].values()
+    ]
+    lines += [
+        "",
+        "Keyword search does not use the embedder. The largest MRR@10 difference (memory minus "
+        f"Postgres) is {max(gaps, key=abs):+.3f}. Every other figure in this report is from the "
+        "in-memory backend, so read it with that difference in mind. This compares one chunking "
+        "configuration without a reranker.",
+    ]
+    return lines
+
+
+def _chunker_of(cell: Mapping[str, Any]) -> str:
+    return str(cell["label"]).split(" · ")[0]
+
+
+def _chunk_size_table(
+    cells: Sequence[tuple[Mapping[str, Any], float]],
+) -> list[str]:
+    """Mean metrics per chunker over `cells`, each with its weight (its question count)."""
+    by_chunker: dict[str, list[tuple[Mapping[str, Any], float]]] = {}
+    for cell, weight in cells:
+        by_chunker.setdefault(_chunker_of(cell), []).append((cell, weight))
+    keys = ("hit@5", MRR_KEY, BUDGET_HIT, BUDGET_MRR)
+    lines = [
+        "| chunker | hit@5 | MRR@10 | hit@2000c | MRR@2000c |",
+        "|---|---|---|---|---|",
+    ]
+    for chunker, rows in by_chunker.items():
+        total = sum(w for _, w in rows)
+        values = [sum(c["metrics"][k] * w for c, w in rows) / total for k in keys]
+        lines.append(f"| {chunker} | " + " | ".join(f"{v:.3f}" for v in values) + " |")
+    return lines
+
+
+def _chunk_sizes_section(
+    calibrations: Sequence[Mapping[str, Any]], sweeps: Sequence[Mapping[str, Any]]
+) -> list[str]:
+    lines = [
+        "## Chunk sizes, at fixed k and at equal characters",
+        "",
+        "Means over the retrievers and rerankers of the grid, stubbed reranker left out. "
+        "`hit@2000c` and `MRR@2000c` count only the first "
+        f"{BUDGET_CHARS:,} retrieved characters; the chunk that crosses the limit is cut there. "
+        "Rankings hold at most 10 results, so a chunker with very small chunks can read less "
+        "than the budget.",
+    ]
+    for d in sweeps:
+        stubbed = {"llm_pointwise", "llm_listwise"}
+        cells = [
+            (c, 1.0)
+            for c in d["configs"]
+            if c["status"] == "ok" and c["reranker"]["name"] not in stubbed
+        ]
+        env = d["environment"]
+        lines += [
+            "",
+            f"### Whole corpus, `{_embedder(d)[0]}` ({env['golden_counts']['answerable']} "
+            f"questions, {env['corpus_chars']:,} characters)",
+            "",
+            *_chunk_size_table(cells),
+        ]
+    for d in calibrations:
+        excluded = set(d["headline"]["excluded_rerankers"])
+        cells = [
+            (c, float(g["golden_counts"]["answerable"]))
+            for g in d["groups"]
+            for c in g["cells"]
+            if c["status"] == "ok" and str(c["label"]).split(" · ")[-1] not in excluded
+        ]
+        lines += [
+            "",
+            f"### Per-group indexes, `{_embedder(d)[0]}` (weighted by questions)",
+            "",
+            *_chunk_size_table(cells),
+        ]
+    return lines
+
+
+def _mmr_section(document: Mapping[str, Any]) -> list[str]:
+    """Where an index is too small for MMR to choose anything."""
+    spec = document["spec"]
+    if not any(r["name"] == "mmr" for r in spec["retrievers"]):
+        return []
+    reranked, plain = spec["candidates"], max([10, *spec["k_values"], *spec["recall_ks"]])
+    groups = document["groups"]
+    counts: dict[str, list[int]] = {}
+    for g in groups:
+        sizes = {_chunker_of(c): int(c["chunks"]) for c in g["cells"] if c["status"] == "ok"}
+        for chunker, size in sizes.items():
+            counts.setdefault(chunker, []).append(size)
+    small = sum(1 for sizes in counts.values() for n in sizes if n <= reranked)
+    total = sum(len(sizes) for sizes in counts.values())
+    lines = [
+        "## Where MMR could not differ from semantic search",
+        "",
+        f"MMR differs only if the index holds more chunks than it returns: {reranked} to a "
+        f"reranker, {plain} without one. Chunks per group (`{_embedder(document)[0]}`; "
+        f"\u2021: at most {reranked}, so a reranker gets every chunk from either strategy and "
+        "those cells do not test MMR, apart from how ties break):",
+        "",
+        "| chunker | " + " | ".join(g["group"] for g in groups) + " |",
+        "|---|" + "---|" * len(groups),
+    ]
+    for chunker, chunk_counts in counts.items():
+        marked = [f"{n} \u2021" if n <= reranked else str(n) for n in chunk_counts]
+        lines.append(f"| {chunker} | " + " | ".join(marked) + " |")
+    lines += [
+        "",
+        f"{small} of {total} group indexes are that small. Without a reranker the order still "
+        f"matters, so MMR can score differently; where an index has at most {plain} chunks it "
+        "returns the same set as semantic search.",
+    ]
     return lines
 
 
@@ -785,7 +1029,10 @@ def _caveats(
 
 
 def render_benchmark_report(
-    calibrations: Sequence[Mapping[str, Any]], abs_: Sequence[Mapping[str, Any]]
+    calibrations: Sequence[Mapping[str, Any]],
+    abs_: Sequence[Mapping[str, Any]],
+    parity: Sequence[Mapping[str, Any]] = (),
+    sweeps: Sequence[Mapping[str, Any]] = (),
 ) -> str:
     """`docs/benchmark-report.md`, built only from result documents (calibrations carry their
     `headline`, see `calibrate.headline_view`). A real embedder leads."""
@@ -793,8 +1040,9 @@ def render_benchmark_report(
     lines = [
         "# Retrivex benchmark report",
         "",
-        "Generated from `bench/results/{calibration*,contextual_ab*}/results.json` by "
-        "`retrivex bench calibrate` and `retrivex bench ab`. Do not edit by hand.",
+        "Generated from `bench/results/{default,calibration*,contextual_ab*,parity*}/results.json` "
+        "by `retrivex bench calibrate`, `retrivex bench ab` and `retrivex bench parity`. Do not "
+        "edit by hand.",
         "",
     ]
     if runs:
@@ -811,13 +1059,25 @@ def render_benchmark_report(
                 for line in (_also(d), "")
             ],
             "Every calibration run over the headline grid (the grid without the stubbed LLM "
-            f'reranker: {main["headline"]["cells"]} cells per group). Rules "original" and '
-            '"corrected" differ only in the short-document modifier.',
+            f"reranker: {main['headline']['cells']} cells per group), by MRR@10:",
             "",
             *_summary_of_runs(runs),
             "",
+            f"The same by MRR within {BUDGET_CHARS:,} retrieved characters, which does not "
+            "reward larger chunks:",
+            "",
+            *_summary_of_runs(runs, budget=True),
+            "",
+            *_what_changed(),
+            "",
+            *_parity_section(parity),
+            "",
         ]
-    lines += [*_caveats(runs, ab_runs), "", "## Recommender calibration", ""]
+    lines += [*_caveats(runs, ab_runs), ""]
+    if runs:
+        lines += [*_chunk_sizes_section(runs, sweeps), ""]
+        lines += [*_mmr_section(runs[0]), ""]
+    lines += ["## Recommender calibration", ""]
     if not runs:
         lines.append("No calibration results file was found: run `retrivex bench calibrate`.")
     else:
@@ -840,6 +1100,8 @@ def render_benchmark_report(
                 f"Commit {env['git_sha']}, {env['generated_at']}.",
                 "",
                 *_group_rows(d),
+                "",
+                *_budget_group_rows(d),
             ]
         lines += _before_and_after(runs)
         lines += [

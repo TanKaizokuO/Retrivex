@@ -7,7 +7,9 @@ chunkers with different boundaries compare fairly. Unanswerable items (no eviden
 never enter the hit, MRR, nDCG or recall averages: they are scored separately by the top-1 score
 of the final ranking.
 
-Metrics per cell (over the answerable items): hit@k for each k, MRR@10, nDCG@10 and recall@5.
+Metrics per cell (over the answerable items): hit@k for each k, MRR@10, nDCG@10 and recall@5,
+plus hit and MRR within an equal budget of retrieved characters (`hit@2000c`, `mrr@2000c`),
+because at a fixed k a configuration with large chunks reads more text than one with small ones.
 An item that no chunk of the cell can satisfy (`unreachable_items`) counts as 0, never dropped.
 Latency covers retrieval plus reranking for one query and excludes the query embedding, which is
 computed once per model (and cached on disk with the chunk embeddings).
@@ -46,6 +48,7 @@ from retrivex.cost import estimate as cost_estimate
 from retrivex.cost.pricing import UnknownModelError
 from retrivex.errors import AppError
 from retrivex.evaluation.metrics import hit_rate_at_k, ndcg_at_k, reciprocal_rank
+from retrivex.evaluation.top1 import raw_top1
 from retrivex.providers.embeddings.base import Embedder, batched, get_embedder
 from retrivex.providers.errors import ProviderError
 from retrivex.providers.llm.base import LLM
@@ -55,17 +58,26 @@ from retrivex.rerank.base import Reranker, RerankerError
 from retrivex.retrieval import registry as retrieval_registry
 from retrivex.retrieval.augment import Augmenter
 from retrivex.retrieval.base import (
+    DEFAULT_PARENT_SIZE,
+    DEFAULT_WINDOW,
     EmbedFailure,
     RetrievalError,
     RetrievalRequest,
     RetrievedChunk,
 )
 from retrivex.retrieval.memory_backend import MemoryChunk, MemorySearchBackend
+from retrivex.retrieval.sentence_window import document_windows
+from retrivex.retrieval.strategies import parent_span
 
 NAMESPACE = uuid.UUID("0b6f4d3e-7a1c-4c52-9d0e-3f5a8b2c1e77")
 RECALL_K = 5
 NDCG_K = 10
 MRR_K = 10
+BUDGET_CHARS = 2000  # retrieved characters every configuration is allowed in the budget metrics
+BUDGET_HIT = f"hit@{BUDGET_CHARS}c"
+BUDGET_MRR = f"mrr@{BUDGET_CHARS}c"
+# Strategies that return a window around a chunk instead of the chunk.
+WINDOW_STRATEGIES = ("parent_document", "sentence_window")
 QUERY_COST_TOP_K = 5
 COST_QUERIES = 1000  # the per-cell cost compares ingest plus this many queries
 
@@ -189,7 +201,7 @@ class ConfigResult:
     latency_ms: dict[str, float] = field(default_factory=dict)
     chunks: dict[str, float] = field(default_factory=dict)
     cost: dict[str, float | None] = field(default_factory=dict)
-    unanswerable: dict[str, float | int | None] = field(default_factory=dict)
+    unanswerable: dict[str, float | int | str | None] = field(default_factory=dict)
     quality: dict[str, int] = field(default_factory=dict)
 
 
@@ -241,20 +253,61 @@ def span_recall(
     return sum(1 for span in spans if any(is_relevant(c, [span]) for c in top)) / len(spans)
 
 
+def within_budget(
+    ranking: Sequence[RetrievedChunk], names: Mapping[uuid.UUID, str], budget: int = BUDGET_CHARS
+) -> list[ChunkRange]:
+    """The first `budget` retrieved characters of the ranking, in rank order. The chunk that
+    crosses the budget is cut there, so chunkers of every size read the same amount of text."""
+    out: list[ChunkRange] = []
+    left = budget
+    for chunk in ranking:
+        if left <= 0:
+            break
+        end = chunk.end_char
+        if len(chunk.text) > left:
+            end = min(end, chunk.start_char + left)
+        out.append(ChunkRange(names.get(chunk.document_id, ""), chunk.start_char, end))
+        left -= len(chunk.text)
+    return out
+
+
+def budget_metrics(
+    ranking: Sequence[RetrievedChunk], names: Mapping[uuid.UUID, str], spans: Sequence[Span]
+) -> dict[str, float]:
+    """Hit and reciprocal rank of one answerable item within the character budget."""
+    labels = [is_relevant(c, spans) for c in within_budget(ranking, names)]
+    return {
+        BUDGET_HIT: float(any(labels)),
+        BUDGET_MRR: reciprocal_rank(labels, len(labels)) if labels else 0.0,
+    }
+
+
+def max_disjoint(windows: Sequence[tuple[int, int]]) -> int:
+    """How many of the ranges can be returned together: the window strategies drop or merge a
+    result that overlaps a better one."""
+    count, free_from = 0, 0
+    for start, end in sorted(windows, key=lambda w: (w[1], w[0])):
+        if start >= free_from:
+            count, free_from = count + 1, end
+    return count
+
+
 def item_metrics(
     labels: Sequence[bool], relevant_chunks: int, k_values: Sequence[int]
 ) -> dict[str, float]:
     """hit@k, MRR@10 and nDCG@10 of one answerable item.
 
-    `relevant_chunks` is how many chunks of the whole index satisfy the item (the nDCG ideal);
-    nDCG is 0 when it is 0 (an item that cell cannot satisfy).
+    `relevant_chunks` is how many results a perfect ranking could hold: the relevant chunks of
+    the whole index, or the relevant non-overlapping windows for a window strategy. The ideal is
+    never below the relevant results actually ranked (a merged window can satisfy an item no
+    single chunk does), so nDCG is 0 only when nothing relevant was returned.
     """
     out = {f"hit@{k}": hit_rate_at_k(list(labels), k) for k in k_values}
     out[f"mrr@{MRR_K}"] = reciprocal_rank(list(labels), MRR_K)
     top = list(labels[:NDCG_K])
     top += [False] * (NDCG_K - len(top))
     padded = top + [True] * max(relevant_chunks - sum(top), 0)
-    ndcg = ndcg_at_k(padded, NDCG_K) if relevant_chunks > 0 else None
+    ndcg = ndcg_at_k(padded, NDCG_K) if relevant_chunks > 0 or any(top) else None
     out[f"ndcg@{NDCG_K}"] = 0.0 if ndcg is None else ndcg
     return out
 
@@ -307,6 +360,8 @@ class _Index:
     backend: MemorySearchBackend
     names: dict[uuid.UUID, str]
     ranges: list[ChunkRange]
+    ids: list[uuid.UUID]
+    documents: dict[uuid.UUID, str]  # document id -> full text
     count: int
     avg_chars: float
 
@@ -375,18 +430,64 @@ async def _build_index(
             )
         )
         ranges.append(ChunkRange(doc.name, chunk.start_char, chunk.end_char))
-    backend = MemorySearchBackend(
-        memory,
-        project_id,
-        documents={_doc_id(spec.seed, d.name): d.text for d in docs},
-    )
+    texts = {_doc_id(spec.seed, d.name): d.text for d in docs}
+    backend = MemorySearchBackend(memory, project_id, documents=texts)
     return _Index(
         backend=backend,
         names={_doc_id(spec.seed, d.name): d.name for d in docs},
         ranges=ranges,
+        ids=[m.chunk_id for m in memory],
+        documents=texts,
         count=len(memory),
         avg_chars=mean([len(m.text) for m in memory]),
     )
+
+
+async def _relevant_results(
+    index: _Index, retriever: Mapping[str, Any], items: Sequence[GoldenItem]
+) -> dict[str, int]:
+    """Per answerable item, how many results a perfect ranking of this retriever could hold."""
+    params = retriever["params"]
+    wrapped = (retriever["name"], params.get("base_method"))
+    used = {*wrapped, *(params.get("children") or ())} & set(WINDOW_STRATEGIES)
+    answerable = [i for i in items if i.answerable]
+    chunk_counts = {
+        i.id: sum(1 for r in index.ranges if is_relevant(r, i.spans)) for i in answerable
+    }
+    if not used:
+        return chunk_counts
+    windows: dict[str, dict[uuid.UUID, list[tuple[int, int]]]] = {}
+    if "parent_document" in used:
+        size = int(params.get("parent_size", DEFAULT_PARENT_SIZE))
+        spans: dict[uuid.UUID, list[tuple[int, int]]] = defaultdict(list)
+        for chunk in await index.backend.get_chunks(index.ids):
+            spans[chunk.document_id].append(await parent_span(index.backend, chunk, size))
+        windows["parent_document"] = spans
+    if "sentence_window" in used:
+        window = int(params.get("window", DEFAULT_WINDOW))
+        windows["sentence_window"] = {
+            doc: document_windows(text, window) for doc, text in index.documents.items()
+        }
+    counts: dict[str, int] = {}
+    for item in answerable:
+        per_kind = [
+            sum(
+                max_disjoint(
+                    [
+                        (start, end)
+                        for start, end in ranges
+                        if is_relevant(ChunkRange(index.names[doc], start, end), item.spans)
+                    ]
+                )
+                for doc, ranges in by_doc.items()
+            )
+            for by_doc in windows.values()
+        ]
+        # A retriever that only returns windows never returns bare chunks.
+        if not set(wrapped) & set(WINDOW_STRATEGIES):
+            per_kind.append(chunk_counts[item.id])
+        counts[item.id] = max(per_kind)
+    return counts
 
 
 def _embed_function(embedder: Embedder) -> Callable[[Sequence[str]], Any]:
@@ -458,17 +559,23 @@ async def _run_cell(
     params = dict(config.retriever.params)
     top_k = spec.candidates if reranker is not None else spec.depth
     fetch_k = max(int(params.pop("fetch_k", spec.fetch_k)), top_k)
+    if "mmr" in (config.retriever.name, params.get("base_method")):
+        # MMR chooses among `fetch_k` candidates; with no more than it returns, it would hand a
+        # reranker exactly the semantic candidates.
+        fetch_k = max(fetch_k, 2 * top_k)
     augmenter = Augmenter(llm) if info.needs_llm else None
     embed = _embed_function(embedder)
 
     recall_ks = sorted({RECALL_K, *spec.recall_ks})
-    per_item: list[tuple[GoldenItem, dict[str, float], float]] = []
+    per_item: list[tuple[GoldenItem, dict[str, float]]] = []
     top1_unanswerable: list[float] = []
     top1_answerable: list[float] = []
+    top1_scale: str | None = None
     latencies: list[float] = []
-    degraded = failed = 0
+    degraded = failed = budget_short = 0
     for item in items:
         started = time.perf_counter()
+        rerank_kind: str | None = None
         try:
             request = RetrievalRequest(
                 query=item.question,
@@ -485,32 +592,38 @@ async def _run_cell(
             if reranker is not None:
                 reranked = await reranker.rerank(item.question, ranking, spec.depth)
                 ranking = list(reranked.items)
+                rerank_kind = reranked.score_kind
                 degraded += reranked.status == "partial"
             ranking = ranking[: spec.depth]
         except (RetrievalError, RerankerError, ProviderError, EmbedFailure):
             ranking = []
             failed += 1
         latencies.append((time.perf_counter() - started) * 1000.0)
-        top1 = ranking[0].score if ranking else 0.0
+        top1, scale = raw_top1(ranking, rerank_kind)
+        top1_scale = top1_scale or scale
+        if top1 is not None:
+            (top1_answerable if item.answerable else top1_unanswerable).append(top1)
         if not item.answerable:
-            top1_unanswerable.append(top1)
             continue
-        top1_answerable.append(top1)
+        budget_short += sum(len(c.text) for c in ranking) < BUDGET_CHARS
         labels = ranking_labels(ranking, index.names, item.spans)
         metrics = item_metrics(labels, relevant_chunks[item.id], spec.k_values)
         for k in recall_ks:
             metrics[f"recall@{k}"] = span_recall(ranking, index.names, item.spans, k)
-        per_item.append((item, metrics, top1))
+        metrics.update(budget_metrics(ranking, index.names, item.spans))
+        per_item.append((item, metrics))
 
     names = [
         *(f"hit@{k}" for k in spec.k_values),
         f"mrr@{MRR_K}",
         f"ndcg@{NDCG_K}",
         *(f"recall@{k}" for k in recall_ks),
+        BUDGET_HIT,
+        BUDGET_MRR,
     ]
-    result.metrics = {n: mean([m[n] for _, m, _ in per_item]) for n in names}
+    result.metrics = {n: mean([m[n] for _, m in per_item]) for n in names}
     grouped: dict[str, list[dict[str, float]]] = defaultdict(list)
-    for item, metrics, _ in per_item:
+    for item, metrics in per_item:
         grouped[item.group].append(metrics)
     result.per_group = {
         group: {"items": float(len(rows)), **{n: mean([m[n] for m in rows]) for n in names}}
@@ -523,15 +636,20 @@ async def _run_cell(
     }
     result.chunks = {"count": index.count, "avg_chars": index.avg_chars}
     result.cost = _estimate_cost(config, corpus_chars)
+    # With no scale ever seen (nothing retrieved, or rank-only scores) there is no figure.
+    if top1_scale is None:
+        top1_unanswerable, top1_answerable = [], []
     result.unanswerable = {
-        "count": len(top1_unanswerable),
+        "count": sum(1 for i in items if not i.answerable),
+        "score_scale": top1_scale,
         "top1_score_mean": mean(top1_unanswerable) if top1_unanswerable else None,
         "top1_score_max": max(top1_unanswerable) if top1_unanswerable else None,
         "answerable_top1_score_mean": mean(top1_answerable) if top1_answerable else None,
     }
     result.quality = {
         "answerable_items": len(per_item),
-        "unreachable_items": sum(1 for i, _, _ in per_item if relevant_chunks[i.id] == 0),
+        "unreachable_items": sum(1 for i, _ in per_item if relevant_chunks[i.id] == 0),
+        "budget_short_queries": budget_short,
         "degraded_queries": degraded,
         "failed_queries": failed,
     }
@@ -620,11 +738,6 @@ async def run_sweep(
             results.extend(_failed_cell(c, error) for c in group)
             tick(head.label, len(group))
             continue
-        relevant = {
-            i.id: sum(1 for r in index.ranges if is_relevant(r, i.spans))
-            for i in resolved
-            if i.answerable
-        }
         for config in group:
             results.append(
                 await _run_cell(
@@ -637,7 +750,9 @@ async def run_sweep(
                     model_llm,
                     cfg,
                     corpus_chars,
-                    relevant,
+                    await _relevant_results(
+                        index, config.retriever.model_dump(mode="json"), resolved
+                    ),
                 )
             )
             tick(config.label)

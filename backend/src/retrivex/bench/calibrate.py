@@ -46,7 +46,13 @@ from retrivex.bench.config import (
     chunker_label,
 )
 from retrivex.bench.golden import CorpusDoc, GoldenItem
-from retrivex.bench.sweep import EmbeddingCache, Progress, run_sweep
+from retrivex.bench.sweep import (
+    BUDGET_HIT,
+    BUDGET_MRR,
+    EmbeddingCache,
+    Progress,
+    run_sweep,
+)
 from retrivex.chunking.base import ChunkConfig
 from retrivex.chunking.bridges import build_context
 from retrivex.chunking.registry import chunk_text
@@ -246,12 +252,15 @@ def recommended_spec(primaries: Mapping[str, Any], spec: SweepSpec) -> SweepSpec
 # -- ranking -------------------------------------------------------------------------------------
 
 
-def rank_cell(configs: list[dict[str, Any]], config_id: str) -> dict[str, Any]:
-    """Where one cell stands by MRR@10, with ties and the chance baselines made explicit."""
-    order = report.ranked(configs)
+def rank_cell(
+    configs: list[dict[str, Any]], config_id: str, metric: str = report.MRR_KEY
+) -> dict[str, Any]:
+    """Where one cell stands by `metric` (MRR@10), with ties and the chance baselines made
+    explicit. The `mrr` and `best_mrr` of the result are values of that metric."""
+    order = report.ranked(configs, metric)
     if not order:
         raise SweepError("no cell of the sweep succeeded")
-    scores = {c["id"]: c["metrics"][report.MRR_KEY] for c in order}
+    scores = {c["id"]: c["metrics"][metric] for c in order}
     if config_id not in scores:
         raise SweepError(f"the recommended cell {config_id} did not run")
     values = list(scores.values())
@@ -262,7 +271,7 @@ def rank_cell(configs: list[dict[str, Any]], config_id: str) -> dict[str, Any]:
     mine, best = scores[config_id], values[0]
     rank = rank_of(mine)
     tied = sum(1 for v in values if abs(v - mine) <= TOLERANCE) - 1
-    best_cells = [c for c in order if c["metrics"][report.MRR_KEY] >= best - TOLERANCE]
+    best_cells = [c for c in order if c["metrics"][metric] >= best - TOLERANCE]
     return {
         "mrr": mine,
         "best_mrr": best,
@@ -324,7 +333,14 @@ def uses_fake_llm(method: str, parameters: Mapping[str, Any]) -> bool:
 
 def headline_view(document: Mapping[str, Any]) -> dict[str, Any]:
     """Ranks, regrets and summaries of a calibration document over the grid without its
-    stubbed-LLM cells, computed from the stored cells (so it applies to earlier results too)."""
+    stubbed-LLM cells, computed from the stored cells: by MRR@10, and under `budget` by MRR
+    within the equal character budget."""
+    view = _headline(document, report.MRR_KEY)
+    view["budget"] = _headline(document, BUDGET_MRR)
+    return view
+
+
+def _headline(document: Mapping[str, Any], metric: str) -> dict[str, Any]:
     spec = SweepSpec.model_validate(document["spec"])
     stubbed = [r.name for r in spec.rerankers if uses_fake_llm(r.name, r.parameters)]
     kept = spec.model_copy(
@@ -346,9 +362,9 @@ def headline_view(document: Mapping[str, Any]) -> dict[str, Any]:
         extra = [] if exact["id"] in kept_ids else [exact]
         groups[group["group"]] = {
             "mapped": {"config_id": match.cell.config_id, "label": match.cell.label},
-            "result": rank_cell(cells, match.cell.config_id),
-            "recommended_result": rank_cell(cells + extra, exact["id"]) if real else None,
-            "default_result": rank_cell(cells, default_id) if default_id else None,
+            "result": rank_cell(cells, match.cell.config_id, metric),
+            "recommended_result": rank_cell(cells + extra, exact["id"], metric) if real else None,
+            "default_result": rank_cell(cells, default_id, metric) if default_id else None,
         }
 
     def summary(key: str) -> dict[str, Any] | None:
@@ -372,7 +388,11 @@ def _slim(cell: Mapping[str, Any]) -> dict[str, Any]:
         "label": cell["label"],
         "status": cell["status"],
         "error": cell["error"],
-        "metrics": {k: metrics[k] for k in (report.MRR_KEY, "ndcg@10", "hit@5") if k in metrics},
+        "metrics": {
+            k: metrics[k]
+            for k in (report.MRR_KEY, "ndcg@10", "hit@5", BUDGET_HIT, BUDGET_MRR)
+            if k in metrics
+        },
         "chunks": cell["chunks"].get("count"),
     }
 

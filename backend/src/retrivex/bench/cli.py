@@ -117,17 +117,41 @@ def _check_embedder(embedder: str) -> None:
 
 
 def _load_results(root: Path) -> list[dict[str, Any]]:
-    """Every calibration and A/B result directory under `root`."""
+    """Every default sweep, calibration, A/B and parity result directory under `root`."""
     import json
 
     from retrivex.bench import report
 
     paths = [
         p
-        for pattern in ("calibration*", "contextual_ab*")
+        for pattern in ("default", "calibration*", "contextual_ab*", "parity*")
         for p in root.glob(f"{pattern}/{report.RESULTS_JSON}")
     ]
     return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(paths)]
+
+
+def _write_report(results_root: Path, report_path: Path) -> Path:
+    """Regenerate the benchmark report from every result directory in `results_root`."""
+    from retrivex.bench import calibrate, parity, report
+
+    results = _load_results(results_root)
+    calibrations = [
+        d | {"headline": calibrate.headline_view(d)}
+        for d in results
+        if d.get("kind") == "calibration"
+    ]
+    abs_ = [d for d in results if d.get("kind") == "contextual_ab"]
+    parities = sorted(
+        (d for d in results if d.get("kind") == parity.KIND),
+        key=lambda d: "retrivex-hash-384" in d["environment"]["embedding_providers"],
+    )
+    sweeps = [d for d in results if "kind" not in d]
+    target = _resolve_output(report_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        report.render_benchmark_report(calibrations, abs_, parities, sweeps), encoding="utf-8"
+    )
+    return target
 
 
 def _p22_run(
@@ -201,16 +225,7 @@ def _p22_run(
         (out / report.RESULTS_MD).write_text(markdown, encoding="utf-8")
 
         # The report covers every result directory beside this one.
-        results = _load_results(out.parent)
-        calibrations = [
-            d | {"headline": calibrate.headline_view(d)}
-            for d in results
-            if d["kind"] == "calibration"
-        ]
-        abs_ = [d for d in results if d["kind"] == "contextual_ab"]
-        target = _resolve_output(report_path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(report.render_benchmark_report(calibrations, abs_), encoding="utf-8")
+        target = _write_report(out.parent, report_path)
     except (SweepError, GoldenError, OSError, ValueError, KeyError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -279,3 +294,81 @@ def ab_command(
 ) -> None:
     """Contextual against plain recursive chunking on failure rate@20."""
     _p22_run("contextual_ab", embedder, sweep, out, corpus, golden, cache_dir, report_path, quiet)
+
+
+async def _measure_parity(database_url: str, embedder: str, corpus: Path, golden: Path) -> Any:
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from retrivex.bench import calibrate, parity
+    from retrivex.bench.golden import load_corpus, load_golden
+    from retrivex.providers.embeddings.base import get_embedder
+
+    model = get_embedder(embedder, calibrate.offline_settings(embedder))
+    engine = create_async_engine(database_url)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            try:
+                return await parity.run_parity(
+                    session,
+                    load_corpus(corpus),
+                    load_golden(golden),
+                    model,
+                    corpus=corpus.name,
+                    golden=golden.name,
+                )
+            finally:
+                await session.rollback()  # nothing is ever committed
+    finally:
+        await engine.dispose()
+
+
+@app.command("parity")
+def parity_command(
+    out: OutOption = None,
+    embedder: EmbedderOption = None,
+    database_url: Annotated[
+        str | None,
+        typer.Option(
+            "--database-url",
+            help="A migrated database (default: RETRIVEX_TEST_DATABASE_URL, else the app's). "
+            "Rows are written in a transaction that is rolled back.",
+        ),
+    ] = None,
+    corpus: CorpusOption = DEFAULT_CORPUS,
+    golden: GoldenOption = DEFAULT_GOLDEN,
+    report_path: ReportOption = DEFAULT_REPORT,
+) -> None:
+    """Compare Postgres with in-memory keyword and hybrid search on the golden questions."""
+    import json
+
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from retrivex.bench import parity, report
+    from retrivex.bench.config import DEFAULT_EMBEDDING_MODEL
+    from retrivex.bench.golden import GoldenError
+    from retrivex.config import get_settings
+    from retrivex.recommend import confidence
+
+    settings = get_settings()
+    url = database_url or settings.test_database_url or settings.database_url
+    model = embedder or DEFAULT_EMBEDDING_MODEL
+    try:
+        _check_embedder(model)
+        if out is None:
+            out = _resolve_output(
+                Path("bench/results") / ("parity" + confidence.embedder_suffix(model))
+            )
+        document = asyncio.run(_measure_parity(url, model, _resolve(corpus), _resolve(golden)))
+        out.mkdir(parents=True, exist_ok=True)
+        (out / report.RESULTS_JSON).write_text(
+            json.dumps(document, indent=2) + "\n", encoding="utf-8"
+        )
+        (out / report.RESULTS_MD).write_text(parity.render_parity(document), encoding="utf-8")
+        target = _write_report(out.parent, report_path)
+    except SQLAlchemyError as exc:
+        typer.echo(f"error: the database could not be used ({type(exc).__name__})", err=True)
+        raise typer.Exit(code=1) from exc
+    except (SweepError, GoldenError, OSError, ValueError, KeyError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"wrote {out / report.RESULTS_JSON}, {out / report.RESULTS_MD} and {target}")
