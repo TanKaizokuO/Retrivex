@@ -2,16 +2,26 @@
 
 import asyncio
 import os
+import signal
 import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from hostile import deep_json, indented_json, inflating_docx, slow_pdf, wide_docx
+from hostile import (
+    damaged_docx,
+    deep_json,
+    indented_json,
+    inflating_docx,
+    slow_pdf,
+    wide_docx,
+)
+from retrivex.ingest import isolated
 from retrivex.ingest.extraction import ExtractionError, extract_file
 from retrivex.ingest.isolated import (
     CHILD_MODULE,
+    ExtractionCrashedError,
     ExtractionLimitError,
     Limits,
     TimeBudget,
@@ -134,3 +144,37 @@ async def test_a_spent_time_budget_refuses_further_files(tmp_path: Path) -> None
         with pytest.raises(ExtractionLimitError, match="this request's files"):
             await extract_isolated(path, "pdf", "grid.pdf", LIMITS, budget=budget)
     assert budget.seconds <= 0
+
+
+@pytest.mark.parametrize("kind", ["xml", "deflate"])
+async def test_a_damaged_docx_is_a_bad_file_not_a_crash(tmp_path: Path, kind: str) -> None:
+    path = write(tmp_path, "x.docx", damaged_docx(kind))
+    with pytest.raises(ExtractionError, match="not a valid DOCX"):
+        await extract_isolated(path, "docx", "x.docx", LIMITS)
+
+
+async def test_a_child_killed_from_outside_may_be_retried(tmp_path: Path) -> None:
+    path = write(tmp_path, "grid.pdf", slow_pdf())
+    task = asyncio.create_task(extract_isolated(path, "pdf", "grid.pdf", LIMITS))
+    async with asyncio.timeout(10):
+        while not children():  # noqa: ASYNC110 - another process, there is no event
+            await asyncio.sleep(0.02)
+    os.kill(children()[0], signal.SIGKILL)
+    with pytest.raises(ExtractionCrashedError):
+        await task
+
+
+# Simulated: a parent running in the background ignores SIGINT, and its children inherit that.
+@pytest.mark.parametrize("sent", [signal.SIGTERM, signal.SIGINT, signal.SIGKILL])
+async def test_the_signals_of_a_stop_or_the_system_are_retryable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: signal.Signals
+) -> None:
+    async def killed(*args: object) -> tuple[int, bytes]:
+        return -sent, b""
+
+    monkeypatch.setattr(isolated, "_run", killed)
+    with pytest.raises(ExtractionCrashedError) as info:
+        await extract_isolated(tmp_path / "a.txt", "txt", "a.txt", LIMITS)
+    # True whether it was stopped from outside or by the system for using too much memory.
+    assert "ended from outside" in str(info.value)
+    assert "512 MB memory limit" in str(info.value)

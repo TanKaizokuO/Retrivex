@@ -22,7 +22,7 @@ from retrivex.config import Settings
 from retrivex.db.models.document import Document
 from retrivex.ingest import storage
 from retrivex.ingest.extraction import Extraction, ExtractionError
-from retrivex.ingest.isolated import Limits, extract_isolated
+from retrivex.ingest.isolated import ExtractionKilledError, Limits, extract_isolated
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobCancelledError, JobContext, register
 from retrivex.services import chunking_service, project_stats
@@ -132,6 +132,9 @@ async def process_document(ctx: JobContext) -> dict[str, Any] | None:
         except ValueError:  # storage.resolve refused the key
             return await _fail(ctx, document_id, MISSING_FILE_MESSAGE)
     except JobCancelledError:
+        raise
+    except ExtractionKilledError as exc:
+        await _fail(ctx, document_id, str(exc))  # stays if the last attempt ends the same way
         raise
     except Exception:
         await _fail(ctx, document_id, UNEXPECTED_MESSAGE)

@@ -4,8 +4,10 @@ Pure logic. Heading styles become `#` levels, tables become Markdown pipe tables
 separated by a blank line so no XML markup reaches the text.
 """
 
+import lzma
 import re
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -37,10 +39,25 @@ def _table_rows(table: Table) -> list[list[str]]:
     return [[cell.text for cell in row.cells] for row in table.rows]
 
 
+# A damaged package: its ZIP container, a member's compressed stream, or its XML (`SyntaxError`).
+_DAMAGED = (
+    PackageNotFoundError,
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    NotImplementedError,
+    SyntaxError,
+    KeyError,
+    ValueError,
+    OSError,
+)
+
+
 def _open(path: Path) -> DocxDocument:
     try:
         return docx.Document(str(path))
-    except (PackageNotFoundError, zipfile.BadZipFile, KeyError, ValueError, OSError) as exc:
+    except _DAMAGED as exc:
         raise ExtractionError("The file is not a valid DOCX document") from exc
 
 

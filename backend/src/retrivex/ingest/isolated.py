@@ -36,6 +36,15 @@ class ExtractionCrashedError(RuntimeError):
     """The extractor failed in a way it does not handle. The job may retry."""
 
 
+class ExtractionKilledError(ExtractionCrashedError):
+    """The child was ended by a signal that the system or an operator sends. The job may retry;
+    the message is written for the user."""
+
+
+# A service stop or the system's out-of-memory killer, not something the file does every time.
+_OUTSIDE_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGKILL)
+
+
 @dataclass(frozen=True)
 class Limits:
     timeout_seconds: float
@@ -91,7 +100,8 @@ async def extract_isolated(
     budget: TimeBudget | None = None,
 ) -> Extraction:
     """`extract_file` in a child process. Raises `ExtractionError` (bad file),
-    `ExtractionLimitError` (a cap was hit) or `ExtractionCrashedError`."""
+    `ExtractionLimitError` (a cap was hit) or `ExtractionCrashedError` (retryable, including
+    `ExtractionKilledError`)."""
     loop = asyncio.get_running_loop()
     if sys.platform != "linux":
         logger.warning("the extraction memory cap is not enforced on this platform")
@@ -179,6 +189,11 @@ def _result(status: int, output: bytes, limits: Limits) -> Extraction:
         logger.warning("extraction process was killed", extra={"status": status})
         if -status in (signal.SIGALRM, signal.SIGXCPU):
             raise _timed_out(limits)
+        if -status in _OUTSIDE_SIGNALS:
+            raise ExtractionKilledError(
+                "Extraction did not finish: its process was ended from outside, or the file "
+                f"needs more than the {limits.max_memory_mb} MB memory limit"
+            )
         raise ExtractionLimitError(
             "Extraction stopped unexpectedly; the file may need more than the "
             f"{limits.max_memory_mb} MB memory limit"

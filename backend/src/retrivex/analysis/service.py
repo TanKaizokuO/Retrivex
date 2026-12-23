@@ -9,7 +9,6 @@ entry is analysed on its own; when every file fails the result has ``status: "fa
 
 import logging
 import uuid
-import zipfile
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +27,7 @@ from retrivex.ingest import archive, storage
 from retrivex.ingest.extraction import ExtractionError
 from retrivex.ingest.isolated import (
     ExtractionCrashedError,
+    ExtractionKilledError,
     ExtractionLimitError,
     Limits,
     TimeBudget,
@@ -62,7 +62,9 @@ class RequestBudget:
     zip_bytes: archive.ByteBudget  # uncompressed ZIP entries
     time: TimeBudget  # extraction
     max_text_chars: int  # extracted text held in memory
+    zip_entries: archive.EntryBudget  # entries of any kind, checked before they are parsed
     text_chars: int = 0
+    skipped_listed: int = 0  # skipped ZIP entries already named in the answer
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "RequestBudget":
@@ -70,6 +72,7 @@ class RequestBudget:
             zip_bytes=archive.ByteBudget(settings.zip_max_total_mb * MB),
             time=TimeBudget(settings.extraction_request_timeout_seconds),
             max_text_chars=settings.analyze_max_text_mb * MB,
+            zip_entries=archive.EntryBudget(settings.zip_max_entries),
         )
 
     def over_text_limit(self, name: str) -> report.Source:
@@ -122,6 +125,8 @@ async def _extract_stored(
         return report.Source(name, text=extraction.text)
     except ExtractionError as exc:
         return report.Source(name, error=str(exc), limited=isinstance(exc, ExtractionLimitError))
+    except ExtractionKilledError as exc:
+        return report.Source(name, error=str(exc), limited=True)  # likely the memory cap
     except (OSError, ValueError, ExtractionCrashedError):
         logger.warning("analysis extraction failed", extra={"file_type": file_type})
         return report.Source(name, error="The file could not be read")
@@ -148,29 +153,28 @@ async def _expand_zip(
     sources: list[report.Source] = []
     try:
         path = storage.resolve(settings.upload_dir, stored.key)
-        try:
-            zf = await anyio.to_thread.run_sync(zipfile.ZipFile, path)
-        except (zipfile.BadZipFile, OSError) as exc:
-            raise archive.ArchiveRejected(
-                "invalid_zip", "File is not a readable ZIP archive"
-            ) from exc
+        zf = await anyio.to_thread.run_sync(archive.open_archive, path, budget.zip_entries)
         with zf:
             plan = archive.plan_archive(
                 zf,
                 max_entries=settings.zip_max_entries,
                 max_total_bytes=settings.zip_max_total_mb * MB,
+                max_listed=archive.MAX_LISTED_SKIPPED - budget.skipped_listed,
             )
+            budget.skipped_listed += len(plan.skipped)
             # Refuse before extracting what earlier archives of this request leave no room for.
             budget.zip_bytes.check(plan.declared_bytes)
             sources.extend(
                 report.Source(f"{zip_name}/{s.path}", error=f"Skipped: {s.message}")
                 for s in plan.skipped
             )
+            if plan.omitted:
+                sources.append(report.Source(zip_name, error=f"Skipped: {plan.omitted_message}"))
             for member in plan.members:
                 label = f"{zip_name}/{member.path}"
                 try:
                     stream = await anyio.to_thread.run_sync(archive.open_member, zf, member)
-                except archive.CORRUPT_ENTRY_ERRORS:
+                except archive.OPEN_ENTRY_ERRORS:
                     sources.append(report.Source(label, error="Entry is corrupt or cannot be read"))
                     continue
                 try:

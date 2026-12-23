@@ -82,7 +82,8 @@ async def post(
     )
 
 
-@pytest.mark.parametrize("path", UPLOAD_PATHS)
+# The router's `$` also matches before one final newline (`%0A`), so those are upload paths too.
+@pytest.mark.parametrize("path", [*UPLOAD_PATHS, *(f"{p}\n" for p in UPLOAD_PATHS)])
 @pytest.mark.parametrize("authorization", [None, "Bearer not-a-token"])
 async def test_upload_without_a_session_is_refused_before_the_body_is_read(
     app: FastAPI, path: str, authorization: str | None

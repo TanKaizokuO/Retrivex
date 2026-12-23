@@ -54,6 +54,7 @@ def upload_kind(method: str, path: str) -> Upload | None:
     """What kind of upload route this is, or None for an ordinary route."""
     if method != "POST":
         return None
+    path = path.removesuffix("\n")  # the router's `$` matches before one final newline
     return next((kind for pattern, kind in _UPLOAD_ROUTES if pattern.fullmatch(path)), None)
 
 

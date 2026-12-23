@@ -8,7 +8,6 @@ job, in the caller's transaction. No FastAPI imports: routers translate `UploadR
 
 import logging
 import uuid
-import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -246,10 +245,8 @@ async def _extract_members(
     path: Any,
     result: IngestResult,
 ) -> None:
-    try:
-        zf = await anyio.to_thread.run_sync(zipfile.ZipFile, path)
-    except (zipfile.BadZipFile, OSError) as exc:
-        raise archive.ArchiveRejected("invalid_zip", "File is not a readable ZIP archive") from exc
+    entries = archive.EntryBudget(settings.zip_max_entries)
+    zf = await anyio.to_thread.run_sync(archive.open_archive, path, entries)
     with zf:
         plan = archive.plan_archive(
             zf,
@@ -257,11 +254,15 @@ async def _extract_members(
             max_total_bytes=settings.zip_max_total_mb * MB,
         )
         result.skipped.extend(Failure(s.path, s.reason, s.message) for s in plan.skipped)
+        if plan.omitted:
+            result.skipped.append(
+                Failure(zip_name, archive.REASON_NOT_LISTED, plan.omitted_message)
+            )
         budget = archive.ByteBudget(settings.zip_max_total_mb * MB)
         for member in plan.members:
             try:
                 stream = await anyio.to_thread.run_sync(archive.open_member, zf, member)
-            except archive.CORRUPT_ENTRY_ERRORS as exc:
+            except archive.OPEN_ENTRY_ERRORS as exc:
                 result.failed.append(_corrupt(member, exc))
                 continue
             try:

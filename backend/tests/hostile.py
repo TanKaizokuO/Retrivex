@@ -1,7 +1,9 @@
 """Small files that cost far more to extract than to upload, built on the fly."""
 
 import io
+import struct
 import zipfile
+import zlib
 
 import docx
 from reportlab.pdfgen import canvas
@@ -79,3 +81,76 @@ def corrupt_zip(compression: int) -> bytes:
     for i in range(start + 12, start + info.compress_size):
         data[i] = 0xFF
     return bytes(data)
+
+
+def lying_zip(compression: int, real_mb: int = 8, name: str = "a.txt") -> bytes:
+    """One entry that really holds `real_mb` of zeros but declares the 10 bytes of its head."""
+    head = b"hello text"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression) as zf, zf.open(name, "w") as out:
+        out.write(head)
+        for _ in range(real_mb):
+            out.write(b"\0" * (1024 * 1024))
+    data = bytearray(buffer.getvalue())
+    for signature, crc_at in ((b"PK\x03\x04", 14), (b"PK\x01\x02", 16)):
+        at = data.find(signature)
+        struct.pack_into("<I", data, at + crc_at, zlib.crc32(head))
+        struct.pack_into("<I", data, at + crc_at + 8, len(head))  # uncompressed size
+    return bytes(data)
+
+
+def empty_entries_zip(count: int, prefix: str = "f") -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        for i in range(count):
+            zf.writestr(f"{prefix}{i}", b"")
+    return buffer.getvalue()
+
+
+def _good_and(name: str) -> bytearray:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        zf.writestr("good.txt", "This entry is fine.\n")
+        zf.writestr(name, "x")
+    return bytearray(buffer.getvalue())
+
+
+def unsupported_version_zip() -> bytes:
+    """The central directory asks for ZIP version 9.9."""
+    data = _good_and("b.txt")
+    data[data.rfind(b"PK\x01\x02") + 6] = 99
+    return bytes(data)
+
+
+def bad_utf8_name_zip(*, local_only: bool) -> bytes:
+    """A name flagged UTF-8 that is not: in the local header only, or in both headers."""
+    data = _good_and("bq.txt")
+    signatures = [(b"PK\x03\x04", 6, 30)]
+    if not local_only:
+        signatures.append((b"PK\x01\x02", 8, 46))
+    for signature, flags_at, name_at in signatures:
+        at = data.rfind(signature)
+        data[at + flags_at + 1] |= 0x08
+        data[at + name_at] = 0xFF
+    return bytes(data)
+
+
+def damaged_docx(kind: str) -> bytes:
+    """A DOCX whose document XML is cut short (`xml`) or whose deflate stream is (`deflate`)."""
+    document = docx.Document()
+    document.add_paragraph("hi " * 500)
+    source = io.BytesIO()
+    document.save(source)
+    target = io.BytesIO()
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            data = src.read(item)
+            if item.filename == "word/document.xml" and kind == "xml":
+                data = data[: len(data) // 2]
+            dst.writestr(item.filename, data)
+        info = dst.getinfo("word/document.xml")
+    damaged = bytearray(target.getvalue())
+    if kind == "deflate":
+        start = info.header_offset + 30 + len(info.filename)
+        damaged[start : start + 40] = b"\xff" * 40
+    return bytes(damaged)

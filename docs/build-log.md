@@ -609,3 +609,13 @@ Follow-ups:
 - One uploaded document could freeze the API: the code patterns in `analysis/classify.py` and `analysis/signals.py` backtracked super-linearly (stalls of many seconds on 3,000 spaces, 20,000 newlines or 40,000 curly quotes). Indentation under `MULTILINE` is now `^[^\S\n]*+`, adjacent runs no longer overlap, and the dialogue pattern tries only the first opening curly quote of a quotation.
 - Results are unchanged: old and new patterns agree on the repository's samples, sources and tests and on 1,000,000 random strings (17.4 million comparisons, 0 differences).
 - At 50,000 characters of adversarial input the worst `compute_signals` call is about 0.5 s and the worst `classify` call about 0.9 s, on a loaded machine. `tests/unit/test_analysis_regexes.py` guards this.
+
+## Fix — uploads (review B2)
+- Fixed all six findings, each with a test that failed on `c25f67b`: unbounded bzip2/LZMA reads (HIGH; the reviewer's 755-byte archive grew the API process by 1,597 MB, now 0 MB), unbounded ZIP entry count and skipped list, 500 on bad ZIP headers, pre-body authentication skipped by a trailing `%0A`, damaged DOCX retried as a server fault, externally killed extraction never retried.
+- Acceptance: `make check` (1337 backend unit tests, 2 frontend) and `make test-int` (352 passed, own database `retrivex_test_uploads`, `db-up` skipped) exit 0. A fresh worktree needs `pnpm exec next typegen` before the frontend typecheck.
+
+Behaviour changes (no response field added; OpenAPI unchanged):
+1. **Only stored and deflated ZIP entries are read.** Others are skipped as `unsupported_compression`. `test_a_damaged_zip_entry_fails_alone` now covers deflate and stored instead of deflate, bzip2 and LZMA; bzip2 and LZMA have their own skip tests.
+2. **An upload holding more than 10 x `zip_max_entries` entries is 400 `too_many_entries`**, counted before `zipfile` parses the directory and shared by all archives of an analysis request. Folders and ignored files (`node_modules`) count. A directory over 512 bytes per permitted entry is refused the same way.
+3. **At most 1,000 skipped entries are named per request**; each archive with more gets one `more_skipped` item with the count.
+4. A child ended by SIGTERM, SIGINT or SIGKILL is retried up to `max_attempts`; the message names both possible causes.
