@@ -2,11 +2,12 @@
 
 import re
 
+import anyio
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from retrivex.auth.security import hash_password
+from retrivex.auth.security import hash_password_in_thread
 from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
 
@@ -40,14 +41,21 @@ def _email_taken() -> AppError:
 
 
 async def create_user(
-    session: AsyncSession, email: str, password: str, *, role: str = "user"
+    session: AsyncSession,
+    email: str,
+    password: str,
+    *,
+    role: str = "user",
+    hash_limiter: anyio.CapacityLimiter | None = None,
 ) -> User:
     """Create and commit a user; 409 when the email is taken."""
     email = normalize_email(email)
     validate_credentials(email, password)
     if await get_user_by_email(session, email) is not None:
         raise _email_taken()
-    user = User(email=email, password_hash=hash_password(password), role=role)
+    await session.commit()  # give the connection back while hashing
+    password_hash = await hash_password_in_thread(password, hash_limiter)
+    user = User(email=email, password_hash=password_hash, role=role)
     session.add(user)
     try:
         await session.commit()

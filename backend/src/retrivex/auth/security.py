@@ -4,6 +4,8 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import anyio
+import anyio.to_thread
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -43,6 +45,19 @@ def verify_password(password: str, password_hash: str | None) -> bool:
         return _hasher.verify(password_hash or _DUMMY_HASH, password) and password_hash is not None
     except (VerificationError, InvalidHashError):
         return False
+
+
+async def hash_password_in_thread(
+    password: str, limiter: anyio.CapacityLimiter | None = None
+) -> str:
+    """Argon2 off the event loop; `limiter` caps how many run at once."""
+    return await anyio.to_thread.run_sync(hash_password, password, limiter=limiter)
+
+
+async def verify_password_in_thread(
+    password: str, password_hash: str | None, limiter: anyio.CapacityLimiter | None = None
+) -> bool:
+    return await anyio.to_thread.run_sync(verify_password, password, password_hash, limiter=limiter)
 
 
 def password_needs_rehash(password_hash: str) -> bool:

@@ -35,7 +35,7 @@ test-int: db-up
 	cd backend && RETRIVEX_TEST_DATABASE_URL=$(TEST_DB_URL) uv run pytest -m integration
 
 dev-api:
-	cd backend && uv run uvicorn retrivex.main:app --reload --host 127.0.0.1 --port 8000
+	cd backend && uv run uvicorn retrivex.main:app --reload --no-proxy-headers --host 127.0.0.1 --port 8000
 
 dev-web:
 	cd frontend && $(NVM) pnpm dev

@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
     rate_limit_per_minute: int = Field(default=100, gt=0)
     allow_registration: bool = True
+    # Sign-in throttle (`auth.throttle`): logins per minute, registrations per hour.
+    login_rate_limit_per_ip: int = Field(default=20, gt=0)
+    login_rate_limit_per_email: int = Field(default=10, gt=0)
+    register_rate_limit_per_ip_per_hour: int = Field(default=10, gt=0)
+    password_hash_concurrency: int = Field(default=2, gt=0)  # Argon2 threads per process
+    trusted_proxy: bool = False  # read X-Forwarded-For (only behind a proxy that sets it)
     run_worker: bool = True
     worker_concurrency: int = Field(default=2, gt=0)
     job_poll_interval_seconds: float = Field(default=1.0, gt=0)

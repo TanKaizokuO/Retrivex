@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import anyio
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -27,6 +28,7 @@ from retrivex.api import (
     suggest,
 )
 from retrivex.auth import routes as auth_routes
+from retrivex.auth.throttle import AuthThrottle
 from retrivex.body_limit import BodyLimitMiddleware
 from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker
@@ -77,6 +79,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.sessionmaker = create_sessionmaker(engine)
     app.state.rate_limiter = SlidingWindowLimiter(settings.rate_limit_per_minute)
+    app.state.auth_throttle = AuthThrottle(settings)
+    app.state.hash_limiter = anyio.CapacityLimiter(settings.password_hash_concurrency)
 
     install_error_handlers(app)
     app.add_middleware(BodyLimitMiddleware)  # added first so that it is innermost

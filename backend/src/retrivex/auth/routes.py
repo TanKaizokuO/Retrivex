@@ -12,15 +12,15 @@ from retrivex.auth.security import (
     SESSION_COOKIE,
     TOKEN_TTL,
     create_token,
-    hash_password,
+    hash_password_in_thread,
     password_needs_rehash,
-    verify_password,
+    verify_password_in_thread,
 )
 from retrivex.config import Settings
 from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
 from retrivex.schemas.common import MessageOut
-from retrivex.services.users import create_user, get_user_by_email
+from retrivex.services.users import create_user, get_user_by_email, normalize_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -65,7 +65,10 @@ async def register(body: Credentials, request: Request, session: DbSession) -> U
     settings: Settings = request.app.state.settings
     if not settings.allow_registration:
         raise AppError(ErrorCode.PERMISSION_DENIED, "Registration is disabled")
-    return await create_user(session, body.email, body.password)
+    request.app.state.auth_throttle.check_register(request)
+    return await create_user(
+        session, body.email, body.password, hash_limiter=request.app.state.hash_limiter
+    )
 
 
 @router.post("/login", response_model=LoginOut)
@@ -74,15 +77,19 @@ async def login(
 ) -> LoginOut:
     """Verify credentials, set the httpOnly `retrivex_session` cookie and return the token too."""
     settings: Settings = request.app.state.settings
+    request.app.state.auth_throttle.check_login(request, normalize_email(body.email))
+    limiter = request.app.state.hash_limiter
     user = await get_user_by_email(session, body.email)
-    if not verify_password(body.password, user.password_hash if user else None) or user is None:
+    await session.commit()  # give the connection back while hashing
+    stored = user.password_hash if user else None
+    if not await verify_password_in_thread(body.password, stored, limiter) or user is None:
         raise AppError(
             ErrorCode.INVALID_CREDENTIALS,
             "Invalid email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
     if password_needs_rehash(user.password_hash):
-        user.password_hash = hash_password(body.password)
+        user.password_hash = await hash_password_in_thread(body.password, limiter)
         await session.commit()
     token = create_token(settings, user.id)
     _set_cookie(response, settings, token)
