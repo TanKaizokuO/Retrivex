@@ -7,7 +7,9 @@ Retrivex is a RAG pipeline builder, recommender and benchmark harness. Canonical
 ## Hard rules
 - **Never read `Retrivex-FEATURE_SPEC.md` whole.** Use `scripts/spec-slice.sh F-XXX-NN ...` or `sed -n A,Bp` on the
   line ranges your phase lists.
-- **Never add a git remote and never push.** No force, no history rewrites of earlier phases.
+- Pushing to the existing `origin` is approved by the owner (2026-12-24), but only the orchestrator pushes; builders
+  commit and tag locally. Never add or change a remote, never force-push, never rewrite pushed history. This replaces
+  "never push" in `BUILD_PLAN.md` 4.6. Making the repository public is a separate owner decision.
 - Never delete or weaken a test to get green. `xfail` / `skip` only with a `docs/build-log.md` entry.
 - Never log document text, prompts or answers. No absolute personal paths in code or docs.
 - Never commit `.env`, `uploads/`, `logs/`, caches or model weights.

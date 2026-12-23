@@ -37,6 +37,7 @@ Copied into `docs/decisions.md` in P00. Each decision resolves a spec open quest
 | D26 | The frontend reaches the API through a Next.js route-handler proxy whose URL is read at runtime. | 8.0 project-wide |
 | D27 | Timestamps are timezone-aware UTC (the spec said without timezone). | Correctness |
 | D28 | Recommendations and pipeline hand-offs are stored server-side (draft pipelines), never in browser storage. | 8.0 #14 |
+| D29 | Pushing to the existing `origin` is approved by the owner (2026-12-24). Only the orchestrator pushes; no force-push, no rewriting of pushed history, no new remotes. Replaces "never push" in `BUILD_PLAN.md` 4.6. Making the repository public stays a separate owner decision. | Owner decision |
 
 ### 5.2 Risks
 
