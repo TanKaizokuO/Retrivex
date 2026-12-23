@@ -12,10 +12,11 @@ from typer.testing import CliRunner
 
 from retrivex.bench import calibrate, report
 from retrivex.bench.cli import app
-from retrivex.bench.config import SweepSpec, load_sweep
+from retrivex.bench.config import RerankerSpec, SweepSpec, load_sweep
 from retrivex.bench.golden import load_corpus, load_golden
 from retrivex.bench.sweep import prepare_items, run_sweep
 from retrivex.recommend import confidence, engine, vocabulary
+from retrivex.rerank import registry as rerank_registry
 from retrivex.schemas.recommend import RecommendationOut
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -215,7 +216,7 @@ async def test_measured_is_attached_only_to_the_calibrated_content_and_config(
     assert document["summary"]["groups"] == 1
     assert group["result"]["cells"] == len(group["cells"]) == 8
 
-    path = tmp_path / "calibration" / "results.json"
+    path = confidence.calibration_path(str(tmp_path / "default"), "retrivex-hash-384")
     path.parent.mkdir()
     path.write_text(json.dumps(document), encoding="utf-8")
     settings = calibrate.offline_settings().model_copy(
@@ -295,3 +296,147 @@ def test_missing_sweep_file_exits_1(tmp_path: Path) -> None:
     )
     assert result.exit_code == 1
     assert "not found" in result.output
+
+
+# -- the headline grid and other embedders (P22b) ------------------------------------------------
+
+
+async def test_headline_leaves_stubbed_llm_cells_out_of_best_random_and_measured(
+    tmp_path: Path,
+) -> None:
+    document = await calibration_document(
+        small_grid(groups=["policy"]).model_copy(
+            update={"rerankers": [RerankerSpec(name="bm25"), RerankerSpec(name="llm_pointwise")]}
+        )
+    )
+    group = document["groups"][0]
+    stubbed = [c for c in group["cells"] if c["label"].endswith("llm_pointwise")]
+    real = [c for c in group["cells"] if c not in stubbed]
+    for c in stubbed:  # a stub cell that would win must change nothing in the headline
+        c["metrics"]["mrr@10"] = 1.0
+    view = calibrate.headline_view(document)
+    result = view["groups"]["policy"]["result"]
+    scores = [c["metrics"]["mrr@10"] for c in real]
+    assert view["excluded_rerankers"] == ["llm_pointwise"]
+    assert view["cells"] == result["cells"] == len(real) == len(stubbed) == 4
+    assert result["best_mrr"] == pytest.approx(max(scores))
+    assert result["mean_regret_of_grid"] == pytest.approx(max(scores) - sum(scores) / 4)
+
+    path = confidence.calibration_path(str(tmp_path / "default"), "retrivex-hash-384")
+    path.parent.mkdir()
+    path.write_text(json.dumps(document), encoding="utf-8")
+    measured = confidence.measured_prior(
+        path,
+        signals=_signals("policy"),
+        doc_type=group["doc_type"],
+        config=group["recommendation"]["primaries"],
+    )
+    assert measured is not None
+    assert (
+        measured["cells"] == document["headline"]["groups"]["policy"]["recommended_result"]["cells"]
+    )
+    assert measured["cells"] < group["recommended_result"]["cells"]
+    assert "retrivex-hash-384 embeddings" in measured["note"]
+    other_embedder = {**group["recommendation"]["primaries"], "embedding": "retrivex-hash-768"}
+    assert (
+        confidence.measured_prior(
+            path, signals=_signals("policy"), doc_type=group["doc_type"], config=other_embedder
+        )
+        is None
+    )
+
+
+def _signals(group: str) -> dict[str, float]:
+    docs = [d for d in load_corpus(CORPUS) if d.group == group]
+    analysis = calibrate.analysis_report.analyze_corpus(
+        [calibrate.analysis_report.Source(d.name, d.text) for d in docs],
+        vocabulary=vocabulary.build(calibrate.offline_settings()),
+    )
+    return analysis["content_signals"]
+
+
+@pytest.mark.parametrize(
+    ("method", "parameters", "stubbed"),
+    [
+        ("flashrank", {}, False),
+        ("llm_pointwise", {}, True),
+        ("cascade", {}, True),
+        ("cascade", {"stages": [{"method": "bm25"}, {"method": "llm_listwise"}]}, True),
+        ("cascade", {"stages": [{"method": "flashrank"}]}, False),
+    ],
+)
+def test_which_rerankers_score_with_the_stub(
+    method: str, parameters: dict[str, Any], stubbed: bool
+) -> None:
+    assert calibrate.uses_fake_llm(method, parameters) is stubbed
+
+
+def test_benchmark_runs_never_recommend_a_cross_encoder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rerank_registry, "sentence_transformers_installed", lambda: True)
+    settings = calibrate.offline_settings()
+    assert vocabulary.build(settings).is_available("reranking", "cross_encoder")
+    limited = calibrate.benchmark_vocabulary(settings)
+    assert not limited.is_available("reranking", "cross_encoder")
+    assert not limited.is_available("reranking", "bge")
+    recommendation = engine.recommend(limited, signals={"total_words": 900})
+    assert recommendation.stages["reranking"].primary.id == "flashrank"
+
+
+@pytest.mark.parametrize(
+    ("embedder", "revision", "name"),
+    [
+        ("retrivex-hash-384", 1, "calibration"),
+        ("BAAI/bge-small-en-v1.5", 1, "calibration_bge"),
+        ("retrivex-hash-384", 2, "calibration_v2"),
+        ("BAAI/bge-small-en-v1.5", 2, "calibration_bge_v2"),
+        ("retrivex-hash-768", 1, "calibration_retrivex-hash-768"),
+    ],
+)
+def test_each_embedder_and_rules_revision_has_its_own_directory(
+    embedder: str, revision: int, name: str
+) -> None:
+    assert confidence.calibration_dir_name(embedder, revision) == name
+
+
+def test_embedder_option_runs_that_model_and_refuses_hosted_ones(tmp_path: Path) -> None:
+    grid = tmp_path / "grid.json"
+    grid.write_text(json.dumps(small_grid(groups=["policy"]).model_dump(mode="json")))
+    runner = CliRunner()
+    common = ["--sweep", str(grid), "--report", str(tmp_path / "report.md"), "--quiet"]
+    hosted = runner.invoke(
+        app, ["calibrate", "--embedder", "text-embedding-3-small", "--out", str(tmp_path), *common]
+    )
+    assert hosted.exit_code == 1 and "hash or local" in hosted.output
+
+    out = tmp_path / "calibration_other"
+    done = runner.invoke(
+        app, ["calibrate", "--embedder", "retrivex-hash-768", "--out", str(out), *common]
+    )
+    assert done.exit_code == 0, done.output
+    document = json.loads((out / "results.json").read_text(encoding="utf-8"))
+    group = document["groups"][0]
+    assert list(document["environment"]["embedding_providers"]) == ["retrivex-hash-768"]
+    assert group["recommendation"]["primaries"]["embedding"] == "retrivex-hash-768"
+    assert all("retrivex-hash-768" in c["label"] for c in group["cells"])
+
+
+async def test_report_leads_with_the_real_embedder_and_shows_before_and_after() -> None:
+    hashed = await calibration_document(small_grid(groups=["policy"]))
+    real = json.loads(json.dumps(hashed))
+    real["environment"]["embedding_providers"] = {"BAAI/bge-small-en-v1.5": "local"}
+    old, new = {**real, "rules_revision": 1}, {**real, "rules_revision": 2}
+    text = report.render_benchmark_report([hashed, old, new], [])
+    result = text.split("## Result")[1].split("## Read this first")[0]
+    assert "With `BAAI/bge-small-en-v1.5` embeddings and the corrected rules" in result
+    assert "a random grid cell" in result and "the fixed default" in result
+    assert result.index("bge-small") < result.index("retrivex-hash-384")
+    assert "## The short-document modifier: before and after" in text
+    assert "not an independent test" in text and "No cross-encoder" in text
+
+
+@pytest.mark.parametrize(
+    ("regret", "other", "words"),
+    [(0.1, 0.2, "beats"), (0.2, 0.1, "does worse than"), (0.1, 0.105, "is no different from")],
+)
+def test_verdict_wording(regret: float, other: float, words: str) -> None:
+    assert report._against(regret, other) == words

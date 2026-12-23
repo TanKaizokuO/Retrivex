@@ -1,4 +1,10 @@
-"""Recommender calibration and the contextual-retrieval A/B (BUILD_PLAN P22), offline only.
+"""Recommender calibration and the contextual-retrieval A/B (BUILD_PLAN P22), never a hosted model.
+
+The embedder is the offline hash by default, or a local model on request; the LLM is always the
+fake stub. The **headline** of a calibration leaves out every grid cell that reranks with that stub
+(`headline_view`), because such a cell is not a real result; the full grid is reported beside it.
+No cross-encoder is used: it is marked unavailable to the recommender, so the recommendation does
+not depend on whether the `local` extra is installed.
 
 **Calibration.** Per golden group: analyse that group's documents as the product would analyse a
 project holding them, take the rule engine's recommendation, map it to the nearest cell of the
@@ -22,7 +28,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import anyio.to_thread
@@ -47,6 +53,7 @@ from retrivex.chunking.registry import chunk_text
 from retrivex.config import Settings
 from retrivex.providers.llm.fake import FakeLLM
 from retrivex.recommend import confidence, vocabulary
+from retrivex.recommend.modifiers import RULES_REVISION
 
 PRIORITY = analysis_report.DEFAULT_PRIORITY
 BUDGET = analysis_report.DEFAULT_BUDGET
@@ -60,11 +67,14 @@ RERANKER_NAMES = {"flashrank": "bm25", "bm25": "bm25", "none": NO_RERANKER}  # D
 # Any other reranker scores query-passage pairs with a model; the grid's one is llm_pointwise.
 FALLBACK_RERANKER = "llm_pointwise"
 AB_RECALL = "recall@20"
+# Rerankers that only call the language model, which these runs replace with a stub.
+LLM_RERANKERS = frozenset({"llm_pointwise", "llm_listwise"})
 
 
-def offline_settings() -> Settings:
-    """Settings with no provider keys, the hash embedder and the fake LLM, whatever the
-    environment or a `.env` file says: these runs must never call a real model."""
+def offline_settings(embedding_model: str = DEFAULT_EMBEDDING_MODEL) -> Settings:
+    """Settings with no provider keys, the fake LLM and `embedding_model` (the hash embedder unless
+    a local model is asked for), whatever the environment or a `.env` file says: these runs must
+    never call a hosted model."""
     return Settings().model_copy(
         update={
             "llm_provider": "fake",
@@ -73,7 +83,7 @@ def offline_settings() -> Settings:
             "llm_model": Settings.model_fields["llm_model"].default,
             "openai_api_key": None,
             "cohere_api_key": None,
-            "default_embedding_model": DEFAULT_EMBEDDING_MODEL,
+            "default_embedding_model": embedding_model,
             "enable_nli": False,
             "bench_results_dir": None,
         }
@@ -83,12 +93,32 @@ def offline_settings() -> Settings:
 # -- the recommendation and its grid cell --------------------------------------------------------
 
 
+def benchmark_vocabulary(settings: Settings) -> vocabulary.Vocabulary:
+    """What the recommender may choose in a benchmark run: everything available, except the
+    rerankers that would need a local cross-encoder (none is downloaded)."""
+    vocab = vocabulary.build(settings)
+    return vocabulary.Vocabulary(
+        [
+            replace(
+                t,
+                status="unavailable",
+                reason="no cross-encoder is used in benchmark runs",
+                executes_as=None,
+            )
+            if t.stage == "reranking" and t.extra.get("needs") == "local"
+            else t
+            for t in vocab.techniques
+        ],
+        settings,
+    )
+
+
 def group_recommendation(docs: Sequence[CorpusDoc], settings: Settings) -> dict[str, Any]:
     """What the product's project analysis says about these documents."""
     sources = [analysis_report.Source(d.name, d.text) for d in docs]
     analysis = analysis_report.analyze_corpus(
         sources,
-        vocabulary=vocabulary.build(settings),
+        vocabulary=benchmark_vocabulary(settings),
         priority=PRIORITY,
         budget=BUDGET,
     )
@@ -281,6 +311,60 @@ def _default_cell(spec: SweepSpec, settings: Settings) -> str | None:
     return match.cell.config_id if match.exact else None
 
 
+# -- the headline: the grid without the stubbed cells ---------------------------------------------
+
+
+def uses_fake_llm(method: str, parameters: Mapping[str, Any]) -> bool:
+    """Whether a reranker's scores would come from the stub language model."""
+    if method == "cascade":
+        stages = parameters.get("stages")  # without stages the default cascade ends on the LLM
+        return stages is None or any(s["method"] in LLM_RERANKERS for s in stages)
+    return method in LLM_RERANKERS
+
+
+def headline_view(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Ranks, regrets and summaries of a calibration document over the grid without its
+    stubbed-LLM cells, computed from the stored cells (so it applies to earlier results too)."""
+    spec = SweepSpec.model_validate(document["spec"])
+    stubbed = [r.name for r in spec.rerankers if uses_fake_llm(r.name, r.parameters)]
+    kept = spec.model_copy(
+        update={"rerankers": [r for r in spec.rerankers if r.name not in stubbed]}
+    )
+    kept_ids = {c.config_id for c in kept.configs()}
+    default_id = _default_cell(kept, offline_settings(kept.embedding_models[0]))
+
+    groups: dict[str, dict[str, Any]] = {}
+    for group in document["groups"]:
+        cells = [c for c in group["cells"] if c["id"] in kept_ids]
+        primaries = group["recommendation"]["primaries"]
+        match = map_to_grid(primaries, kept)
+        exact = group["recommended_cell"]
+        reranking = primaries["reranking"]
+        real = exact["status"] == "ok" and not uses_fake_llm(
+            str(reranking["method"]), reranking.get("parameters", {})
+        )
+        extra = [] if exact["id"] in kept_ids else [exact]
+        groups[group["group"]] = {
+            "mapped": {"config_id": match.cell.config_id, "label": match.cell.label},
+            "result": rank_cell(cells, match.cell.config_id),
+            "recommended_result": rank_cell(cells + extra, exact["id"]) if real else None,
+            "default_result": rank_cell(cells, default_id) if default_id else None,
+        }
+
+    def summary(key: str) -> dict[str, Any] | None:
+        results = [g[key] for g in groups.values() if g[key] is not None]
+        return aggregate(results) if results else None
+
+    return {
+        "excluded_rerankers": stubbed,
+        "cells": len(kept_ids),
+        "summary": summary("result"),
+        "recommended_summary": summary("recommended_result"),
+        "default_summary": summary("default_result"),
+        "groups": groups,
+    }
+
+
 def _slim(cell: Mapping[str, Any]) -> dict[str, Any]:
     metrics = cell["metrics"]
     return {
@@ -305,7 +389,7 @@ async def run_calibration(
     progress: Progress | None = None,
 ) -> dict[str, Any]:
     """The calibration `results.json` document."""
-    cfg = settings or offline_settings()
+    cfg = settings or offline_settings(spec.embedding_models[0])
     embedding_cache = cache or EmbeddingCache()
     names = sorted({d.group for d in docs})
     if spec.groups is not None:
@@ -380,10 +464,11 @@ async def run_calibration(
             default_results.append(entry["default_result"])
         groups.append(entry)
 
-    return {
+    document = {
         "schema_version": 1,
         "kind": "calibration",
         "metric": report.MRR_KEY,
+        "rules_revision": RULES_REVISION,
         "environment": {
             k: environment[k]
             for k in (
@@ -408,6 +493,8 @@ async def run_calibration(
         "recommended_summary": aggregate(exact_results) if exact_results else None,
         "groups": groups,
     }
+    document["headline"] = headline_view(document)
+    return document
 
 
 def render_calibration(document: Mapping[str, Any]) -> str:
@@ -419,6 +506,12 @@ def render_calibration(document: Mapping[str, Any]) -> str:
         f"- Commit {env['git_sha']}, generated {env['generated_at']}.",
         f"- Embeddings {env['embedding_providers']}, LLM {env['llm_provider']}; labels "
         f"{env['label_source']}.",
+        "",
+        "## Headline (without the stubbed LLM reranker)",
+        "",
+        *report.headline_tables(document),
+        "",
+        "## Full grid",
         "",
         *report.calibration_tables(document),
         "",
@@ -521,7 +614,7 @@ async def run_ab(
         spec,
         docs,
         items,
-        settings=settings or offline_settings(),
+        settings=settings or offline_settings(spec.embedding_models[0]),
         llm=FakeLLM(),
         cache=cache,
         progress=progress,

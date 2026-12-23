@@ -270,11 +270,12 @@ def recommend(
     why = why_not_mod.build(vocab, inputs, results)
     measured = None
     if signals is not None:
+        config = primaries_of(results)
         measured = conf.measured_prior(
-            conf.calibration_path(vocab.settings.bench_results_dir),
+            conf.calibration_path(vocab.settings.bench_results_dir, config["embedding"]),
             signals=signals,
             doc_type=doc_type,
-            config=primaries_of(results),
+            config=config,
         )
     return Recommendation(
         inputs=inputs,

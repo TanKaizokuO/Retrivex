@@ -105,23 +105,50 @@ def _resolve_output(path: Path) -> Path:
     return root / path if (root / path).parent.is_dir() else path
 
 
+def _check_embedder(embedder: str) -> None:
+    """Only the offline hash or a local model that can run here: never a hosted one."""
+    from retrivex.providers.embeddings import catalogue
+
+    spec = catalogue.find_spec(embedder)
+    if spec is None or spec.provider not in ("retrivex", "local"):
+        raise SweepError(f"--embedder must be a hash or local model, not '{embedder[:60]}'")
+    if spec.provider == "local" and not catalogue.sentence_transformers_installed():
+        raise SweepError(f"'{embedder}' needs the `local` extra (uv sync --extra local)")
+
+
+def _load_results(root: Path) -> list[dict[str, Any]]:
+    """Every calibration and A/B result directory under `root`."""
+    import json
+
+    from retrivex.bench import report
+
+    paths = [
+        p
+        for pattern in ("calibration*", "contextual_ab*")
+        for p in root.glob(f"{pattern}/{report.RESULTS_JSON}")
+    ]
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(paths)]
+
+
 def _p22_run(
     kind: str,
+    embedder: str | None,
     sweep: Path,
-    out: Path,
+    out: Path | None,
     corpus: Path,
     golden: Path,
     cache_dir: Path | None,
     report_path: Path,
     quiet: bool,
 ) -> dict[str, Any]:
-    """Run `calibrate` or `ab` offline, write its results and regenerate the benchmark report."""
+    """Run `calibrate` or `ab`, write its results and regenerate the benchmark report."""
     import json
 
     from retrivex.bench import calibrate, report
     from retrivex.bench.config import load_sweep
     from retrivex.bench.golden import GoldenError, load_corpus, load_golden
     from retrivex.bench.sweep import EmbeddingCache, SweepProgress, prepare_items
+    from retrivex.recommend import confidence
 
     def progress(p: SweepProgress) -> None:
         if not quiet:
@@ -133,6 +160,17 @@ def _p22_run(
             if not path.exists():
                 raise SweepError(f"{label} not found: {path}")
         spec = load_sweep(sweep_path)
+        if embedder is not None:
+            _check_embedder(embedder)
+            spec = spec.model_copy(update={"embedding_models": [embedder]})
+        if out is None:
+            model = spec.embedding_models[0]
+            out = Path("bench/results") / (
+                confidence.calibration_dir_name(model)
+                if kind == "calibration"
+                else kind + confidence.embedder_suffix(model)
+            )
+            out = _resolve_output(out)
         docs = load_corpus(corpus_dir)
         items = load_golden(golden_path)
         prepare_items(spec, docs, items)  # fail on a bad golden set before any work
@@ -162,20 +200,17 @@ def _p22_run(
         )
         (out / report.RESULTS_MD).write_text(markdown, encoding="utf-8")
 
-        # The other half of the report is the sibling result directory, if it has been run.
-        documents: dict[str, Any] = {kind: document}
-        other = "contextual_ab" if kind == "calibration" else "calibration"
-        other_path = out.parent / other / report.RESULTS_JSON
-        if other_path.is_file():
-            documents[other] = json.loads(other_path.read_text(encoding="utf-8"))
+        # The report covers every result directory beside this one.
+        results = _load_results(out.parent)
+        calibrations = [
+            d | {"headline": calibrate.headline_view(d)}
+            for d in results
+            if d["kind"] == "calibration"
+        ]
+        abs_ = [d for d in results if d["kind"] == "contextual_ab"]
         target = _resolve_output(report_path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(
-            report.render_benchmark_report(
-                documents.get("calibration"), documents.get("contextual_ab")
-            ),
-            encoding="utf-8",
-        )
+        target.write_text(report.render_benchmark_report(calibrations, abs_), encoding="utf-8")
     except (SweepError, GoldenError, OSError, ValueError, KeyError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -188,15 +223,25 @@ GoldenOption = Annotated[Path, typer.Option("--golden", help="Golden JSONL file.
 CacheOption = Annotated[
     Path | None, typer.Option("--cache-dir", help="Embedding cache (default: <out>/../.cache).")
 ]
+EmbedderOption = Annotated[
+    str | None,
+    typer.Option(
+        "--embedder",
+        help="Hash or local embedding model (default: the sweep's, the offline hash).",
+    ),
+]
+OutOption = Annotated[
+    Path | None,
+    typer.Option("--out", help="Output directory (default: named after the embedder)."),
+]
 ReportOption = Annotated[Path, typer.Option("--report", help="Benchmark report to regenerate.")]
 QuietOption = Annotated[bool, typer.Option("--quiet", help="No progress lines.")]
 
 
 @app.command("calibrate")
 def calibrate_command(
-    out: Annotated[Path, typer.Option("--out", help="Output directory.")] = Path(
-        "bench/results/calibration"
-    ),
+    out: OutOption = None,
+    embedder: EmbedderOption = None,
     sweep: Annotated[Path, typer.Option("--sweep", help="Sweep grid (JSON).")] = Path(
         "bench/sweeps/default.json"
     ),
@@ -206,20 +251,23 @@ def calibrate_command(
     report_path: ReportOption = DEFAULT_REPORT,
     quiet: QuietOption = False,
 ) -> None:
-    """Measure the rule recommendation of each corpus group against the sweep grid (offline)."""
-    document = _p22_run("calibration", sweep, out, corpus, golden, cache_dir, report_path, quiet)
-    s = document["summary"]
+    """Measure the rule recommendation of each corpus group against the sweep grid."""
+    document = _p22_run(
+        "calibration", embedder, sweep, out, corpus, golden, cache_dir, report_path, quiet
+    )
+    view = document["headline"]
+    s = view["recommended_summary"] or view["summary"]
     typer.echo(
-        f"recommender picked the best config in {s['top1']}/{s['groups']} groups, top-3 in "
-        f"{s['top3']}/{s['groups']}, mean regret {s['mean_regret']:.3f}"
+        f"headline (no stub reranker): best config in {s['top1']}/{s['groups']} groups, top-3 in "
+        f"{s['top3']}/{s['groups']}, mean regret {s['mean_regret']:.3f} (random "
+        f"{s['mean_regret_of_grid']:.3f})"
     )
 
 
 @app.command("ab")
 def ab_command(
-    out: Annotated[Path, typer.Option("--out", help="Output directory.")] = Path(
-        "bench/results/contextual_ab"
-    ),
+    out: OutOption = None,
+    embedder: EmbedderOption = None,
     sweep: Annotated[Path, typer.Option("--sweep", help="A/B sweep (JSON).")] = Path(
         "bench/sweeps/contextual_ab.json"
     ),
@@ -229,5 +277,5 @@ def ab_command(
     report_path: ReportOption = DEFAULT_REPORT,
     quiet: QuietOption = False,
 ) -> None:
-    """Contextual against plain recursive chunking on failure rate@20 (offline)."""
-    _p22_run("contextual_ab", sweep, out, corpus, golden, cache_dir, report_path, quiet)
+    """Contextual against plain recursive chunking on failure rate@20."""
+    _p22_run("contextual_ab", embedder, sweep, out, corpus, golden, cache_dir, report_path, quiet)

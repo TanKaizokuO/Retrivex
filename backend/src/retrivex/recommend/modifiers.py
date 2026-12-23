@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+# Bumped when a rule changes what gets recommended; calibration results record it.
+RULES_REVISION = 1
 REPETITION_THRESHOLD = 0.3
 DENSITY_THRESHOLD = 2000
 SHORT_DOCUMENT_WORDS = 500

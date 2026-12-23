@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import platform
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -272,13 +272,15 @@ def write_report(document: dict[str, Any], out_dir: Path) -> tuple[Path, Path]:
     return json_path, md_path
 
 
-# -- calibration, contextual A/B and docs/benchmark-report.md (P22) -------------------------------
+# -- calibration, contextual A/B and docs/benchmark-report.md (P22, P22b) -------------------------
 
 ANTHROPIC_URL = "https://www.anthropic.com/engineering/contextual-retrieval"
 # Fewer missed items than this in every baseline arm and an A/B difference is noise.
 MIN_MISSED_ITEMS = 5
 # A mean regret this close to a random cell's (in MRR@10) is not told apart from it.
 CHANCE_MARGIN = 0.01
+# What the short-document modifier did at each `rules_revision` (results without one are 1).
+RULE_LABELS = {1: "original", 2: "corrected"}
 
 
 def _recommended(primaries: Mapping[str, Any]) -> str:
@@ -389,8 +391,8 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
         "",
         "### The recommendation run exactly as recommended",
         "",
-        "Ranked among the grid cells plus itself. This is what the recommend API reports as "
-        "`measured`.",
+        "Ranked among the grid cells plus itself. (`measured` in the recommend API ranks it "
+        "without the stubbed cells, as the headline does.)",
         "",
         "| group | configuration | MRR@10 | best MRR@10 | regret | rank |",
         "|---|---|---|---|---|---|",
@@ -506,6 +508,12 @@ def ab_tables(document: Mapping[str, Any]) -> list[str]:
         return "not run"
 
     sources = ", ".join(f"{k}: {v}" for k, v in comparison["context_sources"].items())
+    model, provider = next(iter(env["embedding_providers"].items()))
+    embedder = (
+        "a hash, not a semantic model"
+        if provider == "retrivex"
+        else f"`{model}`, run on this machine"
+    )
     lines += [
         "",
         "### Next to Anthropic's published reductions",
@@ -517,26 +525,225 @@ def ab_tables(document: Mapping[str, Any]) -> list[str]:
         "",
         f"This is context, not a replication ([source]({ANTHROPIC_URL})). The offline context is "
         "deterministic (document title, heading path and the section's first sentence), not "
-        f"written by an LLM (chunk context sources: {sources}). The embedder is a hash, not a "
-        "semantic model. The reranker is BM25 and scores the chunk text **without** its context. "
+        f"written by an LLM (chunk context sources: {sources}). The embedder is {embedder}. "
+        "The reranker is BM25 and scores the chunk text **without** its context. "
         f"It receives {spec['candidates']} candidates, not 150.",
     ]
     return lines
 
 
-def _caveats(calibration: Mapping[str, Any] | None, ab: Mapping[str, Any] | None) -> list[str]:
+def _embedder(document: Mapping[str, Any]) -> tuple[str, str]:
+    """(model, provider) of a result document."""
+    model, provider = next(iter(document["environment"]["embedding_providers"].items()))
+    return str(model), str(provider)
+
+
+def _revision(document: Mapping[str, Any]) -> int:
+    return int(document.get("rules_revision", 1))
+
+
+def _current(documents: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The latest document per (embedder, rules revision): real embedders first, then the newest
+    rules."""
+    latest: dict[tuple[str, int], Mapping[str, Any]] = {}
+    for d in sorted(documents, key=lambda d: d["environment"]["generated_at"]):
+        latest[(_embedder(d)[0], _revision(d))] = d
+    return sorted(
+        latest.values(),
+        key=lambda d: (_embedder(d)[1] == "retrivex", _embedder(d)[0], -_revision(d)),
+    )
+
+
+def _against(regret: float, other: float) -> str:
+    if abs(regret - other) <= CHANCE_MARGIN:
+        return "is no different from"
+    return "beats" if regret < other else "does worse than"
+
+
+def _headline_rows(view: Mapping[str, Any], prefix: str = "") -> list[str]:
+    """One row per choice over the headline grid; `prefix` is the leading table cells."""
+    rows: list[str] = []
+    for name, key in (
+        ("Recommender, exactly as recommended", "recommended_summary"),
+        ("Recommender, nearest grid cell", "summary"),
+        ("Fixed default: recursive 512/50, hybrid, no reranker", "default_summary"),
+    ):
+        x = view[key]
+        if x:
+            n = x["groups"]
+            rows.append(
+                f"{prefix}| {name} | {x['top1']}/{n} | {x['top3']}/{n} | "
+                f"{x['mean_regret']:.3f} | {x['max_regret']:.3f} |"
+            )
+    x = view["summary"]
+    n = x["groups"]
+    rows.append(
+        f"{prefix}| Random grid cell (expected) | {x['expected_top1_by_chance']:.2f}/{n} | "
+        f"{x['expected_top3_by_chance']:.2f}/{n} | {x['mean_regret_of_grid']:.3f} | n/a |"
+    )
+    return rows
+
+
+def _at(result: Mapping[str, Any] | None) -> str:
+    if result is None:
+        return "not measured"
+    return f"{result['mrr']:.3f} ({result['rank']}/{result['cells']})"
+
+
+def _group_rows(document: Mapping[str, Any]) -> list[str]:
+    view = document["headline"]
     lines = [
-        "## Read this first",
+        "| group | recommended (chunking, retriever, reranker) | exact: MRR@10 (rank) "
+        "| nearest cell: MRR@10 (rank) | fixed default: MRR@10 (rank) | best MRR@10 "
+        "| cells at best |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for g in document["groups"]:
+        h = view["groups"][g["group"]]
+        lines.append(
+            f"| {g['group']} | {_recommended(g['recommendation']['primaries'])} | "
+            f"{_at(h['recommended_result'])} | {_at(h['result'])} | {_at(h['default_result'])} | "
+            f"{h['result']['best_mrr']:.3f} | {h['result']['best_count']} |"
+        )
+    return lines
+
+
+def headline_tables(document: Mapping[str, Any]) -> list[str]:
+    """The summary and per-group tables of one run over the headline grid."""
+    view = document["headline"]
+    left_out = ", ".join(f"`{r}`" for r in view["excluded_rerankers"]) or "no"
+    lines = [
+        f"{view['cells']} cells per group ({left_out} reranker cells left out).",
         "",
-        "- **Hash embedder** (`retrivex-hash-384`): token hashing, not a semantic model. It "
-        "favours lexical overlap, so these numbers say little about real embedding models.",
-        "- **Fake LLM**: an offline stub stands in wherever a model would run, including the "
-        "`llm_pointwise` reranker. No real model was called.",
+        "| choice | best (ties count) | top-3 | mean regret | max regret |",
+        "|---|---|---|---|---|",
+        *_headline_rows(view),
+        "",
+        *_group_rows(document),
+    ]
+    best = [
+        f"- **{name}**: {'; '.join(_short_cell(x) for x in h['result']['best_labels'])}"
+        for name, h in view["groups"].items()
+    ]
+    return [*lines, "", "Best cells (up to three of the tied ones):", "", *best]
+
+
+def _verdict(document: Mapping[str, Any]) -> str:
+    view, model = document["headline"], _embedder(document)[0]
+    grid, default = view["summary"], view["default_summary"]
+    main = view["recommended_summary"] or grid
+    how = "run exactly as recommended" if view["recommended_summary"] else "as the nearest cell"
+    chance = grid["mean_regret_of_grid"]
+    text = (
+        f"**With `{model}` embeddings and the {RULE_LABELS[_revision(document)]} rules, the "
+        f"recommender {how} {_against(main['mean_regret'], chance)} a random grid cell"
+    )
+    numbers = f"recommender {main['mean_regret']:.3f}, random {chance:.3f}"
+    if default:
+        text += f" and {_against(main['mean_regret'], default['mean_regret'])} the fixed default"
+        numbers += f", fixed default {default['mean_regret']:.3f}"
+    n = main["groups"]
+    text += (
+        f".** Mean regret in MRR@10: {numbers}. It picks the best config in {main['top1']}/{n} "
+        f"groups (chance {main['expected_top1_by_chance']:.2f}) and a top-3 config in "
+        f"{main['top3']}/{n} (chance {main['expected_top3_by_chance']:.2f})."
+    )
+    if view["recommended_summary"]:
+        nearest = grid["mean_regret"]
+        text += (
+            f" The grid cell nearest to each recommendation (mean regret {nearest:.3f}) "
+            f"{_against(nearest, chance)} a random cell"
+        )
+        if default:
+            text += f" and {_against(nearest, default['mean_regret'])} the fixed default"
+        text += "."
+    return text + (
+        f" A difference of {CHANCE_MARGIN} or less counts as no difference. With {n} groups and no "
+        "significance test, this describes these numbers and nothing wider."
+    )
+
+
+def _summary_of_runs(documents: Sequence[Mapping[str, Any]]) -> list[str]:
+    lines = [
+        "| embedder | rules | choice | best (ties count) | top-3 | mean regret | max regret |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for d in documents:
+        prefix = f"| `{_embedder(d)[0]}` | {RULE_LABELS[_revision(d)]} "
+        lines += _headline_rows(d["headline"], prefix)
+    return lines
+
+
+def _before_and_after(documents: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Recommendation and exact result per group, at the first and the latest rules revision."""
+    by_model: dict[str, list[Mapping[str, Any]]] = {}
+    for d in documents:
+        by_model.setdefault(_embedder(d)[0], []).append(d)
+    rows: list[str] = []
+    for model, runs in by_model.items():
+        ordered = sorted(runs, key=_revision)
+        if len(ordered) < 2:
+            continue
+        before, after = ordered[0], ordered[-1]
+        old = {g["group"]: g for g in before["groups"]}
+        for g in after["groups"]:
+            name = g["group"]
+            was = old[name]["recommendation"]["primaries"]
+            now = g["recommendation"]["primaries"]
+            rows.append(
+                f"| `{model}` | {name} | {_recommended(was)} | "
+                f"{_recommended(now) if now != was else 'unchanged'} | "
+                f"{_at(before['headline']['groups'][name]['recommended_result'])} | "
+                f"{_at(after['headline']['groups'][name]['recommended_result'])} |"
+            )
+    if not rows:
+        return []
+    return [
+        "",
+        "## The short-document modifier: before and after",
+        "",
+        "F-SUG-04 takes 200 characters off the chunk size when the text holds under 500 words. "
+        "Corrected: a `code_aware` choice is no longer made smaller, because the chunker then "
+        "splits definitions, the same harm that already protects it from a change of method. The "
+        "input is still the word total of the whole corpus. The reasoning is in "
+        "`docs/build-log.md` (P22b), written before these runs. The correction was prompted by the "
+        'P22 result for the code group on this same corpus, so "after" is not an independent '
+        "test of it.",
+        "",
+        "| embedder | group | recommended before | recommended after | exact before: MRR@10 (rank) "
+        "| exact after: MRR@10 (rank) |",
+        "|---|---|---|---|---|---|",
+        *rows,
+    ]
+
+
+def _caveats(
+    calibrations: Sequence[Mapping[str, Any]], abs_: Sequence[Mapping[str, Any]]
+) -> list[str]:
+    lines = ["## Read this first", ""]
+    providers = {_embedder(d) for d in [*calibrations, *abs_]}
+    for model, provider in sorted(providers, key=lambda m: m[1] == "retrivex"):
+        if provider == "retrivex":
+            lines.append(
+                f"- **Hash embedder** (`{model}`): token hashing, not a semantic model. It favours "
+                "lexical overlap, so its numbers say little about real embedding models."
+            )
+        else:
+            lines.append(
+                f"- **Real embedder** (`{model}`): a small local model, run on a CPU, with the "
+                "query instruction of its model card. One model; others may rank cells differently."
+            )
+    lines += [
+        "- **Fake LLM**: an offline stub stands in wherever a language model would run. No real "
+        "LLM was called, so cells reranked by `llm_pointwise` are left out of the headline.",
+        "- **No cross-encoder** was run, and the recommender was told none is available, so it "
+        "recommends `flashrank` (BM25). With the `local` extra installed the product recommends a "
+        "cross-encoder instead, which these runs do not measure.",
         "- **Labels are agent-curated**, not human: the corpus and the golden questions were "
         "written by coding agents for this project, with verbatim evidence quotes.",
     ]
-    if calibration:
-        groups = calibration["groups"]
+    if calibrations:
+        groups = calibrations[0]["groups"]
         sizes = ", ".join(
             f"{g['group']} {g['golden_counts']['answerable']} questions / "
             f"{len(g['documents'])} documents / {g['chars']:,} characters"
@@ -544,58 +751,104 @@ def _caveats(calibration: Mapping[str, Any] | None, ab: Mapping[str, Any] | None
         )
         lines.append(
             f"- **Small corpus and groups**: {sizes}. One question moves a group's MRR by several "
-            "hundredths, and many cells tie."
+            "hundredths, and many cells tie. Rank is 1 + the number of cells with a strictly "
+            "higher MRR@10, so tied cells share the better rank."
         )
-    elif ab:
-        env = ab["environment"]
+    elif abs_:
+        env = abs_[0]["environment"]
         lines.append(
             f"- **Small corpus**: {len(env['documents'])} documents, {env['corpus_chars']:,} "
             "characters."
         )
     lines.append(
-        "- **In-sample**: the `measured` block the recommend API attaches comes from this same "
-        "corpus. It restates these results; it is not independent validation."
+        "- **In-sample**: the rules and these results share one corpus, and the `measured` block "
+        "the recommend API attaches comes from it. This is not independent validation."
     )
     return lines
 
 
 def render_benchmark_report(
-    calibration: Mapping[str, Any] | None, ab: Mapping[str, Any] | None
+    calibrations: Sequence[Mapping[str, Any]], abs_: Sequence[Mapping[str, Any]]
 ) -> str:
-    """`docs/benchmark-report.md`, built only from the two result documents."""
+    """`docs/benchmark-report.md`, built only from result documents (calibrations carry their
+    `headline`, see `calibrate.headline_view`). A real embedder leads."""
+    runs, ab_runs = _current(calibrations), _current(abs_)
     lines = [
         "# Retrivex benchmark report",
         "",
-        "Generated from `bench/results/{calibration,contextual_ab}/results.json` by "
+        "Generated from `bench/results/{calibration*,contextual_ab*}/results.json` by "
         "`retrivex bench calibrate` and `retrivex bench ab`. Do not edit by hand.",
         "",
-        *_caveats(calibration, ab),
-        "",
-        "## Recommender calibration",
-        "",
     ]
-    if calibration:
-        env = calibration["environment"]
+    if runs:
+        main = runs[0]
+        lines += [
+            "## Result",
+            "",
+            _verdict(main),
+            "",
+            "Every calibration run over the headline grid (the grid without the stubbed LLM "
+            f'reranker: {main["headline"]["cells"]} cells per group). Rules "original" and '
+            '"corrected" differ only in the short-document modifier.',
+            "",
+            *_summary_of_runs(runs),
+            "",
+        ]
+    lines += [*_caveats(runs, ab_runs), "", "## Recommender calibration", ""]
+    if not runs:
+        lines.append("No calibration results file was found: run `retrivex bench calibrate`.")
+    else:
+        newest = {}
+        for d in sorted(runs, key=_revision):
+            newest[_embedder(d)[0]] = d
+        current = [d for d in runs if newest[_embedder(d)[0]] is d]
         lines += [
             "For each group: analyse its documents as a project would be, take the rule engine's "
-            f"recommendation (priority {calibration['priority']}, budget {calibration['budget']}), "
-            "run the whole sweep grid on those documents and that group's questions, and see where "
-            f"the recommendation lands. Commit {env['git_sha']}, {env['generated_at']}.",
-            "",
-            *calibration_tables(calibration),
+            f"recommendation (priority {runs[0]['priority']}, budget {runs[0]['budget']}), run the "
+            "whole sweep grid on those documents and that group's questions, and see where the "
+            "recommendation lands, both as the nearest grid cell and run exactly as recommended.",
         ]
-    else:
-        lines.append("No calibration results file was found: run `retrivex bench calibrate`.")
-    lines += ["", "## Contextual chunking A/B", ""]
-    if ab:
-        env = ab["environment"]
+        for d in current:
+            env = d["environment"]
+            lines += [
+                "",
+                f"### By group: `{_embedder(d)[0]}`, {RULE_LABELS[_revision(d)]} rules",
+                "",
+                f"Commit {env['git_sha']}, {env['generated_at']}.",
+                "",
+                *_group_rows(d),
+            ]
+        lines += _before_and_after(runs)
         lines += [
-            "Recursive 512/50 against the same chunks with a context prefix, over the whole "
-            f"corpus. Commit {env['git_sha']}, {env['generated_at']}.",
             "",
-            *ab_tables(ab),
+            "## Secondary: the full grid, stubbed reranker included",
+            "",
+            "The `llm_pointwise` cells score with a stub, not a model. They are shown so the "
+            "headline's exclusion can be checked.",
         ]
-    else:
+        for d in current:
+            lines += [
+                "",
+                f"### Full grid: `{_embedder(d)[0]}`, {RULE_LABELS[_revision(d)]} rules",
+                "",
+                *calibration_tables(d),
+            ]
+    lines += ["", "## Contextual chunking A/B", ""]
+    if not ab_runs:
         lines.append("No A/B results file was found: run `retrivex bench ab`.")
+    else:
+        lines.append(
+            "Recursive 512/50 against the same chunks with a context prefix, over the whole corpus."
+        )
+        for d in ab_runs:
+            env = d["environment"]
+            lines += [
+                "",
+                f"### A/B with `{_embedder(d)[0]}`",
+                "",
+                f"Commit {env['git_sha']}, {env['generated_at']}.",
+                "",
+                *[line.replace("### ", "#### ") for line in ab_tables(d)],
+            ]
     lines.append("")
     return "\n".join(lines)
