@@ -18,6 +18,7 @@ from retrivex.bench.sweep import SweepRun, item_metrics, prepare_items, run_swee
 from retrivex.chunking.base import ChunkConfig
 from retrivex.evaluation import runner
 from retrivex.evaluation.metrics import is_supported
+from retrivex.evaluation.top1 import raw_top1
 from retrivex.providers.embeddings.hash import HashEmbedder
 from retrivex.providers.llm.fake import FakeLLM
 from retrivex.rerank import registry as rerank_registry
@@ -255,6 +256,17 @@ def test_evaluation_records_the_raw_top1() -> None:
 
 
 # -- nDCG's ideal and window strategies -----------------------------------------------------------
+
+
+def test_top1_is_the_first_results_score_not_the_best_in_the_list() -> None:
+    def hit(i: int, **scores: float) -> RetrievedChunk:
+        return RetrievedChunk(uuid.UUID(int=i), uuid.UUID(int=1), "x", 0, 1, {}, 1.0, scores)
+
+    # A hybrid ranking puts a strong keyword match first; a later result has the higher cosine.
+    ranking = [hit(1, vector=0.21, keyword=4.0), hit(2, vector=0.63)]
+    assert raw_top1(ranking) == (0.21, "cosine")
+    # A first result the vector leg did not find has no cosine: no figure, not another scale.
+    assert raw_top1([hit(1, keyword=4.0), hit(2, vector=0.63)]) == (None, None)
 
 
 def test_ndcg_is_never_zero_with_a_hit() -> None:
