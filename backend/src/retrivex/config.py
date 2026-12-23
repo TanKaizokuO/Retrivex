@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = Field(default=100, gt=0)
     zip_max_total_mb: int = Field(default=500, gt=0)
     zip_max_entries: int = Field(default=1000, gt=0)
+    max_json_body_mb: int = Field(default=8, gt=0)  # every route that is not an upload
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
     rate_limit_per_minute: int = Field(default=100, gt=0)
     allow_registration: bool = True

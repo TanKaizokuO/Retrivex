@@ -27,6 +27,7 @@ from retrivex.api import (
     suggest,
 )
 from retrivex.auth import routes as auth_routes
+from retrivex.body_limit import BodyLimitMiddleware
 from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker
 from retrivex.errors import install_error_handlers, unhandled_error_response
@@ -78,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.rate_limiter = SlidingWindowLimiter(settings.rate_limit_per_minute)
 
     install_error_handlers(app)
+    app.add_middleware(BodyLimitMiddleware)  # added first so that it is innermost
     app.add_middleware(RequestLoggingMiddleware, on_unhandled=unhandled_error_response)
     # Added last so that it is outermost: CORS headers also reach error responses.
     app.add_middleware(

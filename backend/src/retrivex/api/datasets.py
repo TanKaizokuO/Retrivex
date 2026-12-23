@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
 from retrivex.bench.golden import GoldenError, parse_jsonl
+from retrivex.body_limit import DATASET_IMPORT_MAX_BYTES as MAX_IMPORT_BYTES
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.project import Project
 from retrivex.errors import AppError, ErrorCode
@@ -30,8 +31,6 @@ from retrivex.schemas.jobs import JobAccepted
 from retrivex.services import dataset_service, sample_queries
 
 router = APIRouter(tags=["datasets"], dependencies=[Depends(current_user)])
-
-MAX_IMPORT_BYTES = 10 * 1024 * 1024
 
 
 def _out(dataset: TestDataset) -> DatasetOut:

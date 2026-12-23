@@ -30,9 +30,7 @@ def _unauthenticated(message: str = "Authentication required") -> AppError:
     )
 
 
-async def current_user(
-    request: Request, session: Annotated[AsyncSession, Depends(get_session)]
-) -> User:
+async def authenticate(request: Request, session: AsyncSession) -> User:
     """The signed-in user, or 401. Role and existence come from the database, not the token."""
     token = _extract_token(request)
     if token is None:
@@ -50,6 +48,13 @@ async def current_user(
     if user is None:
         raise _unauthenticated("Invalid authentication token")
     return user
+
+
+async def current_user(
+    request: Request, session: Annotated[AsyncSession, Depends(get_session)]
+) -> User:
+    """`authenticate` as a dependency."""
+    return await authenticate(request, session)
 
 
 async def require_admin(user: Annotated[User, Depends(current_user)]) -> User:

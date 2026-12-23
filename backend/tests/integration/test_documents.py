@@ -393,3 +393,29 @@ async def test_docx_upload_is_typed_and_stored(
     pid, h = project_id
     resp = await upload(client, h, "Guide.DOCX", DOCX, project=pid)
     assert resp.status_code == 201 and resp.json()["file_type"] == "docx"
+
+
+async def test_a_signed_in_upload_over_the_body_cap_is_413_and_stores_nothing(
+    client: httpx.AsyncClient, project_id: tuple[str, dict[str, str]], upload_root: Path
+) -> None:
+    # covers: F-DOC-01
+    pid, h = project_id
+    sent = 0
+
+    async def body() -> AsyncIterator[bytes]:  # chunked: there is no Content-Length
+        nonlocal sent
+        yield b'--b\r\nContent-Disposition: form-data; name="file"; filename="big.bin"\r\n\r\n'
+        for _ in range(64):  # 16 MB against a cap of 2 MB
+            sent += 1
+            yield b"x" * (256 * 1024)
+        yield b"\r\n--b--\r\n"
+
+    resp = await client.post(
+        f"{P}/{pid}/documents",
+        content=body(),
+        headers={**h, "Content-Type": "multipart/form-data; boundary=b"},
+    )
+    assert resp.status_code == 413
+    assert resp.json()["error"]["details"]["reason"] == "request_too_large"
+    assert sent < 10
+    assert stored_files(upload_root) == []
