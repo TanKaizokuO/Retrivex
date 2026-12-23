@@ -119,7 +119,11 @@ async def test_ai_analyze_completes_with_the_fallback_when_the_model_replies_bad
     worker: Worker,
 ) -> None:
     worker.settings = worker.settings.model_copy(
-        update={"llm_provider": "openai_compat", "llm_base_url": "http://llm.test/v1"}
+        update={
+            "llm_provider": "openai_compat",
+            "llm_base_url": "http://llm.test/v1",
+            "allowed_llm_models": ["m"],  # the request names it, so the server must offer it
+        }
     )
     respx.post("http://llm.test/v1/chat/completions").respond(
         json={"model": "m", "choices": [{"message": {"content": "not json"}}]}
