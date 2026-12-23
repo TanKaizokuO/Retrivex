@@ -1,6 +1,6 @@
 """Bounds on what one request can cost: matching time, output size and chunk size (review A1).
 
-covers: F-CHK-01, F-CHK-03, F-CHK-07, F-CHK-09
+covers: F-CHK-01, F-CHK-03, F-CHK-07, F-CHK-08, F-CHK-09
 """
 
 import time
@@ -110,3 +110,14 @@ def test_stored_config_that_breaks_a_rule_is_a_validation_error(
     assert caught.value.code is ErrorCode.VALIDATION_ERROR
     assert caught.value.status_code == 422
     assert reason in caught.value.message and "stored chunking settings" in caught.value.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["class a" + " " * LONG + "x", "function" + " " * LONG + "x", "class " + "a" * 2 * LONG],
+    ids=["python-class", "js-function", "js-class"],
+)
+def test_long_definition_like_line_is_matched_in_linear_time(line: str) -> None:
+    start = time.perf_counter()
+    assert chunk_text(line, ChunkConfig(method="code_aware"))
+    assert time.perf_counter() - start < 1.0

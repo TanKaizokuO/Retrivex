@@ -18,13 +18,15 @@ from retrivex.chunking.headings import FencedBlock, find_fenced_blocks
 from retrivex.chunking.recursive import chunk_region, split_region
 from retrivex.chunking.text_utils import Span, paragraph_spans, trim_lines
 
+# No two `[ \t]*` (or `\w+` and `[^\n]*`) may touch: a failing line would be retried at every split
+# between them, which is quadratic on a long run.
 _PY_DEF = re.compile(r"^(?:async[ \t]+)?def[ \t]+\w+[ \t]*\(")
-_PY_CLASS = re.compile(r"^class[ \t]+\w+[ \t]*(?:\([^\n]*\))?[ \t]*:")
+_PY_CLASS = re.compile(r"^class[ \t]+\w+[ \t]*(?:\([^\n]*\)[ \t]*)?:")
 _JS_FUNCTION = re.compile(
-    r"^(?:export[ \t]+)?(?:default[ \t]+)?(?:async[ \t]+)?function\b\*?[ \t]*\w*[ \t]*\("
+    r"^(?:export[ \t]+)?(?:default[ \t]+)?(?:async[ \t]+)?function\b\*?[ \t]*(?:\w+[ \t]*)?\("
 )
 _JS_CLASS = re.compile(
-    r"^(?:export[ \t]+)?(?:default[ \t]+)?(?:abstract[ \t]+)?class[ \t]+\w+[^\n]*\{"
+    r"^(?:export[ \t]+)?(?:default[ \t]+)?(?:abstract[ \t]+)?class[ \t]+\w[^\n]*\{"
 )
 _JS_ARROW = re.compile(
     r"^(?:export[ \t]+)?(?:const|let|var)[ \t]+\w+[ \t]*=[ \t]*(?:async[ \t]*)?"
