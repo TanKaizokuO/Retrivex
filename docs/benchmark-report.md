@@ -155,6 +155,7 @@ Keyword search does not use the embedder. The largest MRR@10 difference (memory 
 - **In-sample**: the rules and these results share one corpus, and the `measured` block the recommend API attaches comes from it. This is not independent validation.
 - **The evidence-based rules were chosen on these numbers**: how they score here was known before they were written.
 - Corpus: corpus, questions: acme.jsonl.
+- **Held-out test**: the rules were also run once on documents nobody tuned on: [heldout-report.md](heldout-report.md).
 
 ## Chunk sizes, at fixed k and at equal characters
 
