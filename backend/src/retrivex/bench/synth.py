@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, RootModel
 from retrivex.bench.golden import (
     MIN_EVIDENCE_CHARS,
     GoldenItem,
+    count_quote,
     resolve_quote,
 )
 from retrivex.bench.prompts import build_synth_messages
@@ -181,14 +182,15 @@ def _to_item(cand: Candidate, group: str) -> GoldenItem:
 
 
 def _with_spans(item: GoldenItem, texts: Mapping[str, str]) -> GoldenItem | None:
-    """`item` with spans, or None when an evidence quote is not found in its document."""
+    """`item` with spans, or None when an evidence quote is not found exactly once in its
+    document (the benchmark refuses a repeated one)."""
     text = texts.get(item.doc or "")
     if text is None:
         return None
     spans = []
     for quote in item.evidence:
         span = resolve_quote(text, quote, doc=item.doc or "")
-        if span is None:
+        if span is None or count_quote(text, quote) > 1:
             return None
         spans.append(span)
     return item.model_copy(update={"spans": spans})

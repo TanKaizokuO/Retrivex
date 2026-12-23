@@ -583,3 +583,24 @@ Deviations and decisions:
 Follow-ups:
 - `decision_trees.json` is tied to the recommender rules by `test_every_tree_leaf_is_reachable_by_the_engine`: a rule change that stops naming a leaf or changes a default updates the trees in the same change (R4).
 - The `cascade` default stages and its example config still start with a lexical rerank; not measured as a pre-filter before a cross-encoder.
+
+## M1 — The benchmark measures what it says — PARTIAL (M1a done, M1b to do)
+
+### M1a: guards and failure accounting
+- Features: F-EVL-10, X-BEN-03, X-BEN-04, X-BEN-05 (review A5-1, A5-2, A5-4, A6-1 to A6-6). No published metric changes; nothing under `bench/results/` or `docs/benchmark-report.md` was touched.
+- Verdicts: all confirmed. None had altered a published number: all 80 golden items are used, no published cell had a failed query where the count was stored, and no quote repeats.
+- What changed: unknown documents, wrong groups, groups without a question and repeated quotes are errors; a cell with a failed query is `failed` and has no metrics; every mean is over the same complete groups, the others listed with their reason; failed cells are listed; results carry corpus and golden hashes, `in_sample` and `measurement_revision`; other inputs need `--out`, are refused beside results they do not match, and get no in-sample text.
+- Acceptance: `make check` (1329 backend unit tests, 2 frontend) and `make test-int` (343 passed) exit 0.
+- Control (hash, into `logs/m1a-control/`, not committed): `calibrate`, `run` and `ab` against the committed files: 376 cells and 8,635 numbers compared, largest difference 0.0; mean regrets 0.095 (exact), 0.108 (nearest), 0.162 (fixed default) and 0.134 (random) as published. Rendering the report from the committed results adds one line, the corpus and golden file names.
+- Existing tests changed: none. New: `tests/unit/test_bench_guards.py`.
+
+Deviations and decisions:
+1. `check_groups` has a `require_answerable` flag: `run` and `ab` skip the empty-group rule.
+2. The CLI adds the new `environment` keys after the run, so calibration's key whitelist is unchanged. `cells` gained `quality`, the headline view `ran` per group.
+3. Without `--report`, an output directory outside the report's globs writes no report, so `heldout_*` under `bench/results/` leaves the published one alone.
+4. `run_calibration` also resolves the whole golden set before the first sweep, so a bad document name or quote fails there too.
+5. The rerank diagnostic and the per-group chunk-size table also use only complete groups; the whole-corpus row also needs that group's whole-corpus grid to be complete.
+
+Follow-ups:
+- In the product, a benchmark over a dataset that names a document the project no longer has ready, or whose quote occurs twice, is now 400 `dataset_does_not_fit`. The dataset API does not report repeated quotes, so the first sign is at benchmark time.
+- The report still says the corpus and questions were written by coding agents for this project, whatever the corpus. HOLDOUT should check that line.

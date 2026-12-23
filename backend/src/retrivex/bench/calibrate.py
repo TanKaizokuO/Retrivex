@@ -16,6 +16,11 @@ The grid usually has no cell with exactly the recommended sizes, so each recomme
 exactly as recommended and ranked among the grid cells plus itself. That second result is what the
 recommend API reports as `measured`: it is the only one measured for that configuration.
 
+Failures: a cell with a failed query is a failed cell. Every mean (recommender, nearest cell,
+fixed default, random) is taken over the same groups: those in which every grid cell ran and the
+nearest, default and exact results exist. The others are listed under `incomplete`, and every
+failed cell under `failed_cells`.
+
 Ties: `rank` is 1 + the number of cells with a strictly higher MRR@10, so cells with equal MRR
 share a rank. `top1` / `top3` mean `rank <= 1` / `rank <= 3`; the number of tied cells and the
 share of the grid that would pass by chance are reported with them.
@@ -45,12 +50,13 @@ from retrivex.bench.config import (
     SweepSpec,
     chunker_label,
 )
-from retrivex.bench.golden import CorpusDoc, GoldenItem
+from retrivex.bench.golden import CorpusDoc, GoldenItem, check_groups
 from retrivex.bench.sweep import (
     BUDGET_HIT,
     BUDGET_MRR,
     EmbeddingCache,
     Progress,
+    prepare_items,
     run_sweep,
 )
 from retrivex.chunking.base import ChunkConfig
@@ -290,6 +296,40 @@ def rank_cell(
     }
 
 
+def _rank_if_ran(
+    configs: list[dict[str, Any]], config_id: str, metric: str = report.MRR_KEY
+) -> dict[str, Any] | None:
+    """`rank_cell`, or None when that cell did not run."""
+    if not any(c["id"] == config_id and c["status"] == "ok" for c in configs):
+        return None
+    return rank_cell(configs, config_id, metric)
+
+
+def _gap(
+    cells: Sequence[Mapping[str, Any]],
+    nearest_id: str,
+    default_id: str | None,
+    exact: Mapping[str, Any],
+    *,
+    stubbed_exact: bool = False,
+) -> str | None:
+    """Why a group cannot enter the means, or None when it is complete: every grid cell ran, and
+    so did the nearest, the default (when the grid has it) and the exact recommendation."""
+    status = {c["id"]: c["status"] for c in cells}
+    reasons: list[str] = []
+    if exact["status"] != "ok":
+        reasons.append(f"exact cell failed: {exact['error']}")
+    elif stubbed_exact:
+        reasons.append("exact recommendation scored by the stub LLM")
+    for name, config_id in (("nearest", nearest_id), ("default", default_id)):
+        if config_id is not None and status.get(config_id) != "ok":
+            reasons.append(f"{name} cell failed")
+    failed = sum(1 for s in status.values() if s != "ok")
+    if failed:
+        reasons.append(f"{failed} of {len(status)} grid cells failed")
+    return "; ".join(reasons) or None
+
+
 def aggregate(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """`results` are `rank_cell` records, one per group."""
     n = len(results)
@@ -350,25 +390,32 @@ def _headline(document: Mapping[str, Any], metric: str) -> dict[str, Any]:
     default_id = _default_cell(kept, offline_settings(kept.embedding_models[0]))
 
     groups: dict[str, dict[str, Any]] = {}
+    incomplete: list[dict[str, str]] = []
     for group in document["groups"]:
         cells = [c for c in group["cells"] if c["id"] in kept_ids]
         primaries = group["recommendation"]["primaries"]
         match = map_to_grid(primaries, kept)
         exact = group["recommended_cell"]
         reranking = primaries["reranking"]
-        real = exact["status"] == "ok" and not uses_fake_llm(
-            str(reranking["method"]), reranking.get("parameters", {})
-        )
+        stubbed_exact = uses_fake_llm(str(reranking["method"]), reranking.get("parameters", {}))
         extra = [] if exact["id"] in kept_ids else [exact]
         groups[group["group"]] = {
             "mapped": {"config_id": match.cell.config_id, "label": match.cell.label},
-            "result": rank_cell(cells, match.cell.config_id, metric),
-            "recommended_result": rank_cell(cells + extra, exact["id"], metric) if real else None,
-            "default_result": rank_cell(cells, default_id, metric) if default_id else None,
+            "ran": sum(1 for c in cells if c["status"] == "ok"),
+            "result": _rank_if_ran(cells, match.cell.config_id, metric),
+            "recommended_result": _rank_if_ran(cells + extra, exact["id"], metric)
+            if exact["status"] == "ok" and not stubbed_exact
+            else None,
+            "default_result": _rank_if_ran(cells, default_id, metric) if default_id else None,
         }
+        reason = _gap(cells, match.cell.config_id, default_id, exact, stubbed_exact=stubbed_exact)
+        if reason:
+            incomplete.append({"group": group["group"], "reason": reason})
+
+    left_out = {g["group"] for g in incomplete}
 
     def summary(key: str) -> dict[str, Any] | None:
-        results = [g[key] for g in groups.values() if g[key] is not None]
+        results = [g[key] for n, g in groups.items() if n not in left_out and g[key] is not None]
         return aggregate(results) if results else None
 
     return {
@@ -377,6 +424,7 @@ def _headline(document: Mapping[str, Any], metric: str) -> dict[str, Any]:
         "summary": summary("result"),
         "recommended_summary": summary("recommended_result"),
         "default_summary": summary("default_result"),
+        "incomplete": incomplete,
         "groups": groups,
     }
 
@@ -394,6 +442,7 @@ def _slim(cell: Mapping[str, Any]) -> dict[str, Any]:
             if k in metrics
         },
         "chunks": cell["chunks"].get("count"),
+        "quality": dict(cell["quality"]),
     }
 
 
@@ -409,6 +458,9 @@ async def run_calibration(
     progress: Progress | None = None,
 ) -> dict[str, Any]:
     """The calibration `results.json` document."""
+    # A golden set that does not fit the corpus fails here, not after some groups have run.
+    check_groups(docs, items, spec.groups)
+    prepare_items(spec.model_copy(update={"documents": None}), docs, items)
     cfg = settings or offline_settings(spec.embedding_models[0])
     embedding_cache = cache or EmbeddingCache()
     names = sorted({d.group for d in docs})
@@ -417,9 +469,12 @@ async def run_calibration(
     default_id = _default_cell(spec, cfg)
 
     groups: list[dict[str, Any]] = []
+    nearest_results: list[dict[str, Any]] = []
     default_results: list[dict[str, Any]] = []
     whole_results: list[dict[str, Any]] = []
     exact_results: list[dict[str, Any]] = []
+    incomplete: list[dict[str, str]] = []
+    failed_cells: list[dict[str, Any]] = []
     environment: dict[str, Any] = {}
     for group in names:
         members = [d for d in docs if d.group == group]
@@ -445,12 +500,19 @@ async def run_calibration(
         exact = (await sweep(single, [d.name for d in members], group))["configs"][0]
         in_grid = any(c["id"] == exact["id"] for c in own["configs"])
         exact_result = (
-            rank_cell(own["configs"] + ([] if in_grid else [exact]), exact["id"])
+            _rank_if_ran(own["configs"] + ([] if in_grid else [exact]), exact["id"])
             if exact["status"] == "ok"
             else None
         )
         environment = environment or whole["environment"]
-        result = rank_cell(own["configs"], match.cell.config_id)
+        result = _rank_if_ran(own["configs"], match.cell.config_id)
+        scopes = (("grid", own["configs"]), ("whole_corpus", whole["configs"]), ("exact", [exact]))
+        failed_cells += [
+            {"group": group, "scope": scope, "label": c["label"], "error": c["error"]}
+            for scope, cells in scopes
+            for c in cells
+            if c["status"] != "ok"
+        ]
         entry: dict[str, Any] = {
             "group": group,
             "documents": [d.name for d in members],
@@ -473,16 +535,27 @@ async def run_calibration(
             "result": result,
             "recommended_cell": {**_slim(exact), "in_grid": in_grid},
             "recommended_result": exact_result,
-            "whole_corpus_result": rank_cell(whole["configs"], match.cell.config_id),
+            "whole_corpus_result": _rank_if_ran(whole["configs"], match.cell.config_id),
             "cells": [_slim(c) for c in own["configs"]],
         }
-        whole_results.append(entry["whole_corpus_result"])
-        if exact_result is not None:
-            exact_results.append(exact_result)
         if default_id is not None:
-            entry["default_result"] = rank_cell(own["configs"], default_id)
-            default_results.append(entry["default_result"])
+            entry["default_result"] = _rank_if_ran(own["configs"], default_id)
         groups.append(entry)
+
+        reason = _gap(own["configs"], match.cell.config_id, default_id, exact)
+        if reason:
+            incomplete.append({"group": group, "reason": reason})
+            continue
+        for results, value in (
+            (default_results, entry.get("default_result")),
+            (exact_results, exact_result),
+        ):
+            if value is not None:
+                results.append(value)
+        nearest_results.append(entry["result"])
+        # The whole-corpus row has its own grid, which must be complete as well.
+        if all(c["status"] == "ok" for c in whole["configs"]):
+            whole_results.append(entry["whole_corpus_result"])
 
     document = {
         "schema_version": 1,
@@ -507,10 +580,12 @@ async def run_calibration(
         "priority": PRIORITY,
         "budget": BUDGET,
         "spec": spec.model_dump(mode="json"),
-        "summary": aggregate([g["result"] for g in groups]),
+        "summary": aggregate(nearest_results) if nearest_results else None,
         "default_summary": aggregate(default_results) if default_results else None,
-        "whole_corpus_summary": aggregate(whole_results),
+        "whole_corpus_summary": aggregate(whole_results) if whole_results else None,
         "recommended_summary": aggregate(exact_results) if exact_results else None,
+        "incomplete": incomplete,
+        "failed_cells": failed_cells,
         "groups": groups,
     }
     document["headline"] = headline_view(document)
@@ -526,6 +601,7 @@ def render_calibration(document: Mapping[str, Any]) -> str:
         f"- Commit {env['git_sha']}, generated {env['generated_at']}.",
         f"- Embeddings {env['embedding_providers']}, LLM {env['llm_provider']}; labels "
         f"{env['label_source']}.",
+        f"- Corpus: {env['corpus']}, questions: {env['golden']}.",
         "",
         "## Headline (without the stubbed LLM reranker)",
         "",

@@ -32,6 +32,10 @@ from retrivex.bench.sweep import (
 RESULTS_JSON = "results.json"
 RESULTS_MD = "results.md"
 MRR_KEY = f"mrr@{MRR_K}"
+# How a cell is measured. Results of different revisions are not compared or reported together;
+# a document without the key is revision 1.
+MEASUREMENT_REVISION = 1
+NO_VERDICT = "no verdict: no group could be measured completely"
 # Fields that change between identical runs (timings, clock, repository state).
 VOLATILE_CONFIG_KEYS = ("latency_ms",)
 VOLATILE_TOP_KEYS = ("environment",)
@@ -332,18 +336,57 @@ def _against_chance(regret: float, chance: float) -> str:
     return f"{'better' if regret < chance else 'worse'} than chance ({regret:.3f})"
 
 
-def calibration_tables(document: Mapping[str, Any]) -> list[str]:
-    """The headline and per-group tables of a calibration document."""
+def _missing(incomplete: Sequence[Mapping[str, str]], total: int) -> str:
+    """Which groups the means leave out, or "" when they cover all of them."""
+    if not incomplete:
+        return ""
+    names = "; ".join(f"{g['group']} ({g['reason']})" for g in incomplete)
+    return f"{total - len(incomplete)} of {total} groups; missing: {names}"
+
+
+def _failed_list(failed_cells: Sequence[Mapping[str, Any]]) -> list[str]:
+    if not failed_cells:
+        return []
+    rows = [
+        f"- **{c['group']}** ({c['scope']}) {_short_cell(c['label'])}: {c['error']}"
+        for c in failed_cells
+    ]
+    return ["", "Failed cells:", "", *rows]
+
+
+def _gaps(document: Mapping[str, Any], incomplete: Sequence[Mapping[str, str]]) -> list[str]:
+    """What goes under a table of means: the groups left out and the cells that failed."""
+    note = _missing(incomplete, len(document["groups"]))
+    return [*(["", f"{note}."] if note else []), *_failed_list(document.get("failed_cells", []))]
+
+
+def _complete(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The groups of a calibration document that its headline means cover."""
+    left_out = {g["group"] for g in document["headline"].get("incomplete", [])}
+    return [g for g in document["groups"] if g["group"] not in left_out]
+
+
+def _cells_ran(view: Mapping[str, Any]) -> str:
+    cells = view["cells"]
+    ran = {name: g.get("ran", cells) for name, g in view["groups"].items()}
+    if all(n == cells for n in ran.values()):
+        return f"{cells} cells per group"
+    counts = ", ".join(f"{name} {n}" for name, n in ran.items())
+    return f"Cells that ran, of {cells} per group: {counts}"
+
+
+def _full_grid_means(document: Mapping[str, Any], grids: str) -> list[str]:
+    """The verdict sentence and summary table of a full grid (at least one complete group)."""
     summary, groups = document["summary"], document["groups"]
     n = summary["groups"]
-    cells = groups[0]["result"]["cells"]
     exact = document.get("recommended_summary")
     inexact = sum(1 for g in groups if not g["mapped"]["exact"])
     headline = (
         f"**The recommender picked the best config in {summary['top1']}/{n} groups and a top-3 "
         f"config in {summary['top3']}/{n}. Mean regret: {summary['mean_regret']:.3f} MRR@10 "
         f"(largest {summary['max_regret']:.3f}).** These figures use the grid cell nearest to "
-        f"each recommendation; {inexact} of {n} recommendations had no exact cell in the grid."
+        f"each recommendation; {inexact} of {len(groups)} recommendations had no exact cell in "
+        "the grid."
     )
     if exact:
         headline += (
@@ -363,7 +406,7 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
         f"{' and '.join(against)}.**"
     )
     lines = [
-        headline + f" Each group has its own grid of {cells} cells.",
+        f"{headline} {grids}",
         "",
         "Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells share a "
         'rank; "best, untied" counts only groups where no other cell matches the recommended '
@@ -381,7 +424,9 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
                 "Fixed default: recursive 512/50, hybrid, no reranker", document["default_summary"]
             )
         )
-    lines.append(_summary_row("Recommender, whole-corpus index", document["whole_corpus_summary"]))
+    if document.get("whole_corpus_summary"):
+        whole = document["whole_corpus_summary"]
+        lines.append(_summary_row("Recommender, whole-corpus index", whole))
     lines += [
         "",
         f"Chance baseline: a cell drawn at random from the grid would be expected to be best in "
@@ -389,6 +434,25 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
         f"{summary['expected_top3_by_chance']:.2f}, with mean regret "
         f"{summary['mean_regret_of_grid']:.3f}. The whole-corpus row searches the same questions "
         "against all documents (a sensitivity check, not the headline).",
+    ]
+    return lines
+
+
+def calibration_tables(document: Mapping[str, Any]) -> list[str]:
+    """The headline and per-group tables of a calibration document."""
+    summary, groups = document["summary"], document["groups"]
+    ran = {g["group"]: sum(1 for c in g["cells"] if c["status"] == "ok") for g in groups}
+    if len(set(ran.values())) == 1:
+        grids = f"Each group has its own grid of {next(iter(ran.values()))} cells."
+    else:
+        counts = ", ".join(f"{name} {n}" for name, n in ran.items())
+        grids = f"Each group has its own grid; cells that ran: {counts}."
+    gaps = _gaps(document, document.get("incomplete", []))
+    if summary is None:
+        lines = [f"**{NO_VERDICT.capitalize()}.** {grids}", *gaps]
+    else:
+        lines = [*_full_grid_means(document, grids), *gaps]
+    lines += [
         "",
         "### By group",
         "",
@@ -398,10 +462,16 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
     ]
     for g in groups:
         r, mapped = g["result"], g["mapped"]
-        lines.append(
+        start = (
             f"| {g['group']} | {g['golden_counts']['answerable']} | "
             f"{_recommended(g['recommendation']['primaries'])} | {_short_cell(mapped['label'])} | "
-            f"{'yes' if mapped['exact'] else 'no'} | {r['mrr']:.3f} | {r['best_mrr']:.3f} | "
+            f"{'yes' if mapped['exact'] else 'no'} | "
+        )
+        if r is None:
+            lines.append(start + "not measured | | | | | |")
+            continue
+        lines.append(
+            start + f"{r['mrr']:.3f} | {r['best_mrr']:.3f} | "
             f"{r['regret']:.3f} | {r['rank']}/{r['cells']} | {r['tied_with_recommended']} | "
             f"{r['best_count']} |"
         )
@@ -426,8 +496,12 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
         )
     lines += ["", "### Best cells by group (up to three of the tied ones)", ""]
     for g in groups:
-        best = "; ".join(_short_cell(label) for label in g["result"]["best_labels"])
-        lines.append(f"- **{g['group']}** ({g['result']['best_count']} at best): {best}")
+        r = g["result"]
+        if r is None:
+            lines.append(f"- **{g['group']}**: not measured")
+            continue
+        best = "; ".join(_short_cell(label) for label in r["best_labels"])
+        lines.append(f"- **{g['group']}** ({r['best_count']} at best): {best}")
     lines += ["", "### Where the grid could not measure the recommendation exactly", ""]
     missing = [
         f"- **{g['group']}**, {m['stage']}: recommended `{m['recommended']}`, measured "
@@ -594,6 +668,8 @@ def _headline_rows(view: Mapping[str, Any], prefix: str = "") -> list[str]:
                 f"{x['mean_regret']:.3f} | {x['max_regret']:.3f} |"
             )
     x = view["summary"]
+    if x is None:
+        return [*rows, f"{prefix}| {NO_VERDICT} | | | | |"]
     n = x["groups"]
     rows.append(
         f"{prefix}| Random grid cell (expected) | {x['expected_top1_by_chance']:.2f}/{n} | "
@@ -606,6 +682,11 @@ def _at(result: Mapping[str, Any] | None) -> str:
     if result is None:
         return "not measured"
     return f"{result['mrr']:.3f} ({result['rank']}/{result['cells']})"
+
+
+def _best_of(result: Mapping[str, Any] | None) -> str:
+    """The "best" and "cells at best" columns."""
+    return "n/a | n/a" if result is None else f"{result['best_mrr']:.3f} | {result['best_count']}"
 
 
 def _group_rows(document: Mapping[str, Any]) -> list[str]:
@@ -621,7 +702,7 @@ def _group_rows(document: Mapping[str, Any]) -> list[str]:
         lines.append(
             f"| {g['group']} | {_recommended(g['recommendation']['primaries'])} | "
             f"{_at(h['recommended_result'])} | {_at(h['result'])} | {_at(h['default_result'])} | "
-            f"{h['result']['best_mrr']:.3f} | {h['result']['best_count']} |"
+            f"{_best_of(h['result'])} |"
         )
     return lines
 
@@ -640,8 +721,7 @@ def _budget_group_rows(document: Mapping[str, Any]) -> list[str]:
     for name, h in view["groups"].items():
         lines.append(
             f"| {name} | {_at(h['recommended_result'])} | {_at(h['result'])} | "
-            f"{_at(h['default_result'])} | {h['result']['best_mrr']:.3f} | "
-            f"{h['result']['best_count']} |"
+            f"{_at(h['default_result'])} | {_best_of(h['result'])} |"
         )
     return lines
 
@@ -655,11 +735,12 @@ def headline_tables(document: Mapping[str, Any]) -> list[str]:
     view = document["headline"]
     left_out = ", ".join(f"`{r}`" for r in view["excluded_rerankers"]) or "no"
     lines = [
-        f"{view['cells']} cells per group ({left_out} reranker cells left out).",
+        f"{_cells_ran(view)} ({left_out} reranker cells left out).",
         "",
         "| choice | best (ties count) | top-3 | mean regret | max regret |",
         "|---|---|---|---|---|",
         *_headline_rows(view),
+        *_gaps(document, view.get("incomplete", [])),
         "",
         *_group_rows(document),
         "",
@@ -672,7 +753,12 @@ def headline_tables(document: Mapping[str, Any]) -> list[str]:
         *_budget_group_rows(document),
     ]
     best = [
-        f"- **{name}**: {'; '.join(_short_cell(x) for x in h['result']['best_labels'])}"
+        f"- **{name}**: "
+        + (
+            "; ".join(_short_cell(x) for x in h["result"]["best_labels"])
+            if h["result"]
+            else "not measured"
+        )
         for name, h in view["groups"].items()
     ]
     return [*lines, "", "Best cells (up to three of the tied ones):", "", *best]
@@ -681,6 +767,12 @@ def headline_tables(document: Mapping[str, Any]) -> list[str]:
 def _verdict(document: Mapping[str, Any]) -> str:
     view, model = document["headline"], _embedder(document)[0]
     grid, default = view["summary"], view["default_summary"]
+    missing = _missing(view.get("incomplete", []), len(document["groups"]))
+    if grid is None:
+        return (
+            f"**With `{model}` embeddings and the {RULE_LABELS[_revision(document)]} rules: "
+            f"{NO_VERDICT}.** {missing}."
+        )
     main = view["recommended_summary"] or grid
     how = "run exactly as recommended" if view["recommended_summary"] else "as the nearest cell"
     chance = grid["mean_regret_of_grid"]
@@ -707,6 +799,8 @@ def _verdict(document: Mapping[str, Any]) -> str:
         if default:
             text += f" and {_against(nearest, default['mean_regret'])} the fixed default"
         text += "."
+    if missing:
+        text += f" These means cover {missing}."
     return text + (
         f" A difference of {CHANCE_MARGIN} or less counts as no difference. With {n} groups and no "
         "significance test, this describes these numbers and nothing wider."
@@ -716,7 +810,13 @@ def _verdict(document: Mapping[str, Any]) -> str:
 def _also(document: Mapping[str, Any]) -> str:
     """One line on another embedder's run of the same rules."""
     view = document["headline"]
+    missing = _missing(view.get("incomplete", []), len(document["groups"]))
     main = view["recommended_summary"] or view["summary"]
+    if main is None:
+        return (
+            f"With `{_embedder(document)[0]}` the {RULE_LABELS[_revision(document)]} rules have "
+            f"{NO_VERDICT} ({missing})."
+        )
     chance = view["summary"]["mean_regret_of_grid"]
     default = view["default_summary"]
     text = (
@@ -727,7 +827,7 @@ def _also(document: Mapping[str, Any]) -> str:
     if default:
         text += f" and {_against(main['mean_regret'], default['mean_regret'])} the fixed default"
         numbers += f" and {default['mean_regret']:.3f}"
-    return f"{text} ({numbers})."
+    return f"{text} ({numbers}{'; over ' + missing if missing else ''})."
 
 
 def _summary_of_runs(documents: Sequence[Mapping[str, Any]], *, budget: bool = False) -> list[str]:
@@ -739,6 +839,10 @@ def _summary_of_runs(documents: Sequence[Mapping[str, Any]], *, budget: bool = F
         prefix = f"| `{_embedder(d)[0]}` | {RULE_LABELS[_revision(d)]} "
         view = d["headline"]["budget"] if budget else d["headline"]
         lines += _headline_rows(view, prefix)
+    for d in documents:
+        if gaps := _gaps(d, d["headline"].get("incomplete", [])):
+            label = f"`{_embedder(d)[0]}`, {RULE_LABELS[_revision(d)]} rules:"
+            lines += ["", label, *gaps]
     return lines
 
 
@@ -801,7 +905,7 @@ def _rerank_effect(document: Mapping[str, Any]) -> list[str]:
     pairs: dict[str, list[tuple[float, float, float]]] = {}  # retriever: (without, with, weight)
     with_it: list[float] = []
     without_it: list[float] = []
-    for g in document["groups"]:
+    for g in _complete(document):
         scores = {str(c["label"]): c["metrics"][MRR_KEY] for c in g["cells"] if c["status"] == "ok"}
         weight = float(g["golden_counts"]["answerable"])
         for label, score in scores.items():
@@ -845,7 +949,7 @@ def _rerank_effect(document: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def _why_section(calibrations: Sequence[Mapping[str, Any]]) -> list[str]:
+def _why_section(calibrations: Sequence[Mapping[str, Any]], *, in_sample: bool = True) -> list[str]:
     tables = [t for d in calibrations if (t := _rerank_effect(d))]
     if not tables:
         return []
@@ -854,8 +958,9 @@ def _why_section(calibrations: Sequence[Mapping[str, Any]]) -> list[str]:
         "",
         "With no cross-encoder available the rules recommend a BM25 rerank whatever the "
         "embedder. It re-orders the retrieved candidates by words alone, which discards the "
-        "ranking the embedder produced. This is a diagnostic from the same in-sample cells, "
-        "not a tested improvement; the rules are unchanged.",
+        "ranking the embedder produced. This is a diagnostic from "
+        f"{'the same in-sample' if in_sample else 'these same'} cells, not a tested improvement; "
+        "the rules are unchanged.",
     ]
     for table in tables:
         lines += ["", *table]
@@ -953,11 +1058,14 @@ def _chunk_sizes_section(
             "",
             *_chunk_size_table(cells),
         ]
+        if failed := [c for c in d["configs"] if c["status"] != "ok"]:
+            names = "; ".join(_short_cell(c["label"]) for c in failed)
+            lines += ["", f"{len(failed)} cell(s) failed and are not in these means: {names}."]
     for d in calibrations:
         excluded = set(d["headline"]["excluded_rerankers"])
         cells = [
             (c, float(g["golden_counts"]["answerable"]))
-            for g in d["groups"]
+            for g in _complete(d)
             for c in g["cells"]
             if c["status"] == "ok" and str(c["label"]).split(" · ")[-1] not in excluded
         ]
@@ -967,6 +1075,8 @@ def _chunk_sizes_section(
             "",
             *_chunk_size_table(cells),
         ]
+        if note := _missing(d["headline"].get("incomplete", []), len(d["groups"])):
+            lines += ["", f"{note}."]
     return lines
 
 
@@ -977,13 +1087,16 @@ def _mmr_section(document: Mapping[str, Any]) -> list[str]:
         return []
     reranked, plain = spec["candidates"], max([10, *spec["k_values"], *spec["recall_ks"]])
     groups = document["groups"]
-    counts: dict[str, list[int]] = {}
-    for g in groups:
-        sizes = {_chunker_of(c): int(c["chunks"]) for c in g["cells"] if c["status"] == "ok"}
-        for chunker, size in sizes.items():
-            counts.setdefault(chunker, []).append(size)
-    small = sum(1 for sizes in counts.values() for n in sizes if n <= reranked)
-    total = sum(len(sizes) for sizes in counts.values())
+    by_group = [
+        {_chunker_of(c): int(c["chunks"]) for c in g["cells"] if c["status"] == "ok"}
+        for g in groups
+    ]
+    chunkers = dict.fromkeys(chunker for sizes in by_group for chunker in sizes)
+    # None where every cell of that chunker failed in the group: the column must stay.
+    counts = {chunker: [sizes.get(chunker) for sizes in by_group] for chunker in chunkers}
+    known = [n for row in counts.values() for n in row if n is not None]
+    small = sum(1 for n in known if n <= reranked)
+    total = len(known)
     lines = [
         "## Where MMR could not differ from semantic search",
         "",
@@ -996,7 +1109,9 @@ def _mmr_section(document: Mapping[str, Any]) -> list[str]:
         "|---|" + "---|" * len(groups),
     ]
     for chunker, chunk_counts in counts.items():
-        marked = [f"{n} \u2021" if n <= reranked else str(n) for n in chunk_counts]
+        marked = [
+            "n/a" if n is None else f"{n} \u2021" if n <= reranked else str(n) for n in chunk_counts
+        ]
         lines.append(f"| {chunker} | " + " | ".join(marked) + " |")
     lines += [
         "",
@@ -1050,8 +1165,23 @@ def _before_and_after(documents: Sequence[Mapping[str, Any]]) -> list[str]:
     ]
 
 
+def _in_sample(document: Mapping[str, Any]) -> bool:
+    """Whether it was measured on the sample corpus and golden set (older documents all were)."""
+    return bool(document["environment"].get("in_sample", True))
+
+
+def _sources(documents: Sequence[Mapping[str, Any]]) -> str:
+    pairs = dict.fromkeys(
+        (str(d["environment"].get("corpus")), str(d["environment"].get("golden")))
+        for d in documents
+    )
+    return "; ".join(f"Corpus: {corpus}, questions: {golden}" for corpus, golden in pairs)
+
+
 def _caveats(
-    calibrations: Sequence[Mapping[str, Any]], abs_: Sequence[Mapping[str, Any]]
+    calibrations: Sequence[Mapping[str, Any]],
+    abs_: Sequence[Mapping[str, Any]],
+    others: Sequence[Mapping[str, Any]] = (),
 ) -> list[str]:
     lines = ["## Read this first", ""]
     providers = {_embedder(d) for d in [*calibrations, *abs_]}
@@ -1093,10 +1223,16 @@ def _caveats(
             f"- **Small corpus**: {len(env['documents'])} documents, {env['corpus_chars']:,} "
             "characters."
         )
-    lines.append(
-        "- **In-sample**: the rules and these results share one corpus, and the `measured` block "
-        "the recommend API attaches comes from it. This is not independent validation."
-    )
+    documents = [*calibrations, *abs_, *others]
+    if all(_in_sample(d) for d in documents):
+        lines.append(
+            "- **In-sample**: the rules and these results share one corpus, and the `measured` "
+            "block the recommend API attaches comes from it. This is not independent validation."
+        )
+        if documents:
+            lines.append(f"- {_sources(documents)}.")
+    else:
+        lines.append(f"- {_sources(documents)}. Not the sample corpus.")
     return lines
 
 
@@ -1109,6 +1245,8 @@ def render_benchmark_report(
     """`docs/benchmark-report.md`, built only from result documents (calibrations carry their
     `headline`, see `calibrate.headline_view`). A real embedder leads."""
     runs, ab_runs = _current(calibrations), _current(abs_)
+    others = [*parity, *sweeps]
+    in_sample = all(_in_sample(d) for d in [*runs, *ab_runs, *others])
     lines = [
         "# Retrivex benchmark report",
         "",
@@ -1131,7 +1269,7 @@ def render_benchmark_report(
                 for line in (_also(d), "")
             ],
             "Every calibration run over the headline grid (the grid without the stubbed LLM "
-            f"reranker: {main['headline']['cells']} cells per group), by MRR@10:",
+            f"reranker: {_cells_ran(main['headline'])}), by MRR@10:",
             "",
             *_summary_of_runs(runs),
             "",
@@ -1140,14 +1278,14 @@ def render_benchmark_report(
             "",
             *_summary_of_runs(runs, budget=True),
             "",
-            *_why_section(runs),
+            *_why_section(runs, in_sample=in_sample),
             "",
-            *_what_changed(),
-            "",
+            # The history of the published numbers says nothing about another corpus.
+            *([*_what_changed(), ""] if in_sample else []),
             *_parity_section(parity),
             "",
         ]
-    lines += [*_caveats(runs, ab_runs), ""]
+    lines += [*_caveats(runs, ab_runs, others), ""]
     if runs:
         lines += [*_chunk_sizes_section(runs, sweeps), ""]
         lines += [*_mmr_section(runs[0]), ""]

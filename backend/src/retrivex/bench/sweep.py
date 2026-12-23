@@ -33,6 +33,7 @@ import numpy as np
 
 from retrivex.bench.config import SweepConfig, SweepError, SweepSpec
 from retrivex.bench.golden import (
+    AMBIGUOUS_QUOTE,
     ChunkRange,
     CorpusDoc,
     GoldenItem,
@@ -321,13 +322,22 @@ def prepare_items(
 ) -> tuple[list[CorpusDoc], list[GoldenItem]]:
     """The corpus documents and golden items selected by the spec, with spans resolved.
 
-    Raises `SweepError` when a quote of a selected item is not in its document's text.
+    Raises `SweepError` when an item names a document that is not in `docs`, or a quote of a
+    selected item is not in its document's text or is there more than once. Items left out by
+    `spec.documents` or `spec.groups` are dropped: that is what those filters are for.
     """
     selected = [d for d in docs if spec.documents is None or d.name in spec.documents]
     if spec.documents is not None:
         unknown = sorted(set(spec.documents) - {d.name for d in docs})
         if unknown:
             raise SweepError(f"sweep documents not in the corpus: {unknown}")
+    present = {d.name for d in docs}
+    orphans = [i.id for i in items if i.doc is not None and i.doc not in present]
+    if orphans:
+        raise SweepError(
+            f"{len(orphans)} item(s) name a document that is not in the corpus: "
+            f"{', '.join(orphans[:10])}"
+        )
     names = {d.name for d in selected}
     kept = [
         i
@@ -340,6 +350,9 @@ def prepare_items(
         raise SweepError(
             f"{len(resolution.unresolved)} evidence quote(s) not found in the corpus: {missing}"
         )
+    if resolution.ambiguous:
+        repeated = ", ".join(f"{item}#{index}" for item, index in resolution.ambiguous[:10])
+        raise SweepError(f"{AMBIGUOUS_QUOTE}: {repeated}")
     if not any(i.answerable for i in resolution.items):
         raise SweepError("the golden set has no answerable item for this sweep")
     return selected, resolution.items
@@ -597,6 +610,7 @@ async def _run_cell(
     top1_scale: str | None = None
     latencies: list[float] = []
     degraded = failed = budget_short = 0
+    first_error = ""
     for item in items:
         started = time.perf_counter()
         rerank_kind: str | None = None
@@ -619,9 +633,10 @@ async def _run_cell(
                 rerank_kind = reranked.score_kind
                 degraded += reranked.status == "partial"
             ranking = ranking[: spec.depth]
-        except (RetrievalError, RerankerError, ProviderError, EmbedFailure):
-            ranking = []
+        except (RetrievalError, RerankerError, ProviderError, EmbedFailure) as exc:
             failed += 1
+            first_error = first_error or type(exc).__name__  # never its message
+            continue  # no ranking: it must not be scored, nor reach the top-1 figures
         latencies.append((time.perf_counter() - started) * 1000.0)
         top1, scale = raw_top1(ranking, rerank_kind)
         top1_scale = top1_scale or scale
@@ -636,6 +651,19 @@ async def _run_cell(
             metrics[f"recall@{k}"] = span_recall(ranking, index.names, item.spans, k)
         metrics.update(budget_metrics(ranking, index.names, item.spans))
         per_item.append((item, metrics))
+
+    answerable = [i for i in items if i.answerable]
+    result.quality = {
+        "answerable_items": len(answerable),
+        "unreachable_items": sum(1 for i in answerable if relevant_chunks[i.id] == 0),
+        "budget_short_queries": budget_short,
+        "degraded_queries": degraded,
+        "failed_queries": failed,
+    }
+    if failed:  # a mean over the queries that happened to work would not be this cell's score
+        result.status = "failed"
+        result.error = f"{failed} of {len(items)} queries failed ({first_error})"
+        return result
 
     names = [
         *(f"hit@{k}" for k in spec.k_values),
@@ -669,13 +697,6 @@ async def _run_cell(
         "top1_score_mean": mean(top1_unanswerable) if top1_unanswerable else None,
         "top1_score_max": max(top1_unanswerable) if top1_unanswerable else None,
         "answerable_top1_score_mean": mean(top1_answerable) if top1_answerable else None,
-    }
-    result.quality = {
-        "answerable_items": len(per_item),
-        "unreachable_items": sum(1 for i, _ in per_item if relevant_chunks[i.id] == 0),
-        "budget_short_queries": budget_short,
-        "degraded_queries": degraded,
-        "failed_queries": failed,
     }
     return result
 

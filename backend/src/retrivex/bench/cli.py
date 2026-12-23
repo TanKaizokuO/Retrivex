@@ -3,18 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from collections.abc import Sequence
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
 from retrivex.bench.config import SweepError
+from retrivex.bench.golden import CorpusDoc
 
 app = typer.Typer(help="Benchmark harness.", no_args_is_help=True)
 
 DEFAULT_CORPUS = Path("samples/corpus")
 DEFAULT_GOLDEN = Path("samples/golden/acme.jsonl")
 DEFAULT_REPORT = Path("docs/benchmark-report.md")
+DEFAULT_SWEEP = Path("bench/sweeps/default.json")
+DEFAULT_AB_SWEEP = Path("bench/sweeps/contextual_ab.json")
+# The result directories the report merges.
+REPORT_GLOBS = ("default", "calibration*", "contextual_ab*", "parity*")
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def _resolve(path: Path) -> Path:
@@ -22,18 +31,91 @@ def _resolve(path: Path) -> Path:
     works from `backend/` with the default `samples/...` paths)."""
     if path.is_absolute() or path.exists():
         return path
-    root = Path(__file__).resolve().parents[4]
-    return root / path if (root / path).exists() else path
+    return ROOT / path if (ROOT / path).exists() else path
+
+
+def _is_default(path: Path, default: Path) -> bool:
+    return _resolve(path).resolve() == (ROOT / default).resolve()
+
+
+def _require_out(out: Path | None, *inputs: tuple[Path, Path]) -> None:
+    """Exit 2, before any work, when an input differs from its default and no `--out` is given:
+    the default output directory holds the published results of the default inputs."""
+    if out is None and not all(_is_default(path, default) for path, default in inputs):
+        typer.echo(
+            "error: --out is required with a corpus, golden set or sweep other than the default",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+
+def _hashes(docs: Sequence[CorpusDoc], golden_path: Path) -> tuple[str, str]:
+    """(corpus, golden): the corpus by document names and extracted text, the golden file by its
+    bytes."""
+    corpus = hashlib.sha256()
+    for doc in sorted(docs, key=lambda d: d.name):
+        for part in (doc.name, doc.text):
+            corpus.update(part.encode("utf-8") + b"\0")
+    return corpus.hexdigest(), hashlib.sha256(golden_path.read_bytes()).hexdigest()
+
+
+def _identity(docs: Sequence[CorpusDoc], corpus_dir: Path, golden_path: Path) -> dict[str, Any]:
+    """What a result was measured on and how, for its `environment`."""
+    from retrivex.bench import report
+
+    corpus_sha, golden_sha = _hashes(docs, golden_path)
+    return {
+        "corpus_sha256": corpus_sha,
+        "golden_sha256": golden_sha,
+        "in_sample": _is_default(corpus_dir, DEFAULT_CORPUS)
+        and _is_default(golden_path, DEFAULT_GOLDEN),
+        "measurement_revision": report.MEASUREMENT_REVISION,
+    }
+
+
+def _in_report(out: Path) -> bool:
+    return any(fnmatch(out.resolve().name, pattern) for pattern in REPORT_GLOBS)
+
+
+def _result_paths(root: Path) -> list[Path]:
+    from retrivex.bench import report
+
+    return sorted(p for g in REPORT_GLOBS for p in root.glob(f"{g}/{report.RESULTS_JSON}"))
+
+
+def _check_siblings(out: Path, identity: dict[str, Any]) -> None:
+    """Refuse to write beside results the report would merge with these although they measured
+    something else. A directory the report does not cover is not checked."""
+    import json
+
+    from retrivex.bench.golden import load_corpus
+
+    if not _in_report(out):
+        return
+    keys = ("corpus_sha256", "golden_sha256")
+    sample: tuple[str, str] | None = None
+    for path in _result_paths(out.resolve().parent):
+        if path.parent == out.resolve():
+            continue
+        env = json.loads(path.read_text(encoding="utf-8")).get("environment", {})
+        theirs = tuple(env.get(k) for k in keys)
+        if None in theirs:  # written before the hashes: the sample corpus
+            sample = sample or _hashes(load_corpus(ROOT / DEFAULT_CORPUS), ROOT / DEFAULT_GOLDEN)
+            theirs = sample
+        same_revision = env.get("measurement_revision", 1) == identity["measurement_revision"]
+        if theirs != tuple(identity[k] for k in keys) or not same_revision:
+            raise SweepError(
+                f"'{path.parent.name}' beside '{out.name}' was measured on another corpus, golden "
+                "set or measurement revision; choose another --out"
+            )
 
 
 @app.command("run")
 def run_command(
-    sweep: Annotated[Path, typer.Option("--sweep", help="Sweep spec (JSON).")] = Path(
-        "bench/sweeps/default.json"
-    ),
-    out: Annotated[Path, typer.Option("--out", help="Output directory.")] = Path(
-        "bench/results/default"
-    ),
+    sweep: Annotated[Path, typer.Option("--sweep", help="Sweep spec (JSON).")] = DEFAULT_SWEEP,
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Output directory (default: the published one).")
+    ] = None,
     corpus: Annotated[Path, typer.Option("--corpus", help="Corpus directory.")] = DEFAULT_CORPUS,
     golden: Annotated[Path, typer.Option("--golden", help="Golden JSONL file.")] = DEFAULT_GOLDEN,
     cache_dir: Annotated[
@@ -48,7 +130,7 @@ def run_command(
     """Run a sweep and write results.json and results.md into --out."""
     from retrivex.bench import report
     from retrivex.bench.config import load_sweep
-    from retrivex.bench.golden import GoldenError, load_corpus, load_golden
+    from retrivex.bench.golden import GoldenError, check_groups, load_corpus, load_golden
     from retrivex.bench.sweep import EmbeddingCache, SweepProgress, prepare_items, run_sweep
     from retrivex.config import get_settings
     from retrivex.providers.llm.base import get_llm
@@ -57,6 +139,8 @@ def run_command(
     if llm not in ("fake", "auto"):
         typer.echo("error: --llm must be 'fake' or 'auto'", err=True)
         raise typer.Exit(code=2)
+    _require_out(out, (sweep, DEFAULT_SWEEP), (corpus, DEFAULT_CORPUS), (golden, DEFAULT_GOLDEN))
+    out = out or Path("bench/results/default")
     try:
         sweep_path, corpus_dir, golden_path = _resolve(sweep), _resolve(corpus), _resolve(golden)
         for label, path in (("corpus", corpus_dir), ("golden set", golden_path)):
@@ -65,6 +149,9 @@ def run_command(
         spec = load_sweep(sweep_path)
         docs = load_corpus(corpus_dir)
         items = load_golden(golden_path)
+        identity = _identity(docs, corpus_dir, golden_path)
+        _check_siblings(out, identity)
+        check_groups(docs, items, spec.groups, require_answerable=False)
         settings = get_settings()
         model = FakeLLM() if llm == "fake" else get_llm(settings)
         selected, resolved = prepare_items(spec, docs, items)
@@ -85,10 +172,11 @@ def run_command(
                 progress=progress,
             )
         )
-    except (SweepError, GoldenError, OSError) as exc:
+    except (SweepError, GoldenError, OSError, ValueError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     document = report.build_document(run, corpus=corpus_dir.name, golden=golden_path.name)
+    document["environment"].update(identity)
     json_path, md_path = report.write_report(document, out)
     failed = sum(1 for c in run.configs if c.status != "ok")
     typer.echo(f"wrote {json_path} and {md_path} ({len(run.configs)} cells, {failed} failed)")
@@ -101,8 +189,7 @@ def _resolve_output(path: Path) -> Path:
     root is written there (so `--report docs/...` works from `backend/`)."""
     if path.is_absolute() or path.parent.is_dir():
         return path
-    root = Path(__file__).resolve().parents[4]
-    return root / path if (root / path).parent.is_dir() else path
+    return ROOT / path if (ROOT / path).parent.is_dir() else path
 
 
 def _check_embedder(embedder: str) -> None:
@@ -120,21 +207,17 @@ def _load_results(root: Path) -> list[dict[str, Any]]:
     """Every default sweep, calibration, A/B and parity result directory under `root`."""
     import json
 
-    from retrivex.bench import report
-
-    paths = [
-        p
-        for pattern in ("default", "calibration*", "contextual_ab*", "parity*")
-        for p in root.glob(f"{pattern}/{report.RESULTS_JSON}")
-    ]
-    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(paths)]
+    return [json.loads(p.read_text(encoding="utf-8")) for p in _result_paths(root)]
 
 
-def _write_report(results_root: Path, report_path: Path) -> Path:
-    """Regenerate the benchmark report from every result directory in `results_root`."""
+def _write_report(results_root: Path, report_path: Path) -> Path | None:
+    """Regenerate the benchmark report from every result directory in `results_root`; None, and
+    nothing written, when there is none."""
     from retrivex.bench import calibrate, parity, report
 
     results = _load_results(results_root)
+    if not results:
+        return None
     calibrations = [
         d | {"headline": calibrate.headline_view(d)}
         for d in results
@@ -154,6 +237,19 @@ def _write_report(results_root: Path, report_path: Path) -> Path:
     return target
 
 
+def _report_for(out: Path, report_path: Path | None) -> str:
+    """Regenerate the report that covers `out` and say what happened. Without `--report`: the
+    repository's report for its own results, else `<out>/../benchmark-report.md`, and none for a
+    directory the report does not cover."""
+    if report_path is None:
+        if not _in_report(out):
+            return f"no report written ('{out.name}' is not a directory the report covers)"
+        published = out.resolve().parent == (ROOT / "bench" / "results").resolve()
+        report_path = ROOT / DEFAULT_REPORT if published else out.parent / "benchmark-report.md"
+    target = _write_report(out.parent, report_path)
+    return f"report {target}" if target else "no report written (no result directory to report on)"
+
+
 def _p22_run(
     kind: str,
     embedder: str | None,
@@ -162,7 +258,7 @@ def _p22_run(
     corpus: Path,
     golden: Path,
     cache_dir: Path | None,
-    report_path: Path,
+    report_path: Path | None,
     quiet: bool,
 ) -> dict[str, Any]:
     """Run `calibrate` or `ab`, write its results and regenerate the benchmark report."""
@@ -170,9 +266,12 @@ def _p22_run(
 
     from retrivex.bench import calibrate, report
     from retrivex.bench.config import load_sweep
-    from retrivex.bench.golden import GoldenError, load_corpus, load_golden
+    from retrivex.bench.golden import GoldenError, check_groups, load_corpus, load_golden
     from retrivex.bench.sweep import EmbeddingCache, SweepProgress, prepare_items
     from retrivex.recommend import confidence
+
+    default_sweep = DEFAULT_SWEEP if kind == "calibration" else DEFAULT_AB_SWEEP
+    _require_out(out, (sweep, default_sweep), (corpus, DEFAULT_CORPUS), (golden, DEFAULT_GOLDEN))
 
     def progress(p: SweepProgress) -> None:
         if not quiet:
@@ -197,7 +296,11 @@ def _p22_run(
             out = _resolve_output(out)
         docs = load_corpus(corpus_dir)
         items = load_golden(golden_path)
-        prepare_items(spec, docs, items)  # fail on a bad golden set before any work
+        identity = _identity(docs, corpus_dir, golden_path)
+        _check_siblings(out, identity)
+        # Fail on a bad golden set before any work.
+        check_groups(docs, items, spec.groups, require_answerable=kind == "calibration")
+        prepare_items(spec, docs, items)
         run = calibrate.run_calibration if kind == "calibration" else calibrate.run_ab
         document = asyncio.run(
             run(
@@ -210,6 +313,7 @@ def _p22_run(
                 progress=progress,
             )
         )
+        document["environment"].update(identity)
         out.mkdir(parents=True, exist_ok=True)
         (out / report.RESULTS_JSON).write_text(
             json.dumps(document, indent=2) + "\n", encoding="utf-8"
@@ -225,11 +329,11 @@ def _p22_run(
         (out / report.RESULTS_MD).write_text(markdown, encoding="utf-8")
 
         # The report covers every result directory beside this one.
-        target = _write_report(out.parent, report_path)
+        reported = _report_for(out, report_path)
     except (SweepError, GoldenError, OSError, ValueError, KeyError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    typer.echo(f"wrote {out / report.RESULTS_JSON}, {out / report.RESULTS_MD} and {target}")
+    typer.echo(f"wrote {out / report.RESULTS_JSON}, {out / report.RESULTS_MD}; {reported}")
     return document
 
 
@@ -249,7 +353,13 @@ OutOption = Annotated[
     Path | None,
     typer.Option("--out", help="Output directory (default: named after the embedder)."),
 ]
-ReportOption = Annotated[Path, typer.Option("--report", help="Benchmark report to regenerate.")]
+ReportOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--report",
+        help="Benchmark report to regenerate (default: the one that covers the output).",
+    ),
+]
 QuietOption = Annotated[bool, typer.Option("--quiet", help="No progress lines.")]
 
 
@@ -257,39 +367,44 @@ QuietOption = Annotated[bool, typer.Option("--quiet", help="No progress lines.")
 def calibrate_command(
     out: OutOption = None,
     embedder: EmbedderOption = None,
-    sweep: Annotated[Path, typer.Option("--sweep", help="Sweep grid (JSON).")] = Path(
-        "bench/sweeps/default.json"
-    ),
+    sweep: Annotated[Path, typer.Option("--sweep", help="Sweep grid (JSON).")] = DEFAULT_SWEEP,
     corpus: CorpusOption = DEFAULT_CORPUS,
     golden: GoldenOption = DEFAULT_GOLDEN,
     cache_dir: CacheOption = None,
-    report_path: ReportOption = DEFAULT_REPORT,
+    report_path: ReportOption = None,
     quiet: QuietOption = False,
 ) -> None:
     """Measure the rule recommendation of each corpus group against the sweep grid."""
     document = _p22_run(
         "calibration", embedder, sweep, out, corpus, golden, cache_dir, report_path, quiet
     )
+    from retrivex.bench import report
+
     view = document["headline"]
     s = view["recommended_summary"] or view["summary"]
-    typer.echo(
-        f"headline (no stub reranker): best config in {s['top1']}/{s['groups']} groups, top-3 in "
-        f"{s['top3']}/{s['groups']}, mean regret {s['mean_regret']:.3f} (random "
-        f"{s['mean_regret_of_grid']:.3f})"
-    )
+    if s is None:
+        typer.echo(f"headline (no stub reranker): {report.NO_VERDICT}")
+    else:
+        typer.echo(
+            f"headline (no stub reranker): best config in {s['top1']}/{s['groups']} groups, "
+            f"top-3 in {s['top3']}/{s['groups']}, mean regret {s['mean_regret']:.3f} (random "
+            f"{s['mean_regret_of_grid']:.3f})"
+        )
+    if failed := document["failed_cells"]:
+        names = "; ".join(f"{c['group']} ({c['scope']}) {c['label']}: {c['error']}" for c in failed)
+        typer.echo(f"error: {len(failed)} cell(s) failed: {names}", err=True)
+        raise typer.Exit(code=1)
 
 
 @app.command("ab")
 def ab_command(
     out: OutOption = None,
     embedder: EmbedderOption = None,
-    sweep: Annotated[Path, typer.Option("--sweep", help="A/B sweep (JSON).")] = Path(
-        "bench/sweeps/contextual_ab.json"
-    ),
+    sweep: Annotated[Path, typer.Option("--sweep", help="A/B sweep (JSON).")] = DEFAULT_AB_SWEEP,
     corpus: CorpusOption = DEFAULT_CORPUS,
     golden: GoldenOption = DEFAULT_GOLDEN,
     cache_dir: CacheOption = None,
-    report_path: ReportOption = DEFAULT_REPORT,
+    report_path: ReportOption = None,
     quiet: QuietOption = False,
 ) -> None:
     """Contextual against plain recursive chunking on failure rate@20."""
@@ -336,7 +451,7 @@ def parity_command(
     ] = None,
     corpus: CorpusOption = DEFAULT_CORPUS,
     golden: GoldenOption = DEFAULT_GOLDEN,
-    report_path: ReportOption = DEFAULT_REPORT,
+    report_path: ReportOption = None,
 ) -> None:
     """Compare Postgres with in-memory keyword and hybrid search on the golden questions."""
     import json
@@ -345,10 +460,11 @@ def parity_command(
 
     from retrivex.bench import parity, report
     from retrivex.bench.config import DEFAULT_EMBEDDING_MODEL
-    from retrivex.bench.golden import GoldenError
+    from retrivex.bench.golden import GoldenError, load_corpus
     from retrivex.config import get_settings
     from retrivex.recommend import confidence
 
+    _require_out(out, (corpus, DEFAULT_CORPUS), (golden, DEFAULT_GOLDEN))
     settings = get_settings()
     url = database_url or settings.test_database_url or settings.database_url
     model = embedder or DEFAULT_EMBEDDING_MODEL
@@ -358,17 +474,21 @@ def parity_command(
             out = _resolve_output(
                 Path("bench/results") / ("parity" + confidence.embedder_suffix(model))
             )
-        document = asyncio.run(_measure_parity(url, model, _resolve(corpus), _resolve(golden)))
+        corpus_dir, golden_path = _resolve(corpus), _resolve(golden)
+        identity = _identity(load_corpus(corpus_dir), corpus_dir, golden_path)
+        _check_siblings(out, identity)
+        document = asyncio.run(_measure_parity(url, model, corpus_dir, golden_path))
+        document["environment"].update(identity)
         out.mkdir(parents=True, exist_ok=True)
         (out / report.RESULTS_JSON).write_text(
             json.dumps(document, indent=2) + "\n", encoding="utf-8"
         )
         (out / report.RESULTS_MD).write_text(parity.render_parity(document), encoding="utf-8")
-        target = _write_report(out.parent, report_path)
+        reported = _report_for(out, report_path)
     except SQLAlchemyError as exc:
         typer.echo(f"error: the database could not be used ({type(exc).__name__})", err=True)
         raise typer.Exit(code=1) from exc
     except (SweepError, GoldenError, OSError, ValueError, KeyError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    typer.echo(f"wrote {out / report.RESULTS_JSON}, {out / report.RESULTS_MD} and {target}")
+    typer.echo(f"wrote {out / report.RESULTS_JSON}, {out / report.RESULTS_MD}; {reported}")

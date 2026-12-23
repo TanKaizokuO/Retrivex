@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 MIN_EVIDENCE_CHARS = 25
 RELEVANCE_THRESHOLD = 0.5
 MANIFEST_NAME = "manifest.json"
+AMBIGUOUS_QUOTE = "evidence quote found more than once; quote a longer passage"
 
 Source = Literal["curated", "synthetic"]
 
@@ -123,12 +124,28 @@ def resolve_quote(text: str, quote: str, *, doc: str = "") -> Span | None:
     return Span(doc=doc, start=offsets[found], end=offsets[found + len(needle) - 1] + 1)
 
 
+def _occurrences(haystack: str, needle: str) -> int:
+    """How often `needle` starts in `haystack`, overlapping matches included."""
+    count, found = 0, haystack.find(needle) if needle else -1
+    while found >= 0:
+        count, found = count + 1, haystack.find(needle, found + 1)
+    return count
+
+
+def count_quote(text: str, quote: str) -> int:
+    """How often `quote` occurs in `text` (whitespace-normalised, overlaps counted)."""
+    return _occurrences(normalize_with_map(text)[0], normalize_with_map(quote)[0])
+
+
 @dataclass(frozen=True)
 class Resolution:
     """The outcome of resolving a set of items: the items with `spans`, and what did not match."""
 
     items: list[GoldenItem]
     unresolved: list[tuple[str, int]] = field(default_factory=list)  # (item id, quote index)
+    # Quotes found more than once: their span is the first occurrence, which may not be the one
+    # meant. Not part of `ok`; the benchmark refuses them.
+    ambiguous: list[tuple[str, int]] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -155,11 +172,23 @@ def resolve_items(items: Iterable[GoldenItem], texts: Mapping[str, str]) -> Reso
     """Resolve every item against `texts` (filename -> extracted text); never raises."""
     resolved: list[GoldenItem] = []
     unresolved: list[tuple[str, int]] = []
+    ambiguous: list[tuple[str, int]] = []
+    haystacks: dict[str, str] = {}  # each document is normalised once for the counting
     for item in items:
         done, missing = resolve_item(item, texts)
         resolved.append(done)
         unresolved.extend((item.id, index) for index in missing)
-    return Resolution(items=resolved, unresolved=unresolved)
+        doc = item.doc or ""
+        if not item.evidence or doc not in texts:
+            continue
+        if doc not in haystacks:
+            haystacks[doc] = normalize_with_map(texts[doc])[0]
+        ambiguous.extend(
+            (item.id, index)
+            for index, quote in enumerate(item.evidence)
+            if _occurrences(haystacks[doc], normalize_with_map(quote)[0]) > 1
+        )
+    return Resolution(items=resolved, unresolved=unresolved, ambiguous=ambiguous)
 
 
 # -- relevance -----------------------------------------------------------
@@ -280,6 +309,45 @@ def load_corpus(corpus_dir: Path) -> list[CorpusDoc]:
             )
         )
     return docs
+
+
+def check_groups(
+    docs: Sequence[CorpusDoc],
+    items: Sequence[GoldenItem],
+    groups: Sequence[str] | None = None,
+    *,
+    require_answerable: bool = True,
+) -> None:
+    """Raise `GoldenError` when the items' groups do not fit the corpus. Only for golden sets
+    written against a manifest (`bench run`, `ab`, `calibrate`): in the product a document's group
+    is its file type, which items do not name.
+
+    `groups` are the ones a sweep selects. With `require_answerable`, each of them (or each corpus
+    group) needs an answerable item.
+    """
+    group_of = {d.name: d.group for d in docs}
+    known = set(group_of.values())
+    problems: list[str] = []
+
+    def add(what: str, names: Sequence[str]) -> None:
+        if names:
+            more = f" (and {len(names) - 10} more)" if len(names) > 10 else ""
+            problems.append(f"{what}: {', '.join(names[:10])}{more}")
+
+    add("items whose group is not a corpus group", [i.id for i in items if i.group not in known])
+    add(
+        "items whose document belongs to another group",
+        [i.id for i in items if i.doc in group_of and group_of[i.doc] != i.group],
+    )
+    add("sweep groups not in the corpus", sorted(set(groups or ()) - known))
+    if require_answerable:
+        wanted = known if groups is None else known & set(groups)
+        add(
+            "groups without an answerable item",
+            sorted(wanted - {i.group for i in items if i.answerable}),
+        )
+    if problems:
+        raise GoldenError("; ".join(problems))
 
 
 def load_corpus_texts(corpus_dir: Path) -> dict[str, str]:

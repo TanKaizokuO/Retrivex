@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.bench import report
 from retrivex.bench.config import SweepError
-from retrivex.bench.golden import CorpusDoc, GoldenItem, resolve_items
+from retrivex.bench.golden import AMBIGUOUS_QUOTE, CorpusDoc, GoldenItem, resolve_items
 from retrivex.bench.sweep import NAMESPACE, mean, ranking_labels, span_recall
 from retrivex.chunking.base import ChunkConfig, ChunkingContext
 from retrivex.chunking.registry import chunk_text
@@ -141,6 +141,9 @@ async def run_parity(
     resolution = resolve_items(items, {d.name: d.text for d in docs})
     if not resolution.ok:
         raise SweepError(f"{len(resolution.unresolved)} evidence quote(s) not found in the corpus")
+    if resolution.ambiguous:
+        repeated = ", ".join(f"{item}#{index}" for item, index in resolution.ambiguous[:10])
+        raise SweepError(f"{AMBIGUOUS_QUOTE}: {repeated}")
     answerable = [i for i in resolution.items if i.answerable]
     if not answerable:
         raise SweepError("the golden set has no answerable item")

@@ -139,13 +139,17 @@ def measured_prior(
     path: Path, *, signals: Mapping[str, float], doc_type: str, config: Mapping[str, Any]
 ) -> dict[str, Any] | None:
     """The calibration result for this content and these techniques, or None (no file, no match,
-    or an unreadable file, which is logged)."""
+    a calibration of another corpus than the sample, or an unreadable file, which is logged)."""
     if not path.is_file():
         return None
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
         fingerprint = signals_fingerprint(signals, doc_type)
-        for group in document["groups"]:
+        groups = document["groups"]
+        # The note below says "sample corpus"; a document without the key predates other ones.
+        if document.get("environment", {}).get("in_sample") is False:
+            return None
+        for group in groups:
             if group["signals_fingerprint"] != fingerprint:
                 continue
             if group["recommendation"]["primaries"] != config:
