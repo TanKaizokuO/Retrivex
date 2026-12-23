@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 
+from retrivex.logging import configure_logging
 from retrivex.services import users
 
 
@@ -37,6 +38,7 @@ async def test_driver_error_values_are_not_logged(
     app: FastAPI, capsys: pytest.CaptureFixture[str]
 ) -> None:
     secret = "sk-very-private"
+    configure_logging()  # bind the handler to the captured stdout
     try:
         async with app.state.sessionmaker() as session:
             await session.execute(text("SELECT CAST(:v AS integer)"), {"v": secret})
