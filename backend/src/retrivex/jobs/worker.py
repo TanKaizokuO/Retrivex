@@ -2,6 +2,7 @@
 
 Handlers are `async def handler(ctx: JobContext) -> dict | None` registered with `@register(kind)`.
 They should call `await ctx.raise_if_cancelled()` (or `ctx.is_cancelled()`) between units of work.
+A handler whose lease is lost (another claimant may be running the job) is aborted.
 """
 
 import asyncio
@@ -26,7 +27,7 @@ SessionMaker = async_sessionmaker[AsyncSession]
 
 
 class JobCancelledError(Exception):
-    """Raised by `JobContext.raise_if_cancelled` when the job was cancelled."""
+    """Raised by `JobContext.raise_if_cancelled` when the job was cancelled or its lease lost."""
 
 
 @dataclass
@@ -38,17 +39,18 @@ class JobContext:
     kind: str
     payload: dict[str, Any]
     attempt: int
-    worker_id: str
+    lease: str  # unique to this claim; guards every write that updates or finishes the job
     sessionmaker: SessionMaker
     settings: Settings
 
     async def set_progress(self, progress: int, message: str | None = None) -> None:
         async with self.sessionmaker() as session:
-            await queue.set_progress(session, self.job_id, self.worker_id, progress, message)
+            await queue.set_progress(session, self.job_id, self.lease, progress, message)
 
     async def is_cancelled(self) -> bool:
+        """True once this claim no longer holds the job: cancelled, requeued or deleted."""
         async with self.sessionmaker() as session:
-            return await queue.is_cancelled(session, self.job_id)
+            return not await queue.owns(session, self.job_id, self.lease)
 
     async def raise_if_cancelled(self) -> None:
         if await self.is_cancelled():
@@ -120,8 +122,10 @@ class Worker:
 
     async def run_one(self) -> bool:
         """Claim and run a single job. False when nothing was runnable."""
+        # The worker id alone is shared by every loop; the lease must tell claims apart.
+        lease = f"{self.worker_id[:67]}:{uuid.uuid4().hex}"
         async with self.sessionmaker() as session:
-            job = await queue.claim(session, self.worker_id)
+            job = await queue.claim(session, lease)
         if job is None:
             return False
         await self._execute(
@@ -131,7 +135,7 @@ class Worker:
                 kind=job.kind,
                 payload=dict(job.payload),
                 attempt=job.attempts,
-                worker_id=self.worker_id,
+                lease=lease,
                 sessionmaker=self.sessionmaker,
                 settings=self.settings,
             )
@@ -145,11 +149,18 @@ class Worker:
                 ctx, f"No handler registered for job kind {ctx.kind!r}", retry=False
             )
             return
-        beat = asyncio.create_task(self._heartbeat_loop(ctx.job_id))
+        lost = asyncio.Event()
+        running = asyncio.ensure_future(handler(ctx))
+        beat = asyncio.create_task(self._heartbeat_loop(ctx, running, lost))
         try:
-            result = await handler(ctx)
+            result = await running
         except JobCancelledError:
             log.info("job cancelled", extra={"job_id": str(ctx.job_id), "kind": ctx.kind})
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if not lost.is_set() or (current is not None and current.cancelling()):
+                raise  # the worker itself is stopping
+            log.warning("job lease lost, handler aborted", extra={"job_id": str(ctx.job_id)})
         except Exception as exc:  # handler code is arbitrary; the failure is recorded on the job
             log.warning(
                 "job handler failed",
@@ -160,10 +171,12 @@ class Worker:
                     "error_type": type(exc).__name__,
                 },
             )
-            await self._record_failure(ctx, f"{type(exc).__name__}: {exc}")
+            # A database error quotes its parameters, which can hold document text.
+            detail = "database error" if isinstance(exc, SQLAlchemyError) else str(exc)
+            await self._record_failure(ctx, f"{type(exc).__name__}: {detail}")
         else:
             async with self.sessionmaker() as session:
-                done = await queue.complete(session, ctx.job_id, self.worker_id, result)
+                done = await queue.complete(session, ctx.job_id, ctx.lease, result)
             if not done:
                 log.info("job result discarded", extra={"job_id": str(ctx.job_id)})
         finally:
@@ -176,21 +189,31 @@ class Worker:
             await queue.fail(
                 session,
                 ctx.job_id,
-                self.worker_id,
+                ctx.lease,
                 error,
                 retry=retry,
                 backoff_base=self.settings.job_backoff_base_seconds,
             )
 
-    async def _heartbeat_loop(self, job_id: uuid.UUID) -> None:
+    async def _heartbeat_loop(
+        self, ctx: JobContext, running: "asyncio.Future[Any]", lost: asyncio.Event
+    ) -> None:
         interval = self.settings.job_heartbeat_interval_seconds
         while True:
             await asyncio.sleep(interval)
             try:
                 async with self.sessionmaker() as session:
-                    await queue.heartbeat(session, job_id, self.worker_id)
+                    if await queue.heartbeat(session, ctx.job_id, ctx.lease):
+                        continue
+                    # After a cancel the handler stops at its own checkpoint and tidies up.
+                    if await queue.is_cancelled(session, ctx.job_id):
+                        continue
             except (SQLAlchemyError, OSError) as exc:
                 log.warning("heartbeat failed", extra={"error_type": type(exc).__name__})
+                continue
+            lost.set()
+            running.cancel()
+            return
 
     # -- test helper -------------------------------------------------------------------------
 

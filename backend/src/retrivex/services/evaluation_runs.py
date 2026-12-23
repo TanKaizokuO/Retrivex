@@ -21,7 +21,7 @@ from decimal import Decimal
 from typing import Any
 
 import anyio.to_thread
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.bench import report
@@ -262,6 +262,24 @@ async def _load(
             details={"reason": "missing_input"},
         )
     return run, project, dataset
+
+
+@queue.on_abandoned(EVALUATION_KIND)
+@queue.on_abandoned(BENCHMARK_KIND)
+async def _settle_evaluation(
+    session: AsyncSession, job_id: uuid.UUID, payload: dict[str, Any], reason: str
+) -> None:
+    """The job ended without the handler: the run must not stay `pending` or `running`."""
+    try:
+        evaluation_id = uuid.UUID(str(payload["evaluation_id"]))
+    except (KeyError, ValueError):
+        return
+    error = "Cancelled" if reason == "cancelled" else "The job stopped before the run finished"
+    await session.execute(
+        update(Evaluation)
+        .where(Evaluation.id == evaluation_id, Evaluation.status.in_(("pending", "running")))
+        .values(status="failed", error=error, completed_at=_now())
+    )
 
 
 # -- evaluation.run -----------------------------------------------------------------------------

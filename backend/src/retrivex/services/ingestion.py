@@ -72,6 +72,13 @@ async def enqueue_processing(
     return job.id
 
 
+async def lock_and_check_active(session: AsyncSession, document: Document) -> bool:
+    """Lock the document row (so two reprocess calls cannot both queue) and report whether a job
+    for it is still queued or running. Its stored status does not decide this."""
+    await session.refresh(document, with_for_update=True)
+    return await queue.has_active_job(session, PROCESS_JOB_KIND, "document_id", str(document.id))
+
+
 async def store_document(
     session: AsyncSession,
     settings: Settings,

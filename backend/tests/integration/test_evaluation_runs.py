@@ -4,6 +4,7 @@ covers: F-EVL-09, F-EVL-01, F-EVL-02, F-EVL-03, F-EVL-04, F-EVL-05, F-EVL-06
 """
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ import evalkit
 from evalkit import P
 from retrivex.config import Settings
 from retrivex.db.models.evaluation import Evaluation, EvaluationResult
+from retrivex.jobs import queue
 from retrivex.jobs.worker import Worker
 from retrivex.main import create_app
 
@@ -499,3 +501,22 @@ async def test_a_cancelled_evaluation_stops_and_is_marked_failed(
     run = await finish(client, worker, h, await start(client, h, pid, did, config=HYBRID))
     assert run["status"] == "failed" and run["error"] == "Cancelled"
     assert (await results(client, h, run["id"]))["total"] == 0
+
+
+async def test_a_run_whose_worker_dies_is_marked_failed(
+    client: httpx.AsyncClient,
+    worker: Worker,
+    env,
+    app: FastAPI,  # type: ignore[no-untyped-def]
+) -> None:
+    # covers: F-EVL-09, X-JOB-01
+    pid, did, h = env
+    created = await start(client, h, pid, did, config=HYBRID)
+    async with app.state.sessionmaker() as session:
+        job = await queue.claim(session, "dead-claim")
+        assert job is not None
+        job.heartbeat_at = datetime.now(UTC) - timedelta(minutes=2)
+        await session.commit()
+    await worker.requeue_stale()
+    got = (await client.get(f"{E}/{created.json()['id']}", headers=h)).json()
+    assert got["status"] == "failed" and "stopped before the run finished" in got["error"]

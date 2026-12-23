@@ -302,7 +302,7 @@ async def reprocess_document(
 ) -> JobAccepted:
     """Retry extraction (for example after a failure): resets the state and queues a new job."""
     document = await owned_or_404(session, Document, document_id, user, resource="document")
-    if document.status == "processing":
+    if await ingestion.lock_and_check_active(session, document):
         raise AppError(
             ErrorCode.ALREADY_EXISTS,
             "The document is already being processed",

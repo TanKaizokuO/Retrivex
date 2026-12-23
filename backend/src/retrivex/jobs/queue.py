@@ -1,20 +1,25 @@
 """Postgres-backed job queue (D2, X-JOB-01).
 
-Every function takes an `AsyncSession` and commits its own transaction. State changes made by a
-worker are guarded by `status = 'running' AND locked_by = <worker>`, so a worker that lost its
-lease (stale requeue, cancel) cannot overwrite the job's current state.
+Every function takes an `AsyncSession` and commits its own transaction (`lock_lease` and
+`has_active_job` leave it open). `jobs.locked_by` holds a lease token that is new for every claim,
+and a claimant's writes are guarded by `status = 'running' AND locked_by = <token>`, so a claimant
+that lost its lease (stale requeue, cancel) cannot overwrite the job's current state.
+
+When a job ends without its handler finishing the work (cancelled, out of attempts, stalled), the
+hook registered with `on_abandoned` for its kind settles the domain row in the same transaction.
 """
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.db.models.job import TERMINAL_STATUSES, Job
+from retrivex.ingest.extraction import sanitize_text
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +27,46 @@ DEFAULT_MAX_ATTEMPTS = 3
 DEFAULT_STALE_AFTER_SECONDS = 60.0
 DEFAULT_BACKOFF_BASE_SECONDS = 2.0
 MAX_ERROR_CHARS = 2000
+ACTIVE_STATUSES = ("queued", "running")
+
+# (session, job_id, payload, reason); reason is "cancelled", "failed" or "stalled".
+AbandonHook = Callable[[AsyncSession, uuid.UUID, dict[str, Any], str], Awaitable[None]]
+_ABANDON_HOOKS: dict[str, AbandonHook] = {}
+
+
+def on_abandoned(kind: str) -> Callable[[AbandonHook], AbandonHook]:
+    """Register the hook for a job kind (one per kind). It must not commit."""
+
+    def decorator(func: AbandonHook) -> AbandonHook:
+        _ABANDON_HOOKS[kind] = func
+        return func
+
+    return decorator
+
+
+async def _abandon(
+    session: AsyncSession, job_id: uuid.UUID, kind: str, payload: dict[str, Any], reason: str
+) -> None:
+    hook = _ABANDON_HOOKS.get(kind)
+    if hook is not None:
+        await hook(session, job_id, payload, reason)
+
+
+async def has_active_job(
+    session: AsyncSession,
+    kind: str,
+    key: str,
+    value: str,
+    *,
+    exclude: uuid.UUID | None = None,
+) -> bool:
+    """Whether a queued or running job of `kind` has `payload[key] == value`."""
+    stmt = select(Job.id).where(
+        Job.kind == kind, Job.status.in_(ACTIVE_STATUSES), Job.payload[key].astext == value
+    )
+    if exclude is not None:
+        stmt = stmt.where(Job.id != exclude)
+    return (await session.execute(stmt.limit(1))).first() is not None
 
 
 def _now() -> datetime:
@@ -60,9 +105,10 @@ async def enqueue(
 
 
 async def claim(
-    session: AsyncSession, worker_id: str, *, kinds: Sequence[str] | None = None
+    session: AsyncSession, lease: str, *, kinds: Sequence[str] | None = None
 ) -> Job | None:
-    """Atomically take the oldest runnable job (`FOR UPDATE SKIP LOCKED`), or None."""
+    """Atomically take the oldest runnable job (`FOR UPDATE SKIP LOCKED`), or None. `lease` must
+    be unique to this claim (at most 100 characters)."""
     now = _now()
     stmt = select(Job).where(Job.status == "queued", Job.run_after <= now)
     if kinds is not None:
@@ -77,7 +123,7 @@ async def claim(
         await session.rollback()
         return None
     job.status = "running"
-    job.locked_by = worker_id
+    job.locked_by = lease
     job.heartbeat_at = now
     job.started_at = job.started_at or now
     job.attempts += 1
@@ -86,28 +132,40 @@ async def claim(
     return job
 
 
+def _held(job_id: uuid.UUID, lease: str) -> tuple[ColumnElement[bool], ...]:
+    return (Job.id == job_id, Job.status == "running", Job.locked_by == lease)
+
+
 async def _guarded_update(
-    session: AsyncSession, job_id: uuid.UUID, worker_id: str, **values: Any
+    session: AsyncSession, job_id: uuid.UUID, lease: str, **values: Any
 ) -> bool:
-    stmt = (
-        update(Job)
-        .where(Job.id == job_id, Job.status == "running", Job.locked_by == worker_id)
-        .values(updated_at=_now(), **values)
-    )
+    stmt = update(Job).where(*_held(job_id, lease)).values(updated_at=_now(), **values)
     result = await session.execute(stmt)
     await session.commit()
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
-async def heartbeat(session: AsyncSession, job_id: uuid.UUID, worker_id: str) -> bool:
-    """Refresh the lease. False if the worker no longer owns the running job."""
-    return await _guarded_update(session, job_id, worker_id, heartbeat_at=_now())
+async def owns(session: AsyncSession, job_id: uuid.UUID, lease: str) -> bool:
+    """Whether `lease` still holds the running job."""
+    return (await session.execute(select(Job.id).where(*_held(job_id, lease)))).first() is not None
+
+
+async def lock_lease(session: AsyncSession, job_id: uuid.UUID, lease: str) -> bool:
+    """`owns`, keeping the job row locked until the caller's transaction ends, so that what the
+    caller writes next cannot race a cancel or a requeue."""
+    stmt = select(Job.id).where(*_held(job_id, lease)).with_for_update()
+    return (await session.execute(stmt)).first() is not None
+
+
+async def heartbeat(session: AsyncSession, job_id: uuid.UUID, lease: str) -> bool:
+    """Refresh the lease. False if it no longer holds the running job."""
+    return await _guarded_update(session, job_id, lease, heartbeat_at=_now())
 
 
 async def set_progress(
     session: AsyncSession,
     job_id: uuid.UUID,
-    worker_id: str,
+    lease: str,
     progress: int,
     message: str | None = None,
 ) -> bool:
@@ -115,20 +173,20 @@ async def set_progress(
     values: dict[str, Any] = {"progress": max(0, min(100, int(progress))), "heartbeat_at": _now()}
     if message is not None:
         values["message"] = message
-    return await _guarded_update(session, job_id, worker_id, **values)
+    return await _guarded_update(session, job_id, lease, **values)
 
 
 async def complete(
     session: AsyncSession,
     job_id: uuid.UUID,
-    worker_id: str,
+    lease: str,
     result: dict[str, Any] | None = None,
 ) -> bool:
     """Mark the job completed (progress 100). False if the lease was lost or it was cancelled."""
     return await _guarded_update(
         session,
         job_id,
-        worker_id,
+        lease,
         status="completed",
         result=result,
         progress=100,
@@ -141,58 +199,46 @@ async def complete(
 async def fail(
     session: AsyncSession,
     job_id: uuid.UUID,
-    worker_id: str,
+    lease: str,
     error: str,
     *,
     retry: bool = True,
     backoff_base: float = DEFAULT_BACKOFF_BASE_SECONDS,
 ) -> str | None:
     """Record a failure. Returns the new status (`queued` when it will retry, `failed` when the
-    attempts are exhausted or `retry` is False), or None if the worker no longer owns the job."""
-    error = error[:MAX_ERROR_CHARS]
-    row = (
-        await session.execute(
-            select(Job.attempts, Job.max_attempts).where(
-                Job.id == job_id, Job.status == "running", Job.locked_by == worker_id
-            )
-        )
-    ).one_or_none()
-    if row is None:
+    attempts are exhausted or `retry` is False), or None if the lease no longer holds the job."""
+    error = sanitize_text(error)[:MAX_ERROR_CHARS]
+    job = (
+        await session.execute(select(Job).where(*_held(job_id, lease)).with_for_update())
+    ).scalar_one_or_none()
+    if job is None:
         await session.rollback()
         return None
-    attempts, max_attempts = row
-    if retry and attempts < max_attempts:
-        ok = await _guarded_update(
-            session,
-            job_id,
-            worker_id,
-            status="queued",
-            error=error,
-            message="Retrying after an error",
-            progress=0,
-            locked_by=None,
-            run_after=_now() + timedelta(seconds=backoff_seconds(attempts, backoff_base)),
-        )
-        return "queued" if ok else None
-    ok = await _guarded_update(
-        session,
-        job_id,
-        worker_id,
-        status="failed",
-        error=error,
-        locked_by=None,
-        finished_at=_now(),
-    )
-    return "failed" if ok else None
+    now = _now()
+    job.error = error
+    job.locked_by = None
+    job.updated_at = now
+    if retry and job.attempts < job.max_attempts:
+        job.status = "queued"
+        job.message = "Retrying after an error"
+        job.progress = 0
+        job.run_after = now + timedelta(seconds=backoff_seconds(job.attempts, backoff_base))
+    else:
+        job.status = "failed"
+        job.finished_at = now
+        await _abandon(session, job.id, job.kind, job.payload, "failed")
+    status = job.status
+    await session.commit()
+    return status
 
 
 async def cancel(session: AsyncSession, job: Job) -> Job:
     """Cancel a queued or running job. A running handler notices via `is_cancelled`."""
     if job.status not in TERMINAL_STATUSES:
         now = _now()
-        await session.execute(
+        result = await session.execute(
             update(Job)
-            .where(Job.id == job.id, Job.status.in_(("queued", "running")))
+            .where(Job.id == job.id, Job.status.in_(ACTIVE_STATUSES))
             .values(
                 status="cancelled",
                 locked_by=None,
@@ -201,6 +247,8 @@ async def cancel(session: AsyncSession, job: Job) -> Job:
                 message="Cancelled",
             )
         )
+        if result.rowcount:  # type: ignore[attr-defined]
+            await _abandon(session, job.id, job.kind, job.payload, "cancelled")
         await session.commit()
         await session.refresh(job)
     return job
@@ -241,6 +289,7 @@ async def requeue_stale(
             job.status = "failed"
             job.finished_at = now
             job.error = "Worker stopped responding (heartbeat timed out); attempts exhausted"
+            await _abandon(session, job.id, job.kind, job.payload, "stalled")
         else:
             job.status = "queued"
             job.run_after = now

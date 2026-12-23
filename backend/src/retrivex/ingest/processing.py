@@ -1,12 +1,12 @@
 """Background document processing (F-DOC-08): the `document.process` job.
 
-Moves a document pending -> processing -> ready or failed. Extraction runs in a capped child
-process that dies with the job. A deterministic failure (corrupt file, no text layer, missing
-stored file, a resource cap) marks the document
-`failed` with a user-facing `error` and completes the job; an unexpected exception marks it
-`failed` and is re-raised so the queue retries. No model is called, so there is no `provider`;
-the extractor is recorded as `metadata.extractor`. Starting (re)processing deletes the document's
-stored chunks and recomputes the project counters.
+Moves a document pending -> processing -> ready or failed, and never leaves it `processing` once
+no job is working on it: every write holds the job's lease (`queue.lock_lease`). Extraction runs in
+a capped child process that dies with the job. A deterministic failure (corrupt file, no text layer,
+missing stored file, a resource cap) marks the document `failed` with a user-facing `error` and
+completes the job; an unexpected exception marks it `failed` and is re-raised so the queue retries.
+No model is called, so there is no `provider`; the extractor is recorded as `metadata.extractor`.
+Starting (re)processing deletes the document's stored chunks and recomputes the project counters.
 """
 
 import logging
@@ -15,12 +15,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 import anyio
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.config import Settings
 from retrivex.db.models.document import Document
 from retrivex.ingest import storage
 from retrivex.ingest.extraction import Extraction, ExtractionError
 from retrivex.ingest.isolated import Limits, extract_isolated
+from retrivex.jobs import queue
 from retrivex.jobs.worker import JobCancelledError, JobContext, register
 from retrivex.services import chunking_service, project_stats
 
@@ -29,11 +32,48 @@ logger = logging.getLogger(__name__)
 JOB_KIND = "document.process"
 MISSING_FILE_MESSAGE = "The stored file is missing"
 UNEXPECTED_MESSAGE = "Processing failed unexpectedly"
+SAVE_MESSAGE = "The extracted text could not be saved"
+ABANDONED_MESSAGES = {
+    "cancelled": "Processing was cancelled",
+    "failed": UNEXPECTED_MESSAGE,
+    "stalled": "Processing stopped because the worker stopped responding",
+}
+
+
+@queue.on_abandoned(JOB_KIND)
+async def _settle_document(
+    session: AsyncSession, job_id: uuid.UUID, payload: dict[str, Any], reason: str
+) -> None:
+    """The job ended without the handler: fail its document unless another job will do it."""
+    try:
+        document_id = uuid.UUID(str(payload["document_id"]))
+    except (KeyError, ValueError):
+        return
+    if await queue.has_active_job(
+        session, JOB_KIND, "document_id", str(document_id), exclude=job_id
+    ):
+        return
+    await session.execute(
+        update(Document)
+        .where(Document.id == document_id, Document.status.in_(("pending", "processing")))
+        .values(
+            status="failed",
+            is_processed=False,
+            error=ABANDONED_MESSAGES[reason],
+            updated_at=datetime.now(UTC),
+        )
+    )
+
+
+async def _hold_lease(session: AsyncSession, ctx: JobContext) -> None:
+    if not await queue.lock_lease(session, ctx.job_id, ctx.lease):
+        raise JobCancelledError(str(ctx.job_id))
 
 
 async def _mark(ctx: JobContext, document_id: uuid.UUID, **values: Any) -> bool:
     """Set columns on the document in a short transaction. False when the document is gone."""
     async with ctx.sessionmaker() as session:
+        await _hold_lease(session, ctx)
         document = await session.get(Document, document_id)
         if document is None:
             return False
@@ -67,6 +107,7 @@ async def process_document(ctx: JobContext) -> dict[str, Any] | None:
         raise ValueError("document.process needs a valid document_id") from exc
     await ctx.raise_if_cancelled()
     async with ctx.sessionmaker() as session:
+        await _hold_lease(session, ctx)
         document = await session.get(Document, document_id)
         if document is None:
             return {"document_id": str(document_id), "status": "missing"}
@@ -97,16 +138,22 @@ async def process_document(ctx: JobContext) -> dict[str, Any] | None:
         raise
     await ctx.raise_if_cancelled()
     merged = {**document.doc_metadata, **extraction.metadata}
-    stored = await _mark(
-        ctx,
-        document_id,
-        status="ready",
-        is_processed=True,
-        error=None,
-        extracted_text=extraction.text,
-        page_count=extraction.page_count,
-        doc_metadata=merged,
-    )
+    try:
+        stored = await _mark(
+            ctx,
+            document_id,
+            status="ready",
+            is_processed=True,
+            error=None,
+            extracted_text=extraction.text,
+            page_count=extraction.page_count,
+            doc_metadata=merged,
+        )
+    except JobCancelledError:
+        raise
+    except Exception:
+        await _fail(ctx, document_id, SAVE_MESSAGE)
+        raise
     await ctx.set_progress(100, "Done")
     if not stored:
         return {"document_id": str(document_id), "status": "missing"}
