@@ -16,7 +16,7 @@ from typing import Any, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from retrivex.chunking.base import ChunkConfig
-from retrivex.retrieval.base import DEFAULT_FETCH_K
+from retrivex.retrieval.base import DEFAULT_FETCH_K, candidate_pool
 
 SCHEMA_VERSION = 1
 DEFAULT_K_VALUES = (1, 3, 5, 10)
@@ -149,8 +149,9 @@ class SweepSpec(BaseModel):
     `groups` restricts the golden items to those groups (None = all); `documents` restricts the
     corpus to those filenames (None = all) and drops golden items whose document is left out.
     `seed` fixes the chunk ids (which break score ties), so a sweep is reproducible per seed.
-    `candidates` is how many chunks a reranker receives; `fetch_k` is the default retrieval
-    breadth (a retriever's own `fetch_k` parameter wins).
+    `candidates` is how many chunks a reranker receives. Every cell retrieves with the same
+    `breadth` (at least `fetch_k`), reranked or not; a retriever's own `fetch_k` parameter may
+    raise it for that retriever's cells and must not be below it.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -184,10 +185,27 @@ class SweepSpec(BaseModel):
             raise ValueError("the sweep contains duplicate configurations")
         return self
 
+    @model_validator(mode="after")
+    def _retriever_breadth(self) -> Self:
+        for retriever in self.retrievers:
+            value = retriever.params.get("fetch_k", self.breadth)
+            if not isinstance(value, int) or value < self.breadth:
+                raise ValueError(
+                    f"{retriever.name}: fetch_k must be at least {self.breadth}, the breadth of "
+                    "this sweep (a smaller one would be raised to it)"
+                )
+        return self
+
     @property
     def depth(self) -> int:
         """How many ranked chunks each query keeps (at least 10 for MRR@10 and nDCG@10)."""
         return max([10, *self.k_values, *self.recall_ks])
+
+    @property
+    def breadth(self) -> int:
+        """The `fetch_k` of every cell: the candidate pool of the longest ranking any cell of
+        this sweep asks for (`depth` without a reranker, `candidates` with one)."""
+        return candidate_pool(max(self.depth, self.candidates), self.fetch_k)
 
     def configs(self) -> Iterator[SweepConfig]:
         """Every cell, with the chunker and model as the outer loops so chunking, embedding and

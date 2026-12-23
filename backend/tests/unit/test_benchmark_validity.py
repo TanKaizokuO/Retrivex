@@ -11,9 +11,11 @@ from typing import Any
 
 import pytest
 
-from retrivex.bench.config import SweepSpec
+from retrivex.bench import sweep as sweep_module
+from retrivex.bench.config import SweepSpec, load_sweep
 from retrivex.bench.golden import CorpusDoc, GoldenItem, Span, load_corpus, load_golden
 from retrivex.bench.sweep import SweepRun, item_metrics, prepare_items, run_sweep
+from retrivex.chunking.base import ChunkConfig
 from retrivex.evaluation import runner
 from retrivex.evaluation.metrics import is_supported
 from retrivex.providers.embeddings.hash import HashEmbedder
@@ -23,9 +25,9 @@ from retrivex.rerank.bm25 import BM25Reranker
 from retrivex.rerank.cross_encoder import CrossEncoderReranker
 from retrivex.rerank.llm import LLMListwiseReranker, LLMPointwiseReranker, parse_permutation
 from retrivex.rerank.simple import DiversityReranker
-from retrivex.retrieval.base import RetrievalRequest, RetrievedChunk
+from retrivex.retrieval.base import RetrievalRequest, RetrievedChunk, candidate_pool
 from retrivex.retrieval.memory_backend import MemoryChunk, MemorySearchBackend
-from retrivex.retrieval.strategies import keyword, parent_document
+from retrivex.retrieval.strategies import hybrid, keyword, parent_document
 
 ROOT = Path(__file__).resolve().parents[3]
 CORPUS = ROOT / "samples" / "corpus"
@@ -78,6 +80,84 @@ def test_mmr_hands_a_reranker_a_different_set_from_semantic(
     assert all(len(s) == len(m) == both.candidates for s, m in zip(semantic, mmr, strict=True))
     differing = sum(s != m for s, m in zip(semantic, mmr, strict=True))
     assert differing > len(semantic) // 2
+
+
+# -- one candidate pool, whoever asks ------------------------------------------------------------
+
+
+def test_unreranked_ranking_is_the_start_of_what_a_reranker_receives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    received: list[list[uuid.UUID]] = []
+    returned: list[list[uuid.UUID]] = []
+    build = rerank_registry.build
+    raw_top1 = sweep_module.raw_top1
+
+    def spying_build(*args: Any, **kwargs: Any) -> Any:
+        inner = build(*args, **kwargs)
+
+        class Spy:
+            name = inner.name
+
+            async def rerank(self, query: str, items: Sequence[RetrievedChunk], top_k: int) -> Any:
+                received.append([i.chunk_id for i in items])
+                return await inner.rerank(query, items, top_k)
+
+        return Spy()
+
+    def spying_top1(ranking: Sequence[RetrievedChunk], kind: str | None = None) -> Any:
+        if kind is None:
+            returned.append([c.chunk_id for c in ranking])
+        return raw_top1(ranking, kind)
+
+    monkeypatch.setattr(rerank_registry, "build", spying_build)
+    monkeypatch.setattr(sweep_module, "raw_top1", spying_top1)
+    docs, items = load_corpus(CORPUS), load_golden(GOLDEN)
+    for name in ("semantic", "keyword", "hybrid", "mmr"):
+        received.clear()
+        returned.clear()
+        sweep(spec(retrievers=[{"name": name}], rerankers=["none", "bm25"]), docs, items)
+        assert len(returned) == len(received) == len(items), name
+        differing = sum(a != b[: len(a)] for a, b in zip(returned, received, strict=True))
+        assert differing == 0, f"{name}: {differing} of {len(items)} questions differ"
+
+
+async def test_hybrid_top_5_does_not_depend_on_top_k() -> None:
+    docs, items = load_corpus(CORPUS), load_golden(GOLDEN)
+    embedder = HashEmbedder("retrivex-hash-384", 384)
+    config = ChunkConfig(method="recursive", chunk_size=512, overlap=50)
+    chunks = await sweep_module._chunk_corpus(docs, config, embedder, FakeLLM())
+    index = await sweep_module._build_index(
+        spec(), docs, chunks, embedder, sweep_module.EmbeddingCache()
+    )
+    for item in items:
+        vector = (await embedder.embed_documents([item.question]))[0]
+        first: list[list[uuid.UUID]] = []
+        for top_k in (5, 10, 20):
+            request = RetrievalRequest(query=item.question, query_vector=vector, top_k=top_k)
+            found = await hybrid(index.backend, request)
+            first.append([c.chunk_id for c in found.chunks][:5])
+        assert first[0] == first[1] == first[2], item.id
+
+
+@pytest.mark.parametrize(
+    ("top_k", "fetch_k", "pool"),
+    [(5, 20, 40), (20, 20, 40), (30, 20, 60), (100, 20, 200), (5, 200, 200), (100, 200, 200)],
+)
+def test_candidate_pool(top_k: int, fetch_k: int, pool: int) -> None:
+    assert candidate_pool(top_k, fetch_k) == pool
+
+
+def test_the_committed_sweeps_have_one_breadth_each() -> None:
+    sweeps = ROOT / "bench" / "sweeps"
+    assert load_sweep(sweeps / "default.json").breadth == 40
+    assert load_sweep(sweeps / "contextual_ab.json").breadth == 80
+
+
+def test_a_retriever_fetch_k_below_the_breadth_is_refused() -> None:
+    with pytest.raises(ValueError, match="fetch_k must be at least 40"):
+        spec(retrievers=[{"name": "mmr", "params": {"fetch_k": 20}}])
+    assert spec(retrievers=[{"name": "mmr", "params": {"fetch_k": 60}}]).breadth == 40
 
 
 # -- an equal budget of retrieved characters ------------------------------------------------------

@@ -377,7 +377,7 @@ async def case_hybrid_is_the_weighted_sum_of_normalised_legs(env: ContractEnv) -
     """score = alpha * normalised vector + (1 - alpha) * normalised keyword (F-RET-03)."""
     req = request("pasta water boil", top_k=5, alpha=0.7)
     assert req.query_vector is not None
-    pool = 10
+    pool = 40
     vec = await env.a.vector_search(req.query_vector, pool)
     kw = await env.a.keyword_search(req.query, pool)
     vnorm = dict(zip(_ids(vec), normalise_minmax([c.score for c in vec]), strict=True))

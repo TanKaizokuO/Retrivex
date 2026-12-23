@@ -595,11 +595,9 @@ async def _run_cell(
 
     params = dict(config.retriever.params)
     top_k = spec.candidates if reranker is not None else spec.depth
-    fetch_k = max(int(params.pop("fetch_k", spec.fetch_k)), top_k)
-    if "mmr" in (config.retriever.name, params.get("base_method")):
-        # MMR chooses among `fetch_k` candidates; with no more than it returns, it would hand a
-        # reranker exactly the semantic candidates.
-        fetch_k = max(fetch_k, 2 * top_k)
+    # The same breadth with and without a reranker, or the reranker's effect would contain a
+    # candidate-pool effect. It is at least twice `top_k`, so MMR always has a choice.
+    fetch_k = int(params.pop("fetch_k", spec.breadth))
     augmenter = Augmenter(llm) if info.needs_llm else None
     embed = _embed_function(embedder)
 

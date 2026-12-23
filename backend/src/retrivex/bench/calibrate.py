@@ -572,6 +572,7 @@ async def run_calibration(
                 "embedding_providers",
                 "llm_provider",
                 "llm_model",
+                "candidate_pool",
                 "corpus",
                 "golden",
                 "label_source",

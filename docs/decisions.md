@@ -51,3 +51,14 @@ Copied into `docs/decisions.md` in P00. Each decision resolves a spec open quest
 | R6 | **Spec details not read in this plan.** Per-feature formulas live in s3. | Builders must read their ranges; where s3 conflicts with this plan, the decisions in section 5 win, and other s3 details win over the plan's summaries. |
 | R7 | **Cross-phase interface drift** (for example `RetrievedChunk`, `LLMTask`, the vocabulary). | Changes must be additive. A builder changing a shared type updates all callers and tests in the same phase and notes it in the build log. |
 | R8 | **Long builds hitting context limits.** | Phases are sized at ≤ 10 files. If a builder approaches its context limit, it commits a green partial state, logs PARTIAL with the remaining items, and the orchestrator dispatches a follow-up "PNNb". |
+
+### 5.3 Amendments
+
+**D18, 2026-12-24 (M1): one candidate-pool rule.** Each leg of `semantic`, `keyword`, `hybrid` and `metadata_filter`
+fetches `max(40, fetch_k, 2 * top_k)` candidates (`retrieval/base.candidate_pool`), in the product and the benchmark.
+This deviates from the spec's `2 * top_k` (F-RET-01..03) and `3 * top_k` (F-RET-09). The hybrid score is a min-max
+over the pool, so the pool must not depend on how many results the caller asks for: before, the product (`top_k` 5),
+the sweep (10) and the candidates for a reranker (20) each scored differently. A sweep gives every cell the same
+breadth, `max(spec.fetch_k, 40, 2 * max(depth, candidates))`, reranked or not. 40 is what the old rule already gave a
+reranked cell at 20 candidates, and pgvector's default `hnsw.ef_search`. The rule was not chosen by score: with the
+hash embedder it makes the published fixed-default figure worse.

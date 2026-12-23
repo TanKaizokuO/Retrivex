@@ -479,12 +479,21 @@ def test_another_corpus_is_refused_beside_the_published_results(repo: Path) -> N
 def test_another_measurement_revision_is_refused_too(
     monkeypatch: pytest.MonkeyPatch, repo: Path
 ) -> None:
-    monkeypatch.setattr(report, "MEASUREMENT_REVISION", 2)
+    monkeypatch.setattr(report, "MEASUREMENT_REVISION", report.MEASUREMENT_REVISION + 1)
     result = _small_calibration("samples/corpus", "bench/results/calibration_x")
     assert result.exit_code == 1 and "measurement revision" in result.output
 
 
-def test_the_sample_corpus_may_join_results_written_without_hashes(repo: Path) -> None:
+def test_the_sample_corpus_may_join_results_written_without_hashes(
+    monkeypatch: pytest.MonkeyPatch, repo: Path
+) -> None:
+    # Such results are revision 1, so make the copies and the running code exactly that.
+    monkeypatch.setattr(report, "MEASUREMENT_REVISION", 1)
+    for published in (repo / "bench" / "results").glob("*/results.json"):
+        document = json.loads(published.read_text(encoding="utf-8"))
+        for key in ("corpus_sha256", "golden_sha256", "measurement_revision"):
+            document["environment"].pop(key, None)
+        published.write_text(json.dumps(document), encoding="utf-8")
     result = _small_calibration("samples/corpus", "bench/results/calibration_x")
     assert result.exit_code == 0, result.output
     path = repo / "bench" / "results" / "calibration_x" / "results.json"

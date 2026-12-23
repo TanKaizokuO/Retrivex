@@ -24,10 +24,23 @@ DEFAULT_PARENT_SIZE = 2000
 MAX_TOP_K = 100
 MAX_FETCH_K = 200
 RRF_K = 60
+FUSION_POOL = 40  # floor of `candidate_pool`
 DEFAULT_WINDOW = 3  # sentences on each side of the best sentence (F-RET-06)
 MAX_WINDOW = 10
 DEFAULT_VARIANTS = 3  # queries including the original (F-QRY-05)
 MAX_VARIANTS = 5
+
+
+def candidate_pool(top_k: int, fetch_k: int) -> int:
+    """How many candidates each leg of semantic, keyword, hybrid and metadata-filter search
+    fetches: `max(FUSION_POOL, fetch_k, 2 * top_k)`.
+
+    The hybrid score is a min-max over this pool, so the pool must not depend on how many results
+    the caller wants: up to `top_k` 20 (at the default `fetch_k`) every caller scores alike and a
+    shorter ranking is the start of a longer one. 40 is also pgvector's default `hnsw.ef_search`.
+    """
+    return max(FUSION_POOL, fetch_k, 2 * top_k)
+
 
 # Turns texts into vectors (the query's embedding model). Raise `EmbedFailure` when it cannot.
 EmbedFn = Callable[[Sequence[str]], Awaitable[list[list[float]]]]

@@ -187,7 +187,7 @@ async def test_hybrid_worked_example_alpha_07() -> None:
     )
     request = RetrievalRequest(query="q", query_vector=[1.0], top_k=3, alpha=0.7)
     result = await hybrid(stub, request)
-    assert stub.calls == [("vector", 6), ("keyword", 6)]  # 2 * top_k per leg
+    assert stub.calls == [("vector", 40), ("keyword", 40)]  # the candidate pool per leg
     by_id = {c.chunk_id.int: c for c in result.chunks}
     # vector norm: 1 -> 1.0, 2 -> 0.5, 3 -> 0.0; keyword norm: 2 -> 1.0, 4 -> 0.0
     assert math.isclose(by_id[1].score, 0.7 * 1.0)
@@ -202,10 +202,10 @@ async def test_alpha_extremes_run_one_leg_and_single_result_scores_one() -> None
     # covers: F-RET-03, F-RET-01, F-RET-02
     stub = StubBackend(vector=[_hit(1, 0.42)], keyword=[_hit(9, 3.0), _hit(8, 3.0)])
     vec = await hybrid(stub, RetrievalRequest(query="q", query_vector=[1.0], alpha=1.0))
-    assert stub.calls == [("vector", 10)] and vec.chunks[0].score == 1.0 and vec.status == "ok"
+    assert stub.calls == [("vector", 40)] and vec.chunks[0].score == 1.0 and vec.status == "ok"
     stub.calls.clear()
     key = await hybrid(stub, RetrievalRequest(query="q", query_vector=[1.0], alpha=0.0))
-    assert stub.calls == [("keyword", 10)]
+    assert stub.calls == [("keyword", 40)]
     assert [c.score for c in key.chunks] == [1.0, 1.0]  # equal scores normalise to 1
     assert [c.chunk_id.int for c in key.chunks] == [8, 9]  # ties break by chunk id
 

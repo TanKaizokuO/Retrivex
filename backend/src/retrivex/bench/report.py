@@ -34,7 +34,7 @@ RESULTS_MD = "results.md"
 MRR_KEY = f"mrr@{MRR_K}"
 # How a cell is measured. Results of different revisions are not compared or reported together;
 # a document without the key is revision 1.
-MEASUREMENT_REVISION = 1
+MEASUREMENT_REVISION = 2
 NO_VERDICT = "no verdict: no group could be measured completely"
 # Fields that change between identical runs (timings, clock, repository state).
 VOLATILE_CONFIG_KEYS = ("latency_ms",)
@@ -83,6 +83,7 @@ def build_document(
             "golden": golden,
             "documents": run.documents,
             "corpus_chars": run.corpus_chars,
+            "candidate_pool": run.spec.breadth,
             "golden_counts": run.golden_counts,
             "embedding_cache": {"hits": run.cache_hits, "misses": run.cache_misses},
             "label_source": "agent-curated (not human labels)",

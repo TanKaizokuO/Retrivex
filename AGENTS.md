@@ -44,7 +44,7 @@ Retrivex is a RAG pipeline builder, recommender and benchmark harness. Canonical
 - Data: UUID ids, timezone-aware UTC timestamps, schema only via numbered Alembic migrations (never `create_all`).
 - No silent fallbacks: degraded paths return explicit `status` / `source` / `error`. No bare `except:`.
 - Config: all settings in `config.py` with a `RETRIVEX_` prefix; defaults mirror `.env.example`. One defaults
-  source (chunk 512/50 chars, top_k 5, alpha 0.7, MMR lambda 0.5, fetch_k 20, RRF k 60).
+  source (chunk 512/50 chars, top_k 5, alpha 0.7, MMR lambda 0.5, fetch_k 20, 40 candidates per hybrid leg, RRF k 60).
 - TypeScript: strict, no `any`, API calls only through the generated client, TanStack Query for server state,
   accessible labels, `data-testid` on e2e controls, status as text plus colour.
 

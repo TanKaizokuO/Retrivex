@@ -4,9 +4,11 @@ semantic, keyword, hybrid, mmr, parent_document and metadata_filter. Each takes 
 `RetrievalRequest` and returns a `RetrievalResult`. Degraded paths (no query embedding, a leg that
 cannot run) are reported in `status` / `notes`, never hidden.
 
-Score notes: `semantic`, `keyword` and `hybrid` return min-max normalised scores (spec F-RET-01..03:
-a leg whose scores are all equal normalises to 1); `mmr` returns the raw query cosine similarity in
-MMR selection order; `parent_document` scores each parent by its best child's raw cosine.
+Score notes: `semantic`, `keyword`, `hybrid` and `metadata_filter` search a candidate pool that
+does not shrink with `top_k` (`base.candidate_pool`). `semantic`, `keyword` and `hybrid` return
+min-max normalised scores (spec F-RET-01..03: a leg whose scores are all equal normalises to 1);
+`mmr` returns the raw query cosine similarity in MMR selection order; `parent_document` scores
+each parent by its best child's raw cosine.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from retrivex.retrieval.base import (
     RetrievalResult,
     RetrievedChunk,
     SearchBackend,
+    candidate_pool,
     is_zero_vector,
     window_index_text,
 )
@@ -66,11 +69,12 @@ async def _fused(
     request: RetrievalRequest,
     *,
     alpha: float,
-    pool: int,
     stage: str,
     filters: RetrievalFilters | None,
 ) -> RetrievalResult:
-    """The hybrid retriever (F-RET-03). alpha 1 is semantic, alpha 0 is keyword."""
+    """The hybrid retriever (F-RET-03). alpha 1 is semantic, alpha 0 is keyword. Each leg
+    fetches `candidate_pool(top_k, fetch_k)` chunks and is min-max normalised over them."""
+    pool = candidate_pool(request.top_k, request.fetch_k)
     notes: list[str] = []
     legs: list[str] = []
     vector_hits: list[RetrievedChunk] = []
@@ -121,7 +125,6 @@ async def semantic(backend: SearchBackend, request: RetrievalRequest) -> Retriev
         backend,
         request,
         alpha=1.0,
-        pool=2 * request.top_k,
         stage="semantic",
         filters=request.filters,
     )
@@ -133,7 +136,6 @@ async def keyword(backend: SearchBackend, request: RetrievalRequest) -> Retrieva
         backend,
         request,
         alpha=0.0,
-        pool=2 * request.top_k,
         stage="keyword",
         filters=request.filters,
     )
@@ -145,19 +147,18 @@ async def hybrid(backend: SearchBackend, request: RetrievalRequest) -> Retrieval
         backend,
         request,
         alpha=request.alpha,
-        pool=2 * request.top_k,
         stage="hybrid",
         filters=request.filters,
     )
 
 
 async def metadata_filter(backend: SearchBackend, request: RetrievalRequest) -> RetrievalResult:
-    """Hybrid retrieval whose filters are applied before ranking (F-RET-09), pool 3 * top_k."""
+    """Hybrid retrieval whose filters are applied before ranking (F-RET-09), over the same
+    candidate pool: without filters it equals hybrid."""
     result = await _fused(
         backend,
         request,
         alpha=request.alpha,
-        pool=3 * request.top_k,
         stage="metadata_filter",
         filters=request.filters,
     )
