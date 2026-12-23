@@ -2,8 +2,8 @@
   "schema_version": 1,
   "kind": "backend_parity",
   "environment": {
-    "generated_at": "2026-12-23T13:21:57+00:00",
-    "git_sha": "d13ea02",
+    "generated_at": "2026-12-23T21:13:24+00:00",
+    "git_sha": "6edf82a",
     "embedding_providers": {
       "retrivex-hash-384": "retrivex"
     },
@@ -20,7 +20,11 @@
       "release_notes.md",
       "incident_report.pdf"
     ],
-    "label_source": "agent-curated (not human labels)"
+    "label_source": "agent-curated (not human labels)",
+    "corpus_sha256": "bb0d7c83a1a2f19f1e8696b86a836809fefddac2d913dbdad5570c48db20459c",
+    "golden_sha256": "9b4b978faa65f62d7fca3404d3743a433da79eb62855ee1b85aa6b4005c2beaa",
+    "in_sample": true,
+    "measurement_revision": 2
   },
   "chunking": {
     "method": "recursive",
@@ -52,14 +56,14 @@
     },
     "hybrid": {
       "memory": {
-        "mrr@10": 0.6712751322751322,
-        "recall@10": 0.8733333333333333,
-        "hit@10": 0.88
+        "mrr@10": 0.670015873015873,
+        "recall@10": 0.8533333333333334,
+        "hit@10": 0.8533333333333334
       },
       "postgres": {
-        "mrr@10": 0.6462592592592592,
-        "recall@10": 0.8533333333333334,
-        "hit@10": 0.8666666666666667
+        "mrr@10": 0.6743333333333333,
+        "recall@10": 0.8466666666666667,
+        "hit@10": 0.8533333333333334
       }
     }
   },

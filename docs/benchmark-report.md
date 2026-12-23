@@ -4,9 +4,9 @@ Generated from `bench/results/{default,calibration*,contextual_ab*,parity*}/resu
 
 ## Result
 
-**With `BAAI/bge-small-en-v1.5` embeddings and the corrected rules, the recommender run exactly as recommended does worse than a random grid cell and does worse than the fixed default.** Mean regret in MRR@10: recommender 0.115, random 0.104, fixed default 0.044. It picks the best config in 0/4 groups (chance 0.12) and a top-3 config in 0/4 (chance 0.31). The grid cell nearest to each recommendation (mean regret 0.128) does worse than a random cell and does worse than the fixed default. A difference of 0.01 or less counts as no difference. With 4 groups and no significance test, this describes these numbers and nothing wider.
+**With `BAAI/bge-small-en-v1.5` embeddings and the corrected rules, the recommender run exactly as recommended does worse than a random grid cell and does worse than the fixed default.** Mean regret in MRR@10: recommender 0.115, random 0.104, fixed default 0.044. It picks the best config in 0/4 groups (chance 0.12) and a top-3 config in 0/4 (chance 0.33). The grid cell nearest to each recommendation (mean regret 0.128) does worse than a random cell and does worse than the fixed default. A difference of 0.01 or less counts as no difference. With 4 groups and no significance test, this describes these numbers and nothing wider.
 
-With `retrivex-hash-384` the corrected rules give a recommendation that beats a random cell and beats the fixed default (0.095 against 0.134 and 0.162).
+With `retrivex-hash-384` the corrected rules give a recommendation that beats a random cell and beats the fixed default (0.095 against 0.134 and 0.167).
 
 Every calibration run over the headline grid (the grid without the stubbed LLM reranker: 48 cells per group), by MRR@10:
 
@@ -15,10 +15,10 @@ Every calibration run over the headline grid (the grid without the stubbed LLM r
 | `BAAI/bge-small-en-v1.5` | corrected | Recommender, exactly as recommended | 0/4 | 0/4 | 0.115 | 0.149 |
 | `BAAI/bge-small-en-v1.5` | corrected | Recommender, nearest grid cell | 0/4 | 0/4 | 0.128 | 0.165 |
 | `BAAI/bge-small-en-v1.5` | corrected | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 1/4 | 0.044 | 0.059 |
-| `BAAI/bge-small-en-v1.5` | corrected | Random grid cell (expected) | 0.12/4 | 0.31/4 | 0.104 | n/a |
+| `BAAI/bge-small-en-v1.5` | corrected | Random grid cell (expected) | 0.12/4 | 0.33/4 | 0.104 | n/a |
 | `retrivex-hash-384` | corrected | Recommender, exactly as recommended | 0/4 | 0/4 | 0.095 | 0.120 |
 | `retrivex-hash-384` | corrected | Recommender, nearest grid cell | 0/4 | 0/4 | 0.108 | 0.165 |
-| `retrivex-hash-384` | corrected | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0.162 | 0.185 |
+| `retrivex-hash-384` | corrected | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0.167 | 0.185 |
 | `retrivex-hash-384` | corrected | Random grid cell (expected) | 0.12/4 | 0.29/4 | 0.134 | n/a |
 
 The same by MRR within 2,000 retrieved characters, which does not reward larger chunks:
@@ -28,10 +28,10 @@ The same by MRR within 2,000 retrieved characters, which does not reward larger 
 | `BAAI/bge-small-en-v1.5` | corrected | Recommender, exactly as recommended | 0/4 | 0/4 | 0.112 | 0.158 |
 | `BAAI/bge-small-en-v1.5` | corrected | Recommender, nearest grid cell | 0/4 | 0/4 | 0.126 | 0.165 |
 | `BAAI/bge-small-en-v1.5` | corrected | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 1/4 | 0.043 | 0.062 |
-| `BAAI/bge-small-en-v1.5` | corrected | Random grid cell (expected) | 0.12/4 | 0.29/4 | 0.108 | n/a |
+| `BAAI/bge-small-en-v1.5` | corrected | Random grid cell (expected) | 0.12/4 | 0.31/4 | 0.108 | n/a |
 | `retrivex-hash-384` | corrected | Recommender, exactly as recommended | 0/4 | 0/4 | 0.097 | 0.120 |
 | `retrivex-hash-384` | corrected | Recommender, nearest grid cell | 0/4 | 0/4 | 0.110 | 0.165 |
-| `retrivex-hash-384` | corrected | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0.173 | 0.203 |
+| `retrivex-hash-384` | corrected | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0.178 | 0.203 |
 | `retrivex-hash-384` | corrected | Random grid cell (expected) | 0.12/4 | 0.29/4 | 0.148 | n/a |
 
 ## What explains the recommender's result: its reranker
@@ -44,10 +44,10 @@ With no cross-encoder available the rules recommend a BM25 rerank whatever the e
 |---|---|---|---|---|
 | semantic | 0.857 | 0.811 | -0.046 | 17/24 |
 | keyword | 0.840 | 0.794 | -0.046 | 17/24 |
-| hybrid(a=0.7) | 0.884 | 0.811 | -0.074 | 19/24 |
+| hybrid(a=0.7) | 0.885 | 0.811 | -0.075 | 19/24 |
 | mmr(lambda=0.5) | 0.831 | 0.812 | -0.019 | 15/24 |
 
-Nearest grid cell of each recommendation that reranks with BM25 (4 of 4 groups): mean regret 0.128 as recommended, 0.045 for the same cell without the reranker (fixed default: 0.044).
+Nearest grid cell of each recommendation that reranks with BM25 (4 of 4 groups): mean regret 0.128 as recommended, 0.040 for the same cell without the reranker (fixed default: 0.044).
 
 ### `retrivex-hash-384`
 
@@ -55,17 +55,17 @@ Nearest grid cell of each recommendation that reranks with BM25 (4 of 4 groups):
 |---|---|---|---|---|
 | semantic | 0.707 | 0.809 | +0.102 | 1/24 |
 | keyword | 0.840 | 0.794 | -0.046 | 18/24 |
-| hybrid(a=0.7) | 0.788 | 0.809 | +0.021 | 7/24 |
+| hybrid(a=0.7) | 0.789 | 0.809 | +0.020 | 7/24 |
 | mmr(lambda=0.5) | 0.680 | 0.809 | +0.129 | 0/24 |
 
-Nearest grid cell of each recommendation that reranks with BM25 (4 of 4 groups): mean regret 0.108 as recommended, 0.135 for the same cell without the reranker (fixed default: 0.162).
+Nearest grid cell of each recommendation that reranks with BM25 (4 of 4 groups): mean regret 0.108 as recommended, 0.125 for the same cell without the reranker (fixed default: 0.167).
 
 ## What was wrong with the earlier numbers
 
-A review of the code behind the previously published results (commit 8206876) found these faults. All are fixed, and every result here was regenerated; the recommender rules, golden set, corpus and grid are unchanged.
+A review of the code behind the previously published results (commit 8206876) found these faults. All were fixed and every result was regenerated after that review, with the recommender rules, golden set, corpus and grid unchanged.
 
 - **The benchmark did not describe the product's keyword search.** Postgres required every word of the question (`websearch_to_tsquery`); the in-memory BM25 of the benchmark accepts any. Measured before the fix, on the 75 answerable questions (chunks of 512/50): keyword MRR@10 0.260 on Postgres against 0.784 in memory, with no result at all for 52 questions; hybrid 0.615 against 0.671 (hash) and 0.842 against 0.869 (bge). The product now matches any term; the current figures are below.
-- **MMR with a reranker was plain semantic search.** MMR chose 20 of 20 candidates. It now chooses from twice as many as it returns, where the index has them.
+- **MMR with a reranker was plain semantic search.** MMR chose 20 of 20 candidates. It now chooses from the same number of candidates in every cell of a sweep (40 here), where the index has them.
 - **A fixed k favours large chunks**, which read more text. Hit rate and MRR within 2,000 retrieved characters are now shown beside the MRR@10 figures.
 - **The unanswerable top-1 score was 1.0 by construction** (min-max scaling). It is now the raw score, and left out where the score is only a rank.
 - **nDCG's ideal ignored parent and sentence windows**, which could score a hit as 0.
@@ -83,6 +83,38 @@ Headline figures published before these fixes (mean regret in MRR@10, lower is b
 
 The "corrected" rules are those of P22b: the short-document modifier no longer shrinks a `code_aware` chunk. That correction was prompted by a result for the code group on this same corpus, so it is not independently tested. Results from before it are in git history and `docs/build-log.md`.
 
+### Second review
+
+A second review (of commit eddb257) found that the candidate pool depended on the number of results asked for. In the default sweep each search leg fetched 20 candidates without a reranker and 40 with one, and the product fetched 10. The hybrid score is a min-max over that pool, so the measured effect of a reranker included a pool effect, and the product's top 5 differed from the benchmark's first 5 in 29 of 75 questions (hybrid, hash embedder, recursive 512/50). Both now use one rule: each leg of semantic, keyword, hybrid and metadata-filter search fetches `max(40, fetch_k, 2 * top_k)` candidates, and every cell of a sweep gets the same breadth (40 in the default grid, 80 in the A/B). The rule was chosen for that consistency, not for the score.
+
+The same review found that the unanswerable top-1 figure (`unans. top-1` in the sweep tables) was the best score anywhere in the list, not the first result's. It now reads the first result; no other metric uses it.
+
+A failed query, a question that does not fit the corpus and a group missing from a mean are now errors or are named. None had occurred in the published runs.
+
+Before (commit eddb257) and after, with the same rules, corpus, questions and grid. Regret and failure@20: lower is better. MRR@10: higher is better.
+
+| embedder | figure | before | after |
+|---|---|---|---|
+| `BAAI/bge-small-en-v1.5` | Mean regret: recommender, exactly as recommended | 0.115 | 0.115 |
+| `BAAI/bge-small-en-v1.5` | Mean regret: recommender, nearest grid cell | 0.128 | 0.128 |
+| `BAAI/bge-small-en-v1.5` | Mean regret: random grid cell | 0.104 | 0.104 |
+| `BAAI/bge-small-en-v1.5` | Mean regret: fixed default | 0.044 | 0.044 |
+| `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, MRR@10: per-group indexes | 0.884 | 0.885 |
+| `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, MRR@10: A/B, plain chunks | 0.876 | 0.868 |
+| `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, MRR@10: A/B, contextual chunks | 0.797 | 0.819 |
+| `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, failure@20: A/B, plain chunks | 1.3% | 1.3% |
+| `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, failure@20: A/B, contextual chunks | 0.0% | 0.0% |
+| `retrivex-hash-384` | Mean regret: recommender, exactly as recommended | 0.095 | 0.095 |
+| `retrivex-hash-384` | Mean regret: recommender, nearest grid cell | 0.108 | 0.108 |
+| `retrivex-hash-384` | Mean regret: random grid cell | 0.134 | 0.134 |
+| `retrivex-hash-384` | Mean regret: fixed default | 0.162 | 0.167 |
+| `retrivex-hash-384` | Hybrid without a reranker, MRR@10: per-group indexes | 0.788 | 0.789 |
+| `retrivex-hash-384` | Hybrid without a reranker, MRR@10: whole corpus, mean of the chunkers | 0.654 | 0.673 |
+| `retrivex-hash-384` | Hybrid without a reranker, MRR@10: A/B, plain chunks | 0.670 | 0.703 |
+| `retrivex-hash-384` | Hybrid without a reranker, MRR@10: A/B, contextual chunks | 0.698 | 0.729 |
+| `retrivex-hash-384` | Hybrid without a reranker, failure@20: A/B, plain chunks | 9.3% | 7.3% |
+| `retrivex-hash-384` | Hybrid without a reranker, failure@20: A/B, contextual chunks | 6.0% | 4.0% |
+
 ## Benchmark against the product: keyword and hybrid search
 
 The benchmark searches in memory (BM25, which weighs rare terms up); the product searches Postgres (`ts_rank_cd`, which does not). Both match any term. The same 75 answerable questions over the same 66 chunks (recursive 512/50, top 10, alpha 0.7):
@@ -90,9 +122,9 @@ The benchmark searches in memory (BM25, which weighs rare terms up); the product
 | embedder | strategy | MRR@10 memory | MRR@10 Postgres | recall@10 memory | recall@10 Postgres |
 |---|---|---|---|---|---|
 | `BAAI/bge-small-en-v1.5` | keyword | 0.784 | 0.753 | 0.973 | 0.987 |
-| `BAAI/bge-small-en-v1.5` | hybrid | 0.869 | 0.845 | 0.987 | 0.987 |
+| `BAAI/bge-small-en-v1.5` | hybrid | 0.876 | 0.852 | 0.987 | 0.987 |
 | `retrivex-hash-384` | keyword | 0.784 | 0.753 | 0.973 | 0.987 |
-| `retrivex-hash-384` | hybrid | 0.671 | 0.646 | 0.873 | 0.853 |
+| `retrivex-hash-384` | hybrid | 0.670 | 0.674 | 0.853 | 0.847 |
 
 Keyword search does not use the embedder. The largest MRR@10 difference (memory minus Postgres) is +0.031. Every other figure in this report is from the in-memory backend, so read it with that difference in mind. This compares one chunking configuration without a reranker.
 
@@ -105,6 +137,7 @@ Keyword search does not use the embedder. The largest MRR@10 difference (memory 
 - **Labels are agent-curated**, not human: the corpus and the golden questions were written by coding agents for this project, with verbatim evidence quotes.
 - **Small corpus and groups**: code 15 questions / 2 documents / 4,005 characters, policy 19 questions / 2 documents / 5,186 characters, support 16 questions / 3 documents / 5,067 characters, technical 25 questions / 2 documents / 7,405 characters. One question moves a group's MRR by several hundredths, and many cells tie. Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells share the better rank.
 - **In-sample**: the rules and these results share one corpus, and the `measured` block the recommend API attaches comes from it. This is not independent validation.
+- Corpus: corpus, questions: acme.jsonl.
 
 ## Chunk sizes, at fixed k and at equal characters
 
@@ -114,12 +147,12 @@ Means over the retrievers and rerankers of the grid, stubbed reranker left out. 
 
 | chunker | hit@5 | MRR@10 | hit@2000c | MRR@2000c |
 |---|---|---|---|---|
-| fixed-512/50 | 0.815 | 0.692 | 0.792 | 0.679 |
-| recursive-512/50 | 0.808 | 0.680 | 0.820 | 0.675 |
-| recursive-1024/100 | 0.853 | 0.718 | 0.762 | 0.685 |
-| sentence-512 | 0.830 | 0.655 | 0.823 | 0.647 |
-| heading_based-1024 | 0.817 | 0.689 | 0.788 | 0.676 |
-| semantic-512 | 0.805 | 0.673 | 0.817 | 0.667 |
+| fixed-512/50 | 0.820 | 0.694 | 0.798 | 0.683 |
+| recursive-512/50 | 0.813 | 0.679 | 0.818 | 0.675 |
+| recursive-1024/100 | 0.865 | 0.725 | 0.770 | 0.692 |
+| sentence-512 | 0.828 | 0.657 | 0.822 | 0.650 |
+| heading_based-1024 | 0.822 | 0.691 | 0.797 | 0.680 |
+| semantic-512 | 0.808 | 0.676 | 0.817 | 0.670 |
 
 ### Per-group indexes, `BAAI/bge-small-en-v1.5` (weighted by questions)
 
@@ -129,7 +162,7 @@ Means over the retrievers and rerankers of the grid, stubbed reranker left out. 
 | recursive-512/50 | 0.968 | 0.829 | 0.968 | 0.825 |
 | recursive-1024/100 | 0.997 | 0.863 | 0.942 | 0.846 |
 | sentence-512 | 0.972 | 0.799 | 0.977 | 0.797 |
-| heading_based-1024 | 0.992 | 0.839 | 0.955 | 0.827 |
+| heading_based-1024 | 0.992 | 0.840 | 0.955 | 0.828 |
 | semantic-512 | 0.965 | 0.827 | 0.968 | 0.824 |
 
 ### Per-group indexes, `retrivex-hash-384` (weighted by questions)
@@ -140,7 +173,7 @@ Means over the retrievers and rerankers of the grid, stubbed reranker left out. 
 | recursive-512/50 | 0.932 | 0.768 | 0.938 | 0.761 |
 | recursive-1024/100 | 0.982 | 0.828 | 0.898 | 0.801 |
 | sentence-512 | 0.937 | 0.748 | 0.940 | 0.742 |
-| heading_based-1024 | 0.975 | 0.797 | 0.913 | 0.777 |
+| heading_based-1024 | 0.975 | 0.798 | 0.912 | 0.779 |
 | semantic-512 | 0.942 | 0.770 | 0.950 | 0.765 |
 
 ## Where MMR could not differ from semantic search
@@ -158,13 +191,15 @@ MMR differs only if the index holds more chunks than it returns: 20 to a reranke
 
 22 of 24 group indexes are that small. Without a reranker the order still matters, so MMR can score differently; where an index has at most 10 chunks it returns the same set as semantic search.
 
+MMR here chooses from 40 candidates. The product's MMR chooses from 20 by default (`fetch_k`), so these cells choose from more than the product does.
+
 ## Recommender calibration
 
 For each group: analyse its documents as a project would be, take the rule engine's recommendation (priority accuracy, budget moderate), run the whole sweep grid on those documents and that group's questions, and see where the recommendation lands, both as the nearest grid cell and run exactly as recommended.
 
 ### By group: `BAAI/bge-small-en-v1.5`, corrected rules
 
-Commit d13ea02, 2026-12-23T13:23:00+00:00.
+Commit 6edf82a, 2026-12-23T21:13:35+00:00.
 
 | group | recommended (chunking, retriever, reranker) | exact: MRR@10 (rank) | nearest cell: MRR@10 (rank) | fixed default: MRR@10 (rank) | best MRR@10 | cells at best |
 |---|---|---|---|---|---|---|
@@ -184,14 +219,14 @@ The same choices by MRR within 2,000 retrieved characters (the recommended and d
 
 ### By group: `retrivex-hash-384`, corrected rules
 
-Commit d13ea02, 2026-12-23T13:22:26+00:00.
+Commit 6edf82a, 2026-12-23T21:13:11+00:00.
 
 | group | recommended (chunking, retriever, reranker) | exact: MRR@10 (rank) | nearest cell: MRR@10 (rank) | fixed default: MRR@10 (rank) | best MRR@10 | cells at best |
 |---|---|---|---|---|---|---|
 | code | code_aware 400/0, hybrid, flashrank | 0.663 (6/49) | 0.639 (8/48) | 0.558 (36/48) | 0.739 | 1 |
 | policy | heading_based 512/50, hybrid, flashrank | 0.851 (28/49) | 0.868 (17/48) | 0.763 (37/48) | 0.947 | 1 |
 | support | paragraph 400/50, hybrid, flashrank | 0.818 (23/49) | 0.773 (36/48) | 0.753 (41/48) | 0.938 | 3 |
-| technical | heading_based 600/75, hybrid, flashrank | 0.893 (5/49) | 0.893 (5/48) | 0.880 (14/48) | 0.980 | 1 |
+| technical | heading_based 600/75, hybrid, flashrank | 0.893 (6/49) | 0.893 (6/48) | 0.860 (18/48) | 0.980 | 1 |
 
 The same choices by MRR within 2,000 retrieved characters (the recommended and default chunk sizes differ, so compare these as well):
 
@@ -200,7 +235,7 @@ The same choices by MRR within 2,000 retrieved characters (the recommended and d
 | code | 0.663 (4/49) | 0.628 (8/48) | 0.541 (29/48) | 0.739 | 1 |
 | policy | 0.842 (28/49) | 0.868 (15/48) | 0.754 (36/48) | 0.947 | 1 |
 | support | 0.818 (21/49) | 0.773 (33/48) | 0.734 (40/48) | 0.938 | 3 |
-| technical | 0.893 (5/49) | 0.893 (5/48) | 0.880 (13/48) | 0.980 | 1 |
+| technical | 0.893 (6/49) | 0.893 (6/48) | 0.860 (18/48) | 0.980 | 1 |
 
 ## Secondary: the full grid, stubbed reranker included
 
@@ -217,9 +252,9 @@ Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells sha
 | Recommender, nearest grid cell | 0/4 | 0/4 | 0/4 | 0.146 | 0.196 |
 | Recommender, exactly as recommended | 0/4 | 0/4 | 0/4 | 0.133 | 0.151 |
 | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 1/4 | 0.062 | 0.102 |
-| Recommender, whole-corpus index | 0/4 | 0/4 | 0/4 | 0.154 | 0.199 |
+| Recommender, whole-corpus index | 0/4 | 0/4 | 0/4 | 0.159 | 0.217 |
 
-Chance baseline: a cell drawn at random from the grid would be expected to be best in 0.12 of 4 groups and top-3 in 0.33, with mean regret 0.103. The whole-corpus row searches the same questions against all documents (a sensitivity check, not the headline).
+Chance baseline: a cell drawn at random from the grid would be expected to be best in 0.12 of 4 groups and top-3 in 0.35, with mean regret 0.103. The whole-corpus row searches the same questions against all documents (a sensitivity check, not the headline).
 
 ### By group
 
@@ -264,7 +299,7 @@ Recommended augmentations are not part of the grid, so none of them was measured
 
 ### Full grid: `retrivex-hash-384`, corrected rules
 
-**The recommender picked the best config in 0/4 groups and a top-3 config in 0/4. Mean regret: 0.128 MRR@10 (largest 0.196).** These figures use the grid cell nearest to each recommendation; 4 of 4 recommendations had no exact cell in the grid. Run exactly as recommended, it is best in 0/4 and top-3 in 0/4, with mean regret 0.115. **Against a cell drawn at random from the grid (mean regret 0.131), the nearest cell is no different from chance (0.128) and the exact recommendation is better than chance (0.115).** Each group has its own grid of 72 cells.
+**The recommender picked the best config in 0/4 groups and a top-3 config in 0/4. Mean regret: 0.128 MRR@10 (largest 0.196).** These figures use the grid cell nearest to each recommendation; 4 of 4 recommendations had no exact cell in the grid. Run exactly as recommended, it is best in 0/4 and top-3 in 0/4, with mean regret 0.115. **Against a cell drawn at random from the grid (mean regret 0.130), the nearest cell is no different from chance (0.128) and the exact recommendation is better than chance (0.115).** Each group has its own grid of 72 cells.
 
 Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells share a rank; "best, untied" counts only groups where no other cell matches the recommended one.
 
@@ -272,10 +307,10 @@ Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells sha
 |---|---|---|---|---|---|
 | Recommender, nearest grid cell | 0/4 | 0/4 | 0/4 | 0.128 | 0.196 |
 | Recommender, exactly as recommended | 0/4 | 0/4 | 0/4 | 0.115 | 0.151 |
-| Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0/4 | 0.183 | 0.231 |
+| Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0/4 | 0.188 | 0.231 |
 | Recommender, whole-corpus index | 0/4 | 0/4 | 0/4 | 0.119 | 0.170 |
 
-Chance baseline: a cell drawn at random from the grid would be expected to be best in 0.14 of 4 groups and top-3 in 0.31, with mean regret 0.131. The whole-corpus row searches the same questions against all documents (a sensitivity check, not the headline).
+Chance baseline: a cell drawn at random from the grid would be expected to be best in 0.14 of 4 groups and top-3 in 0.31, with mean regret 0.130. The whole-corpus row searches the same questions against all documents (a sensitivity check, not the headline).
 
 ### By group
 
@@ -284,7 +319,7 @@ Chance baseline: a cell drawn at random from the grid would be expected to be be
 | code | 15 | code_aware 400/0, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.639 | 0.789 | 0.150 | 31/72 | 9 | 1 |
 | policy | 19 | heading_based 512/50, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.868 | 0.947 | 0.079 | 38/72 | 8 | 6 |
 | support | 16 | paragraph 400/50, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.773 | 0.969 | 0.196 | 60/72 | 2 | 1 |
-| technical | 25 | heading_based 600/75, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.893 | 0.980 | 0.087 | 13/72 | 7 | 2 |
+| technical | 25 | heading_based 600/75, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.893 | 0.980 | 0.087 | 14/72 | 7 | 2 |
 
 ### The recommendation run exactly as recommended
 
@@ -295,7 +330,7 @@ Ranked among the grid cells plus itself. (`measured` in the recommend API ranks 
 | code | code_aware-400, hybrid(a=0.7), flashrank | 0.663 | 0.789 | 0.126 | 22/73 |
 | policy | heading_based-512, hybrid(a=0.7), flashrank | 0.851 | 0.947 | 0.096 | 52/73 |
 | support | paragraph-400, hybrid(a=0.7), flashrank | 0.818 | 0.969 | 0.151 | 42/73 |
-| technical | heading_based-600, hybrid(a=0.7), flashrank | 0.893 | 0.980 | 0.087 | 13/73 |
+| technical | heading_based-600, hybrid(a=0.7), flashrank | 0.893 | 0.980 | 0.087 | 14/73 |
 
 ### Best cells by group (up to three of the tied ones)
 
@@ -324,7 +359,7 @@ Recursive 512/50 against the same chunks with a context prefix, over the whole c
 
 ### A/B with `BAAI/bge-small-en-v1.5`
 
-Commit d13ea02, 2026-12-23T13:23:52+00:00.
+Commit 6edf82a, 2026-12-23T21:13:58+00:00.
 
 **This A/B cannot discriminate.** Every baseline arm misses fewer than 5 of 75 questions at 20 without context (marked †), so one or two questions swing the relative figure widely. The index has 66 chunks and the top 20 is 30% of it. No significance test was run; no figure here establishes that contextual chunking helps or hurts.
 
@@ -336,7 +371,7 @@ Commit d13ea02, 2026-12-23T13:23:52+00:00.
 | semantic | bm25 † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.907 → 0.947 | 0.743 → 0.759 |
 | keyword | none † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.907 → 0.907 | 0.784 → 0.787 |
 | keyword | bm25 † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.900 → 0.933 | 0.744 → 0.757 |
-| hybrid(a=0.7) | none † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.973 → 0.947 | 0.876 → 0.797 |
+| hybrid(a=0.7) | none † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.973 → 0.947 | 0.868 → 0.819 |
 | hybrid(a=0.7) | bm25 † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.907 → 0.947 | 0.762 → 0.758 |
 
 #### Failure@20 by group (hybrid arms)
@@ -363,7 +398,7 @@ This is context, not a replication ([source](https://www.anthropic.com/engineeri
 
 ### A/B with `retrivex-hash-384`
 
-Commit d13ea02, 2026-12-23T13:23:49+00:00.
+Commit 6edf82a, 2026-12-23T21:13:22+00:00.
 
 **3 of 6 arms cannot discriminate.** Each of those misses fewer than 5 of 75 questions at 20 without context (marked †), so one or two questions swing the relative figure widely. The index has 66 chunks and the top 20 is 30% of it. No significance test was run; no figure here establishes that contextual chunking helps or hurts.
 
@@ -375,17 +410,17 @@ Commit d13ea02, 2026-12-23T13:23:49+00:00.
 | semantic | bm25 | 8.0% | 8.0% | +0% | 6.0 → 6.0 | 0.873 → 0.873 | 0.727 → 0.753 |
 | keyword | none † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.907 → 0.907 | 0.784 → 0.787 |
 | keyword | bm25 † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.900 → 0.933 | 0.744 → 0.757 |
-| hybrid(a=0.7) | none | 9.3% | 6.0% | +36% | 7.0 → 4.5 | 0.807 → 0.813 | 0.670 → 0.698 |
+| hybrid(a=0.7) | none | 7.3% | 4.0% | +45% | 5.5 → 3.0 | 0.820 → 0.840 | 0.703 → 0.729 |
 | hybrid(a=0.7) | bm25 † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.907 → 0.927 | 0.777 → 0.787 |
 
 #### Failure@20 by group (hybrid arms)
 
 | group | questions | reranker | plain | contextual |
 |---|---|---|---|---|
-| code | 15 | none | 23.3% | 6.7% |
-| policy | 19 | none | 5.3% | 10.5% |
-| support | 16 | none | 9.4% | 3.1% |
-| technical | 25 | none | 4.0% | 4.0% |
+| code | 15 | none | 30.0% | 6.7% |
+| policy | 19 | none | 5.3% | 5.3% |
+| support | 16 | none | 0.0% | 0.0% |
+| technical | 25 | none | 0.0% | 4.0% |
 | code | 15 | bm25 | 6.7% | 0.0% |
 | policy | 19 | bm25 | 0.0% | 0.0% |
 | support | 16 | bm25 | 0.0% | 0.0% |
@@ -395,7 +430,7 @@ Commit d13ea02, 2026-12-23T13:23:49+00:00.
 
 | setup | Anthropic (failure@20 reduction) | this run |
 |---|---|---|
-| contextual embeddings + contextual BM25 | 49% (5.7% → 2.9%) | +36% (9.3% → 6.0%; 7.0 → 4.5 of 75 questions) |
+| contextual embeddings + contextual BM25 | 49% (5.7% → 2.9%) | +45% (7.3% → 4.0%; 5.5 → 3.0 of 75 questions) |
 | the same plus reranking | 67% (5.7% → 1.9%) | +100% (1.3% → 0.0%; 1.0 → 0.0 of 75 questions) |
 
 This is context, not a replication ([source](https://www.anthropic.com/engineering/contextual-retrieval)). The offline context is deterministic (document title, heading path and the section's first sentence), not written by an LLM (chunk context sources: deterministic: 66). The embedder is a hash, not a semantic model. The reranker is BM25 and scores the text the retriever indexed, context included. It receives 40 candidates, not 150.

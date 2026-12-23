@@ -1,7 +1,8 @@
 # Recommender calibration
 
-- Commit d13ea02, generated 2026-12-23T13:23:00+00:00.
+- Commit 6edf82a, generated 2026-12-23T21:13:35+00:00.
 - Embeddings {'BAAI/bge-small-en-v1.5': 'local'}, LLM fake; labels agent-curated (not human labels).
+- Corpus: corpus, questions: acme.jsonl.
 
 ## Headline (without the stubbed LLM reranker)
 
@@ -12,7 +13,7 @@
 | Recommender, exactly as recommended | 0/4 | 0/4 | 0.115 | 0.149 |
 | Recommender, nearest grid cell | 0/4 | 0/4 | 0.128 | 0.165 |
 | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 1/4 | 0.044 | 0.059 |
-| Random grid cell (expected) | 0.12/4 | 0.31/4 | 0.104 | n/a |
+| Random grid cell (expected) | 0.12/4 | 0.33/4 | 0.104 | n/a |
 
 | group | recommended (chunking, retriever, reranker) | exact: MRR@10 (rank) | nearest cell: MRR@10 (rank) | fixed default: MRR@10 (rank) | best MRR@10 | cells at best |
 |---|---|---|---|---|---|---|
@@ -28,7 +29,7 @@ By MRR within 2,000 retrieved characters:
 | Recommender, exactly as recommended | 0/4 | 0/4 | 0.112 | 0.158 |
 | Recommender, nearest grid cell | 0/4 | 0/4 | 0.126 | 0.165 |
 | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 1/4 | 0.043 | 0.062 |
-| Random grid cell (expected) | 0.12/4 | 0.29/4 | 0.108 | n/a |
+| Random grid cell (expected) | 0.12/4 | 0.31/4 | 0.108 | n/a |
 
 The same choices by MRR within 2,000 retrieved characters (the recommended and default chunk sizes differ, so compare these as well):
 
@@ -57,9 +58,9 @@ Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells sha
 | Recommender, nearest grid cell | 0/4 | 0/4 | 0/4 | 0.146 | 0.196 |
 | Recommender, exactly as recommended | 0/4 | 0/4 | 0/4 | 0.133 | 0.151 |
 | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 1/4 | 0.062 | 0.102 |
-| Recommender, whole-corpus index | 0/4 | 0/4 | 0/4 | 0.154 | 0.199 |
+| Recommender, whole-corpus index | 0/4 | 0/4 | 0/4 | 0.159 | 0.217 |
 
-Chance baseline: a cell drawn at random from the grid would be expected to be best in 0.12 of 4 groups and top-3 in 0.33, with mean regret 0.103. The whole-corpus row searches the same questions against all documents (a sensitivity check, not the headline).
+Chance baseline: a cell drawn at random from the grid would be expected to be best in 0.12 of 4 groups and top-3 in 0.35, with mean regret 0.103. The whole-corpus row searches the same questions against all documents (a sensitivity check, not the headline).
 
 ### By group
 
