@@ -1,7 +1,8 @@
 """Local sentence-transformers embedders. Needs the `local` extra; otherwise `ProviderUnavailable`.
 
 Models are loaded once per process and encoded on a worker thread so the event loop is not blocked.
-Vectors are L2-normalised (cosine-ready).
+Vectors are L2-normalised (cosine-ready). Some models want an instruction in front of a search
+query (never in front of a passage): `embed_query` adds it.
 """
 
 import importlib.util
@@ -12,6 +13,11 @@ import anyio.to_thread
 
 from retrivex.providers.embeddings.base import EmbeddingModelSpec
 from retrivex.providers.errors import REASON_NOT_INSTALLED, ProviderError, ProviderUnavailable
+
+# Model name -> the query instruction its model card asks for in short-query-to-passage search.
+QUERY_INSTRUCTIONS = {
+    "BAAI/bge-small-en-v1.5": "Represent this sentence for searching relevant passages: ",
+}
 
 _MODELS: dict[str, Any] = {}
 _LOAD_LOCK = threading.Lock()
@@ -53,6 +59,7 @@ class LocalEmbedder:
         self.dim = spec.dimensions
         self.max_tokens = spec.max_tokens
         self._name = spec.name
+        self.query_instruction = QUERY_INSTRUCTIONS.get(spec.name, "")
 
     def _encode(self, texts: list[str]) -> list[list[float]]:
         model = _load_model(self._name)
@@ -78,4 +85,4 @@ class LocalEmbedder:
             ) from exc
 
     async def embed_query(self, text: str) -> list[float]:
-        return (await self.embed_documents([text]))[0]
+        return (await self.embed_documents([self.query_instruction + text]))[0]

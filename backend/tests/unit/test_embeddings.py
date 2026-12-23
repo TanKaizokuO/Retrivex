@@ -424,6 +424,28 @@ async def test_local_empty_input_returns_empty(monkeypatch: pytest.MonkeyPatch) 
     assert await get_embedder("BAAI/bge-small-en-v1.5").embed_documents([]) == []
 
 
+async def test_local_query_gets_the_model_cards_instruction_and_passages_do_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[str] = []
+
+    async def record(self: local.LocalEmbedder, texts: list[str]) -> list[list[float]]:
+        seen.extend(texts)
+        return [[0.0] for _ in texts]
+
+    install_fake_sentence_transformers(monkeypatch)
+    monkeypatch.setattr(local.LocalEmbedder, "embed_documents", record)
+    bge = get_embedder("BAAI/bge-small-en-v1.5")
+    await bge.embed_documents(["a passage"])
+    await bge.embed_query("a question")
+    await get_embedder("all-MiniLM-L6-v2").embed_query("a question")
+    assert seen == [
+        "a passage",
+        "Represent this sentence for searching relevant passages: a question",
+        "a question",
+    ]
+
+
 @pytest.mark.local_models
 async def test_real_local_model_has_384_dims() -> None:
     emb = get_embedder("all-MiniLM-L6-v2")

@@ -156,7 +156,8 @@ class EmbeddingCache:
         return [self._load(embedder.model_id)[k] for k in keys]
 
     async def embed_query(self, embedder: Embedder, text: str) -> list[float]:
-        key = "q:" + _digest(text)
+        # A query instruction changes the vector, so it is part of the key.
+        key = "q:" + _digest(getattr(embedder, "query_instruction", "") + text)
         cached = self.get(embedder.model_id, key)
         if cached is not None:
             self.hits += 1
