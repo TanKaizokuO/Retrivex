@@ -93,6 +93,8 @@ async def extract_isolated(
     """`extract_file` in a child process. Raises `ExtractionError` (bad file),
     `ExtractionLimitError` (a cap was hit) or `ExtractionCrashedError`."""
     loop = asyncio.get_running_loop()
+    if sys.platform != "linux":
+        logger.warning("the extraction memory cap is not enforced on this platform")
     async with _slot(limits.max_concurrency):
         timeout = limits.timeout_seconds
         if budget is not None:

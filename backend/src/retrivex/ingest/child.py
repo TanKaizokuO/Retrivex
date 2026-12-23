@@ -17,6 +17,7 @@ from typing import Any
 
 from retrivex.ingest.extraction import ExtractionError, extract_file
 
+MEMORY_STAT = Path("/proc/self/statm")
 BACKSTOP_SECONDS = 5  # the parent enforces the timeout; this ends a child that outlives it
 _EXTRACTORS = {"pdf": "extract_pdf", "docx": "extract_docx"}
 
@@ -29,19 +30,15 @@ def _limit_time(seconds: float) -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
 
 
-def _address_space() -> int:
-    """Bytes mapped now, so that the cap is what extraction may add. 0 where /proc is absent."""
+def _limit_memory(extra_bytes: int) -> tuple[int, int] | None:
+    """Cap the address space at what is mapped now plus `extra_bytes`; returns the previous
+    limit. Linux only: None, and no cap, where /proc is absent (the parent logs that)."""
     try:
-        pages = int(Path("/proc/self/statm").read_text().split()[0])
+        pages = int(MEMORY_STAT.read_text().split()[0])
     except OSError:
-        return 0
-    return pages * resource.getpagesize()
-
-
-def _limit_memory(extra_bytes: int) -> tuple[int, int]:
-    """Cap the address space; returns the previous limit."""
+        return None
     previous = resource.getrlimit(resource.RLIMIT_AS)
-    wanted = _address_space() + extra_bytes
+    wanted = pages * resource.getpagesize() + extra_bytes
     hard = previous[1]
     soft = wanted if hard == resource.RLIM_INFINITY else min(wanted, hard)
     resource.setrlimit(resource.RLIMIT_AS, (soft, hard))
@@ -102,7 +99,8 @@ def _extract(request: dict[str, Any]) -> dict[str, Any]:
             else {"ok": False, "kind": "unexpected", "error_type": type(exc).__name__}
         )
     finally:
-        resource.setrlimit(resource.RLIMIT_AS, previous)  # room to write the answer
+        if previous is not None:
+            resource.setrlimit(resource.RLIMIT_AS, previous)  # room to write the answer
     return failure
 
 
