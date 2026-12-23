@@ -424,3 +424,16 @@ One entry per phase, appended by the builder (BUILD_PLAN.md 4.1 step 5).
   - `paragraph`, `code_aware` and the recommended sizes are not in the sweep grid; a later grid should include what the recommender emits.
   - Rerankers score `chunk.text` without the contextual prefix (embedding and BM25 retrieval include it). Consider passing `embed_text` to rerankers.
   - The best cells mostly use the `llm_pointwise` offline stub or keyword retrieval; re-run with real models (L4) before changing any rule on this evidence.
+
+## P22b — Real-embedder calibration and the short-document modifier — PARTIAL (decisions recorded before any run)
+
+Decisions, all made before the first run with `BAAI/bge-small-en-v1.5`:
+
+1. **Headline grid excludes LLM-reranker cells** (`llm_pointwise`; the LLM is a fake stub, so such a cell is not a real result). They are left out of "best", the random-cell baseline, the fixed default and the recommender's rank, for the hash run and the bge run alike. The full grid stays as a secondary table.
+2. **BGE query instruction.** The model card (snapshot `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`) suggests `Represent this sentence for searching relevant passages: ` on short queries that search passages, and none on passages. `LocalEmbedder.embed_query` sends the query as it is, so the instruction is added there. This follows the card, not a score; it is not tried both ways.
+3. **Cross-encoders are unavailable inside calibration.** No cross-encoder is downloaded, and the recommendation must not depend on whether the `local` extra happens to be installed. So the reranker stays `flashrank` (BM25), as in P22.
+4. **Short-document modifier (F-SUG-04).** Its purpose is to give finer chunks when there is very little text.
+   - A `code_aware` choice is exempt from the size reduction. It is already protected from a method change because splitting definitions is harmful; the code chunker line-splits any definition longer than the chunk size, so shrinking does the same harm.
+   - The input stays the corpus word total. The shrink addresses having only a handful of chunks to choose from, and what retrieval chooses among is everything indexed together. A short file in a larger corpus already has its own boundary, and cutting it finer only removes context. A total under 500 words also implies every file is under 500, so both readings of "short" agree whenever it fires. This is our reading: the spec states no rationale.
+5. **Results are never overwritten.** `calibration/` and `contextual_ab/` (P22, hash) stay as they are; new runs go to new folders.
+6. **Verdict wording:** a mean regret within 0.01 MRR@10 of another is "no different". Four groups, no significance test.
