@@ -49,7 +49,7 @@ from retrivex.evaluation.schemas import MetricResult
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobCancelledError, JobContext, register
 from retrivex.providers.allowlist import check_embedding_model, check_llm_model
-from retrivex.providers.errors import ProviderError
+from retrivex.providers.errors import ProviderError, ProviderUnavailable
 from retrivex.providers.llm.base import get_llm
 from retrivex.rerank.base import RerankerError
 from retrivex.retrieval.base import RetrievalError
@@ -262,8 +262,10 @@ def benchmark_calls(settings: Settings, spec: SweepSpec, items: int) -> int:
         total += len(spec.chunkers) * call_estimates.paid_embedding(settings, model) * (1 + items)
     per_query = 0
     for reranker in spec.rerankers:
-        if reranker.enabled:
-            per_query += len(spec.retrievers) * call_estimates.rerank_calls(
+        if not reranker.enabled:
+            continue
+        try:
+            calls = call_estimates.rerank_calls(
                 settings,
                 None,
                 reranker.name,
@@ -271,6 +273,9 @@ def benchmark_calls(settings: Settings, spec: SweepSpec, items: int) -> int:
                 dict(reranker.parameters),
                 spec.candidates,
             )
+        except (RerankerError, ProviderUnavailable):
+            continue  # the sweep reports these cells as failed; they call nothing
+        per_query += len(spec.retrievers) * calls
     for retriever in spec.retrievers:
         names = (retriever.name, retriever.params.get("base_method"))
         if {"hyde", "multi_query", "query_expansion"} & set(names):
