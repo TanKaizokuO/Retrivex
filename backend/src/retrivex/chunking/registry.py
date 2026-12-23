@@ -93,7 +93,7 @@ _SPECS: dict[str, ChunkerSpec] = {
         ChunkerSpec(
             "sentence_window",
             "Windows of consecutive sentences that advance by window minus overlap.",
-            ("window_size", "window_overlap"),
+            ("window_size", "window_overlap", "chunk_size"),
             fn=chunk_sentence_window,
         ),
         ChunkerSpec(

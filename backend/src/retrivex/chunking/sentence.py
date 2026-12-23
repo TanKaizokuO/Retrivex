@@ -6,13 +6,15 @@ from retrivex.chunking.base import Chunk, ChunkConfig, ChunkingContext, build_ch
 from retrivex.chunking.recursive import split_region
 from retrivex.chunking.text_utils import Span, apply_overlap, sentence_spans, trim_span
 
-_WORD_LEVEL = 3  # index of " " in recursive.SEPARATORS
+# For a sentence longer than the size: words, then lines (a run without spaces, such as a column
+# of identifiers, still has them), and only then characters.
+_LONG_SENTENCE_SEPARATORS = (" ", "\n", "")
 
 
 def chunk_sentence(
     text: str, config: ChunkConfig, context: ChunkingContext | None = None
 ) -> list[Chunk]:
-    """Pack whole sentences up to the size; a longer sentence is hard-split on words.
+    """Pack whole sentences up to the size; a longer sentence is split on words, then lines.
 
     Chunks are exact source slices (original newlines kept). Overlap is carried backwards from the
     previous chunk and snapped to a word boundary.
@@ -32,7 +34,7 @@ def chunk_sentence(
     for start, end in sentence_spans(text):
         if end - start > limit:
             flush()
-            for s, e in split_region(text, start, end, limit, _WORD_LEVEL):
+            for s, e in split_region(text, start, end, limit, separators=_LONG_SENTENCE_SEPARATORS):
                 trimmed = trim_span(text, s, e)
                 if trimmed is not None:
                     bases.append(trimmed)

@@ -19,6 +19,9 @@ _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)$")
 _ATX = re.compile(r"^ {0,3}(#{1,6})[ \t]+([^\n]*)$")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _NOT_SETEXT_TEXT = re.compile(r"^\s*(?:[-*+]\s|>|\||\d+[.)]\s|#)")
+_YAML_KEY = re.compile(r"^[^\s:#-][^:]*:(?:[ \t]|$)")
+CODE_FILE_TYPE = "code"
+_CODE_FILE_LINE = "# File: "  # what extraction puts in front of a code file
 MAX_TITLE_CHARS = 200
 
 
@@ -88,23 +91,60 @@ def _atx_title(body: str) -> str:
     return title.strip()
 
 
-def find_headings(text: str, given: Sequence[dict[str, Any]] | None = None) -> list[Heading]:
+def _front_matter_end(lines: Sequence[tuple[int, int, str]]) -> int:
+    """The end of a YAML front matter block that opens the document, 0 when it has none.
+
+    A ``---`` rule can also open a document, so the block needs text right after the opening line
+    and a ``key:`` as its first line that is not a comment.
+    """
+    if len(lines) < 2 or lines[0][2].removeprefix("\ufeff").rstrip(" \t") != "---":
+        return 0
+    if not lines[1][2].strip():
+        return 0
+    keyed = False
+    for _, end, content in lines[1:]:
+        if content.rstrip(" \t") in ("---", "..."):
+            return end if keyed else 0
+        if not keyed and content.strip() and not content.lstrip().startswith("#"):
+            if not _YAML_KEY.match(content):
+                return 0
+            keyed = True
+    return 0
+
+
+def _code_file_headings(text: str) -> list[Heading]:
+    """No Markdown scan for source code, where a column-0 ``#`` is a comment. The one heading is
+    the line naming the file."""
+    if not text.startswith(_CODE_FILE_LINE):
+        return []
+    newline = text.find("\n")
+    end = len(text) if newline < 0 else newline
+    return [Heading(0, end, 1, text[2:end].strip()[:MAX_TITLE_CHARS])]
+
+
+def find_headings(
+    text: str, given: Sequence[dict[str, Any]] | None = None, file_type: str | None = None
+) -> list[Heading]:
     """Markdown ATX and setext headings outside fenced code, in document order.
 
     ``given`` is the extraction metadata ``headings=[{text, level, start}]`` (PDF); when it holds
-    at least one usable entry it replaces the Markdown scan.
+    at least one usable entry it replaces the Markdown scan. ``file_type`` is the document's type
+    when it is known: code files are not scanned. Front matter at the start is skipped.
     """
     if given:
         found = _from_metadata(text, given)
         if found:
             return found
+    if file_type == CODE_FILE_TYPE:
+        return _code_file_headings(text)
     blocks = find_fenced_blocks(text)
     block_starts = [b.start for b in blocks]
     lines = _lines(text)
+    front_matter_end = _front_matter_end(lines)
     out: list[Heading] = []
     prev: tuple[int, int, str] | None = None  # previous plain text line (setext candidate)
     for start, end, content in lines:
-        if _in_blocks(start, block_starts, blocks):
+        if start < front_matter_end or _in_blocks(start, block_starts, blocks):
             prev = None
             continue
         atx = _ATX.match(content)

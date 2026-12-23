@@ -16,8 +16,8 @@ from retrivex.chunking.text_utils import Span, trim_span
 def chunk_heading_based(
     text: str, config: ChunkConfig, context: ChunkingContext | None = None
 ) -> list[Chunk]:
-    given = context.metadata.get("headings") if context is not None else None
-    headings = find_headings(text, given)
+    metadata_in = context.metadata if context is not None else {}
+    headings = find_headings(text, metadata_in.get("headings"), metadata_in.get("file_type"))
     paths = heading_paths(headings)
     spans: list[Span] = []
     metadata: list[dict[str, Any]] = []

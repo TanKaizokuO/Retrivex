@@ -113,6 +113,24 @@ def test_stored_config_that_breaks_a_rule_is_a_validation_error(
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "".join(f"2026-01-01 INFO request {i} served\n" for i in range(3000)),
+        "all lower case words without any stop " * 2600,
+        "这是一个没有标点的句子" * 9000,
+    ],
+    ids=["log-lines", "lowercase-prose", "chinese"],
+)
+def test_sentence_window_splits_sentences_longer_than_the_size(text: str) -> None:
+    assert len(text) > 90_000
+    chunks = chunk_text(text, ChunkConfig(method="sentence_window", chunk_size=512))
+    assert all(len(c.text) <= 3 * 512 + 2 for c in chunks)
+    covered = sum(len("".join(c.text.split())) for c in chunks)
+    assert covered == len("".join(text.split()))
+    assert all(text[c.start_char : c.end_char] == c.text for c in chunks)
+
+
+@pytest.mark.parametrize(
     "line",
     ["class a" + " " * LONG + "x", "function" + " " * LONG + "x", "class " + "a" * 2 * LONG],
     ids=["python-class", "js-function", "js-class"],

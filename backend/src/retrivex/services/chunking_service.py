@@ -275,7 +275,7 @@ async def _chunk_document(
         )
     else:
         context = ChunkingContext(title=title)
-    context.metadata = dict(document.doc_metadata)
+    context.metadata = {**document.doc_metadata, "file_type": document.file_type}
     context.doc_sha = document.sha256 or digest
     context.cache = cache  # shared across the run: identical (doc, span, model) calls are reused
 

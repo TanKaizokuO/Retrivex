@@ -112,7 +112,8 @@ def apply_overlap(text: str, bases: list[Span], overlap: int) -> list[Span]:
 
     Base spans must be non-overlapping, ascending and at most ``size - overlap`` long, so the
     extended chunks stay within ``size``. The new start moves forward to the next word start
-    (never past the base start) so chunks do not begin mid-word. Starts stay strictly increasing.
+    (never past the base start) so chunks do not begin mid-word; only unbroken text is cut raw.
+    Starts stay strictly increasing.
     """
     if overlap <= 0 or len(bases) < 2:
         return list(bases)
@@ -125,9 +126,9 @@ def apply_overlap(text: str, bases: list[Span], overlap: int) -> list[Span]:
             i = start
             while i < base_start and not text[i].isspace():
                 i += 1
-            while i < base_start and text[i].isspace():
-                i += 1
-            if i < base_start:
+            if i < base_start:  # there is a blank: start at the next word, at latest the base
+                while i < base_start and text[i].isspace():
+                    i += 1
                 start = i
         start = min(max(start, prev_start + 1), base_start)
         out.append((start, base_end))

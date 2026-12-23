@@ -317,7 +317,7 @@ async def _corpus_docs(session: AsyncSession, project_id: uuid.UUID) -> list[Cor
                 group=doc.file_type,
                 title=doc.original_filename,
                 text=doc.extracted_text,
-                metadata=dict(doc.doc_metadata),
+                metadata={**doc.doc_metadata, "file_type": doc.file_type},
             )
     return list(docs.values())
 

@@ -60,9 +60,11 @@ def _excerpt(text: str, start: int, end: int, max_chars: int) -> tuple[str, bool
 class _Sections:
     """Heading path and first sentence of the section that contains a position."""
 
-    def __init__(self, text: str, given: list[dict[str, Any]] | None) -> None:
+    def __init__(self, text: str, metadata: dict[str, Any]) -> None:
         self._text = text
-        self._headings: list[Heading] = find_headings(text, given)
+        self._headings: list[Heading] = find_headings(
+            text, metadata.get("headings"), metadata.get("file_type")
+        )
         self._paths = heading_paths(self._headings)
         self._starts = [h.start for h in self._headings]
         self._leads: dict[int, str] = {}
@@ -121,7 +123,7 @@ def chunk_contextual(
     ctx = context if context is not None else ChunkingContext()
     base_chunks = spec.fn(text, config.model_copy(update={"method": base}), ctx)
 
-    sections = _Sections(text, ctx.metadata.get("headings"))
+    sections = _Sections(text, ctx.metadata)
     title = ctx.title or "Untitled"
     sha = ctx.doc_sha or hashlib.sha256(text.encode("utf-8")).hexdigest()
     stats = _new_stats()

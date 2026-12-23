@@ -759,3 +759,18 @@ Deviations and decisions:
 Follow-ups for R4b:
 - Decide `headings` and the wording of the chunking `skipped` note (see the reasoning): the hash favours `headings` and `support_qa`.
 - The calibration headline counts an off-grid recommended cell in the best for the recommender only; the report's comparison with the default should say so.
+
+## Fix — chunking (review A1)
+- Findings 1-6 and 8 are fixed, each with a test that failed on `8c02fd0`. The same quadratic matching was in three `code_aware` definition patterns (not in the review; about 16 s at 200,000 characters, estimated from 0.25 s at 25,000); fixed too.
+- `overlap` is at most half of `chunk_size`, and `window_overlap` at most half of the window, for every `ChunkConfig` and the cost estimator. The default window overlap is 0, so no exception was needed.
+- Finding 6: a long sentence is still split on words first; lines are used before cutting inside a token. Starting at the line level, as suggested, moved `sentence 512/50` chunks of `retry_utils.py`.
+- **Finding 7 is not fixed**: not counting trailing whitespace moves benchmark-corpus chunks (`heading_based 600/75` on `data_retention_policy.txt`; applied at every level also `semantic 512/50` on `retry_utils.py`). Decide before the next published run.
+- Sample corpus: chunk spans and metadata of 9 documents under 11 configs are identical before and after (798 chunks).
+- Acceptance: `make check` (1490 backend unit tests, 2 frontend) and the integration tests (353, on `retrivex_test_chunking*`) pass.
+
+Behaviour changes:
+1. A config over the new limit is 422. That includes `chunk_size` under 100 with the default overlap 50, window 3 with `window_overlap` 2, and a bad window that used to be 400.
+2. A project whose stored config breaks a rule gets 422 naming it on the next run without a new config; the project stays readable. A job already queued with one fails with the same message.
+3. Code files get no headings from their comments, only the `# File:` line. Stored chunks are not recomputed until a run with `force`.
+
+Follow-ups: `bench` corpus loading does not pass `file_type` (no effect on the sample corpus); `semantic` still cuts space-free lines mid-token; YAML files are still scanned for `#` headings.
