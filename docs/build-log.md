@@ -604,3 +604,8 @@ Deviations and decisions:
 Follow-ups:
 - In the product, a benchmark over a dataset that names a document the project no longer has ready, or whose quote occurs twice, is now 400 `dataset_does_not_fit`. The dataset API does not report repeated quotes, so the first sign is at benchmark time.
 - The report still says the corpus and questions were written by coding agents for this project, whatever the corpus. HOLDOUT should check that line.
+
+## Fix — analysis regexes
+- One uploaded document could freeze the API: the code patterns in `analysis/classify.py` and `analysis/signals.py` backtracked super-linearly (stalls of many seconds on 3,000 spaces, 20,000 newlines or 40,000 curly quotes). Indentation under `MULTILINE` is now `^[^\S\n]*+`, adjacent runs no longer overlap, and the dialogue pattern tries only the first opening curly quote of a quotation.
+- Results are unchanged: old and new patterns agree on the repository's samples, sources and tests and on 1,000,000 random strings (17.4 million comparisons, 0 differences).
+- At 50,000 characters of adversarial input the worst `compute_signals` call is about 0.5 s and the worst `classify` call about 0.9 s, on a loaded machine. `tests/unit/test_analysis_regexes.py` guards this.

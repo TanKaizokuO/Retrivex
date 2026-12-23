@@ -79,15 +79,21 @@ KEYWORD_RULES: tuple[tuple[str, tuple[str, ...], int, float, str], ...] = (
     ("support", SUPPORT_KEYWORDS, 2, 0.85, "support_keywords"),
 )
 
+# Searched over a whole uploaded document, so every pattern must run in linear time: two adjacent
+# runs never match the same characters, and indentation is ``^[^\S\n]*+`` (``^\s*`` would rescan all
+# following blank lines from every line start).
 _CODE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(p, re.MULTILINE)
     for p in (
-        r"^\s*(?:async\s+)?def\s+\w+\s*\(",
-        r"^\s*(?:export\s+)?(?:async\s+)?function\s*\*?\s*\w*\s*\(",
-        r"^\s*(?:export\s+)?(?:const|let|var)\s+\w+[^\n=]*=",
-        r"^\s*(?:class|interface)\s+\w+[^\n]*[:({]\s*$",
-        r"^\s*(?:from\s+[\w.]+\s+import\s+\S|import\s+[\w.]+(?:\s+as\s+\w+)?\s*;?\s*$|import\s+[^\n]*\bfrom\s+['\"])",
-        r"\)\s*=>\s*[{(\w]|^\s*#include\s*[<\"]|^\s*(?:public|private|protected)\s+(?:static\s+)?\w+",
+        r"^[^\S\n]*+(?:async\s++)?def\s++\w++\s*+\(",
+        r"^[^\S\n]*+(?:export\s++)?(?:async\s++)?function\s*+(?:\*\s*+)?(?:\w++\s*+)?\(",
+        r"^[^\S\n]*+(?:export\s++)?(?:const|let|var)\s++\w[^\n=]*+=",
+        r"^[^\S\n]*+(?:class|interface)\s++\w[^\n]*[:({][^\S\n]*+$",
+        r"^[^\S\n]*+(?:from\s++[\w.]++\s++import\s++\S"
+        r"|import\s++[\w.]++(?:\s++as\s++\w++)?[^\S\n]*+(?:;[^\S\n]*+)?$"
+        r"|import\s++[^\n]*\bfrom\s++['\"])",
+        r"\)\s*+=>\s*+[{(\w]|^[^\S\n]*+#include\s*+[<\"]"
+        r"|^[^\S\n]*+(?:public|private|protected)\s++(?:static\s++)?\w",
     )
 )
 CODE_PATTERN_MIN_HITS = 3  # of 6 (the legacy rule accepted 2)

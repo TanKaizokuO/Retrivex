@@ -116,21 +116,24 @@ def is_list_item(line: str) -> bool:
 
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _TRIPLE = re.compile(r'"""|\'\'\'')
+# Every pattern here runs on text of any length (an uploaded document may be one long line), so it
+# must be linear: two adjacent runs never match the same characters.
 _CODE_LINE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(p)
     for p in (
-        r"^\s*(?:async\s+)?(?:def|class)\s+\w+[^\n]*[:({]\s*$",  # def f(x): / class A:
-        r"^\s*(?:export\s+)?(?:async\s+)?function\s*\*?\s*\w*\s*\([^)]*\)[^\n]*\{?\s*$",
-        r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:class|interface|enum)\s+\w+[^\n]*\{\s*$",
-        r"^\s*import\s+[\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+)*\s*;?\s*$",  # import os
+        r"^\s*(?:async\s+)?(?:def|class)\s+\w[^\n]*[:({]\s*$",  # def f(x): / class A:
+        r"^\s*(?:export\s+)?(?:async\s+)?function\s*+(?:\*\s*+)?(?:\w++\s*+)?\([^)]*\)[^\n]*\{?\s*$",
+        r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:class|interface|enum)\s+\w[^\n]*\{\s*$",
+        r"^\s*import\s+[\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+)*\s*+(?:;\s*+)?$",  # import os
         r"^\s*from\s+[\w.]+\s+import\s+\S",  # from a import b
-        r"^\s*import\s+[^\n]*\bfrom\s+['\"]",  # import x from 'y'
+        r"^\s*import\s++[^\n]*\bfrom\s+['\"]",  # import x from 'y'
         r"^\s*import\s+['\"]",
-        r"^\s*(?:export\s+)?(?:const|let|var)\s+\w+[^\n=]*=",  # const x = ...
-        r"^\s*return(?:\s*;?\s*$|\s*[(\[{]|\s+[^\n]*[;)\]}]\s*$)",
+        r"^\s*(?:export\s+)?(?:const|let|var)\s+\w[^\n=]*=",  # const x = ...
+        r"^\s*return(?:\s*+(?:;\s*+)?$|\s*[(\[{]|\s++[^\n]*[;)\]}]\s*$)",
         r"^\s*(?:if|elif|while|for|with|except|switch|catch)\b[^\n]*[:{]\s*$",
-        r"^\s*(?:if|while|for|switch|catch)\s*\([^\n]*\)\s*\{?\s*$",
-        r"^\s*(?:\}\s*)?(?:else(?:\s+if\b[^\n]*)?|try|finally)\s*[:{]\s*$",
+        r"^\s*(?:if|while|for|switch|catch)\s*\([^\n]*\)\s*+(?:\{\s*+)?$",
+        # `else if ...:`: the condition ends on a non-space, so a run of blanks is scanned once.
+        r"^\s*(?:\}\s*)?(?:else\s++if\b[^\n]*(?<!\s)|else|try|finally)\s*+[:{]\s*$",
         r"^\s*\}\s*(?:else|catch|finally)\b[^\n]*\{\s*$",
         r"^\s*(?:raise|yield|await|assert|throw)\s+\S[^\n]*[;)\]}]\s*$",
         r"^\s*@[\w.]+(?:\([^\n]*\))?\s*$",  # decorator
@@ -233,8 +236,12 @@ _FORWARD = _phrases(*FORWARD_PHRASES)
 _BACK = _phrases(*BACK_PHRASES)
 _COMPARISON = _phrases(*COMPARISON_PHRASES)
 _CAUSAL = _phrases(*CAUSAL_PHRASES)
+# A line opening with a quote, or a quotation followed by a speech verb. An opening \u201c does not
+# close the quotation before it, so only the first one after a closing quote is tried (a later one
+# can match nothing more); trying each would rescan the rest of the line every time.
 _DIALOGUE = re.compile(
-    r"^\s*[\"\u201c\u2018][^\n]{2,}|[\"\u201c][^\"\u201d\n]{2,}[,.!?][\"\u201d]\s+"
+    r"^\s*[\"\u201c\u2018][^\n]{2,}|"
+    r"(?:\"|(?<![^\"\u201d\n])[^\"\u201c\u201d\n]*+\u201c)[^\"\u201d\n]{2,}[,.!?][\"\u201d]\s+"
     r"(?:\w+\s+){0,2}(?:said|asked|replied|answered|whispered|shouted|cried)\b"
 )
 _NAMED_ENTITY = re.compile(
