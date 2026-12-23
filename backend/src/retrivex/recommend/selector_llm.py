@@ -19,7 +19,13 @@ from retrivex.providers.llm.base import LLM, LLMTask, complete_json
 from retrivex.recommend import engine
 from retrivex.recommend.prompts import build_select_messages
 from retrivex.recommend.stages import Inputs, budget_gate, ranked_embeddings
-from retrivex.recommend.vocabulary import STAGES, Stage, Vocabulary
+from retrivex.recommend.vocabulary import (
+    NONE_RERANKER,
+    STAGES,
+    Stage,
+    Vocabulary,
+    is_real_embedder,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +45,12 @@ FALLBACK_CONFIDENCE = 0.7  # a stage with no usable entry
 FILL_CONFIDENCE = 0.5  # an augmentation added to reach the minimum
 SELECT_TEMPERATURE = 0.3
 SELECT_MAX_TOKENS = 3000
+# Rerankers that score by words here: `contextual` and `cascade` both default to BM25.
+WORD_BASED_RERANKERS = ("bm25", "flashrank", "contextual", "cascade")
+WORD_BASED_REASON = (
+    "scores by words (BM25) by default, which lowered ranking quality after a neural embedding "
+    "model in our small benchmark"
+)
 
 
 class SelectionItem(BaseModel):
@@ -85,6 +97,8 @@ def allowed_names(vocab: Vocabulary, *, doc_type: str, budget: str) -> dict[Stag
         default_embedding=vocab.settings.default_embedding_model,
     )
     out["embedding"] = [model for model, _ in ranked_embeddings(inputs, vocab)]
+    if out["embedding"] and is_real_embedder(out["embedding"][0]):
+        out["reranking"] = [t for t in out["reranking"] if t not in WORD_BASED_RERANKERS]
     return out
 
 
@@ -121,7 +135,10 @@ def _why_unusable(vocab: Vocabulary, stage: Stage, technique_id: str, budget: st
     tech = vocab.get(stage, technique_id)
     if tech is not None and not tech.available:
         return f"cannot run here: {tech.reason or tech.status}"
-    return budget_gate(stage, technique_id, budget) or f"over the {budget} budget"
+    held = budget_gate(stage, technique_id, budget)
+    if held is None and stage == "reranking" and technique_id in WORD_BASED_RERANKERS:
+        return WORD_BASED_REASON
+    return held or f"over the {budget} budget"
 
 
 def _accept(
@@ -221,6 +238,10 @@ def _llm_stage(
             )
         ]
     _one_primary(stage, items, adjustments)
+    if any(i["id"] == NONE_RERANKER for i in items[1:]):
+        # "No reranker" beside a reranker would contradict it.
+        items = [items[0], *(i for i in items[1:] if i["id"] != NONE_RERANKER)]
+        adjustments.append(f"{stage}: {NONE_RERANKER} is only a primary; removed")
 
     wanted = 1 + MIN_AUGMENTATIONS[stage]
     candidates = [
@@ -232,7 +253,9 @@ def _llm_stage(
     for technique_id in candidates:
         if len(items) >= wanted:
             break
-        if technique_id not in allowed or any(i["id"] == technique_id for i in items):
+        if technique_id not in allowed or technique_id == NONE_RERANKER:
+            continue
+        if any(i["id"] == technique_id for i in items):
             continue
         items.append(
             _item(

@@ -15,7 +15,9 @@ from retrivex.bench.cli import app
 from retrivex.bench.config import RerankerSpec, SweepSpec, load_sweep
 from retrivex.bench.golden import load_corpus, load_golden
 from retrivex.bench.sweep import prepare_items, run_sweep
-from retrivex.recommend import confidence, engine, vocabulary
+from retrivex.providers.embeddings import catalogue
+from retrivex.recommend import confidence, engine, evidence, vocabulary
+from retrivex.recommend.modifiers import RULES_REVISION
 from retrivex.rerank import registry as rerank_registry
 from retrivex.schemas.recommend import RecommendationOut
 
@@ -390,6 +392,8 @@ def test_benchmark_runs_never_recommend_a_cross_encoder(monkeypatch: pytest.Monk
         ("retrivex-hash-384", 2, "calibration_v2"),
         ("BAAI/bge-small-en-v1.5", 2, "calibration_bge_v2"),
         ("retrivex-hash-768", 1, "calibration_retrivex-hash-768"),
+        ("retrivex-hash-384", 3, "calibration_v3"),
+        ("BAAI/bge-small-en-v1.5", 3, "calibration_bge_v3"),
     ],
 )
 def test_each_embedder_and_rules_revision_has_its_own_directory(
@@ -440,3 +444,118 @@ async def test_report_leads_with_the_real_embedder_and_shows_before_and_after() 
 )
 def test_verdict_wording(regret: float, other: float, words: str) -> None:
     assert report._against(regret, other) == words
+
+
+# -- the evidence-based rules (R4) -----------------------------------------------------------------
+
+BGE = "BAAI/bge-small-en-v1.5"
+
+
+def test_a_benchmark_run_with_bge_recommends_no_reranker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(catalogue, "sentence_transformers_installed", lambda: True)
+    vocab = calibrate.benchmark_vocabulary(calibrate.offline_settings(BGE))
+    recommendation = engine.recommend(vocab, signals={"total_words": 900})
+    assert recommendation.stages["embedding"].primary.id == BGE
+    assert recommendation.stages["reranking"].primary.params == {"method": "none"}
+    assert confidence.calibration_dir_name(BGE, RULES_REVISION) == "calibration_bge_v3"
+
+
+def test_every_quoted_figure_is_in_the_committed_evidence() -> None:
+    document = json.loads(
+        (ROOT / "bench" / "results" / "r4_evidence.json").read_text(encoding="utf-8")
+    )
+    data = document["embedders"][BGE]
+    assert BGE.endswith(evidence.MEASURED_EMBEDDER)
+    derived = data["derived"]
+    rerank = derived["rerank_hybrid_none_to_bm25"]
+    assert round(rerank["mean_left"], 3) == evidence.PLAIN_MRR
+    assert round(rerank["mean_right"], 3) == evidence.BM25_MRR
+    hybrid = derived["semantic_to_hybrid"]
+    assert (
+        hybrid["right_better"],
+        hybrid["pairs"],
+    ) == (evidence.HYBRID_BETTER_PAIRS, evidence.RETRIEVAL_PAIRS)
+
+    seconds: list[float] = []
+    cells: dict[str, dict[str, float]] = {}
+    for group, measured in data["measured"]["groups"].items():
+        for c in measured["cells"]:
+            if c["chunker"] == "recursive-512/50":
+                cells.setdefault(c["reranker"], {})[group] = c["mrr@10"]
+                if c["reranker"] == "bge":
+                    seconds.append(c["latency_ms"]["p50"] / 1000)
+    assert round(cells["none"]["code"], 2) == evidence.CODE_PLAIN_MRR
+    assert round(cells["bge"]["code"], 2) == evidence.CODE_CROSS_ENCODER_MRR
+    assert (round(min(seconds)), round(max(seconds))) == evidence.CROSS_ENCODER_SECONDS
+    # "made no clear difference elsewhere": under two questions' worth of MRR in every other group.
+    others = [g for g in cells["bge"] if g != "code"]
+    assert len(others) == 3
+    assert all(abs(cells["bge"][g] - cells["none"][g]) < 0.04 for g in others)
+
+    # The rules named as measured fired on the sample corpus and did not beat the default with the
+    # neural model; the hash favoured exactly the two the text says it did.
+    hashed = document["embedders"]["retrivex-hash-384"]["derived"]["chunker_minus_default"]
+    fired = {
+        "headings": ("heading_based-600/75", "technical"),
+        "support_qa": ("paragraph-400/50", "support"),
+        "modifier_complex_structure": ("heading_based-512/50", "policy"),
+    }
+    assert set(fired) == evidence.RULES_MEASURED
+    for rule, (chunker, group) in fired.items():
+        assert derived["chunker_minus_default"][chunker][group] <= 1e-9, rule
+        assert (hashed[chunker][group] > 1e-9) == (rule in evidence.RULES_THE_HASH_FAVOURED)
+
+
+def _as_bge(document: dict[str, Any], revision: int) -> dict[str, Any]:
+    copy: dict[str, Any] = json.loads(json.dumps(document))
+    copy["environment"]["embedding_providers"] = {BGE: "local"}
+    copy["rules_revision"] = revision
+    return copy
+
+
+async def test_the_report_of_rules_chosen_on_these_numbers_claims_no_win() -> None:
+    hashed = await calibration_document(small_grid())
+    after = _as_bge(hashed, 3)
+    before = _as_bge(hashed, 2)
+    for group in after["groups"]:  # three groups take the default, one does not
+        primaries_ = group["recommendation"]["primaries"]
+        primaries_["reranking"] = {"method": "none"}
+        if group["group"] != "code":
+            primaries_["chunking"] = {"method": "recursive", "chunk_size": 512, "overlap": 50}
+    for document in (before, after):
+        document["headline"] = calibrate.headline_view(document)
+    after["headline"]["recommended_summary"]["mean_regret"] = 0.0  # however good it looks
+    text = report.render_benchmark_report([before, after], [])
+    result = text.split("## Result")[1].split("|", 1)[0]
+    assert "evidence-based rules" in result and "3 of 4 groups" in result
+    assert "chosen on these same numbers" in result
+    assert "do not show that the recommender beats the default" in result
+    assert "beats the fixed default" not in text
+    section = text.split("## R4 rules: before and after")[1].split("\n## ")[0]
+    assert "(not in: code)" in section and "not a test of them" in section
+    assert "## What explained the recommender's result before R4" in text
+
+    # On another corpus the rules were not chosen on the numbers.
+    for document in (before, after):
+        document["environment"]["in_sample"] = False
+    other = report.render_benchmark_report([before, after], [])
+    assert "chosen on these" not in other
+
+
+async def test_one_best_per_group_counts_the_recommendation_for_every_choice() -> None:
+    document = await calibration_document(small_grid(groups=["code"]))
+    group = document["groups"][0]
+    group["recommended_cell"] = {**group["recommended_cell"], "id": "off-grid"}
+    group["recommended_cell"]["metrics"] = {
+        **group["recommended_cell"]["metrics"],
+        report.MRR_KEY: 1.0,
+    }
+    view = document["headline"] = calibrate.headline_view(document)
+    one = report._one_best(document)
+    assert one is not None
+    default = view["groups"]["code"]["default_result"]
+    assert one["recommender"] == 0
+    assert one["default"] == pytest.approx(1.0 - default["mrr"])
+    assert one["default"] > default["regret"]
+    grid = [c["metrics"][report.MRR_KEY] for c in group["cells"]]
+    assert one["random"] == pytest.approx(1.0 - sum(grid) / len(grid))

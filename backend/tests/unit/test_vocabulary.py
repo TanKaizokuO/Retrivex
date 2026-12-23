@@ -46,6 +46,20 @@ def test_recommender_techniques_execute_as_an_available_registry_entry() -> None
         assert VOCAB.is_available(stage, target), tech.id  # type: ignore[arg-type]
 
 
+def test_no_reranker_is_the_last_reranking_choice_and_not_a_registry_method() -> None:
+    last = VOCAB.stage("reranking")[-1]
+    assert (last.id, last.label, last.available) == ("none", "No reranker", True)
+    assert (last.origin, last.executes_as) == ("recommender", "reranking:none")
+    assert "none" not in {m["name"] for m in rerank_registry.list_methods()}
+
+
+def test_only_the_hash_models_are_not_real_embedders() -> None:
+    assert not vocabulary.is_real_embedder("retrivex-hash-384")
+    assert not vocabulary.is_real_embedder("retrivex-hash-768")
+    for model in ("BAAI/bge-small-en-v1.5", "embed-v4", "text-embedding-3-small", "jina-x"):
+        assert vocabulary.is_real_embedder(model), model
+
+
 def test_spec_names_are_aliases_of_one_id() -> None:
     for stage, alias, canonical in (
         ("retrieval", "dense", "semantic"),

@@ -117,7 +117,7 @@ class ChoiceOut(BaseModel):
 class SkippedOut(BaseModel):
     id: str
     strength: float
-    status: str  # unavailable | gated
+    status: str  # unavailable | gated | not_supported
     reason: str
     signals: dict[str, float]
 
@@ -158,7 +158,7 @@ class ConfidenceOut(BaseModel):
 class WhyNotOut(BaseModel):
     stage: str
     technique: str
-    status: str  # not_selected | unavailable | gated | not_evaluated
+    status: str  # not_selected | unavailable | gated | not_evaluated | not_supported
     available: bool
     reason: str
     signals: dict[str, float]

@@ -1950,6 +1950,39 @@
         "Corpus size",
         "Storage"
       ]
+    },
+    {
+      "id": "none",
+      "name": "No reranker",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "Keeps the retriever's order: the pipeline has no rerank step.",
+      "guidance": "The recommender's choice after a neural embedding model, which already ranks by meaning. In our small benchmark a word-based rerank lowered ranking quality there. A cross-encoder is worth testing on your own questions.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "baseline",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "A neural embedding model already ranks the results"
+      ],
+      "avoid_when": [
+        "The offline hash embedder is in use, where a rerank helped in our small benchmark"
+      ],
+      "best_for": [
+        "Lowest latency after retrieval"
+      ],
+      "tradeoffs": "No extra time or cost, and no second opinion on the order.",
+      "pairs_with": [
+        "hybrid"
+      ],
+      "pro_tip": "Leave the rerank block out of the request; there is no method to name.",
+      "example_config": {},
+      "decision_factors": [
+        "Embedding model",
+        "Latency budget"
+      ]
     }
   ]
 }

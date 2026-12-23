@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 # Bumped when a rule changes what gets recommended; calibration results record it.
-RULES_REVISION = 2
+RULES_REVISION = 3
 REPETITION_THRESHOLD = 0.3
 DENSITY_THRESHOLD = 2000
 SHORT_DOCUMENT_WORDS = 500

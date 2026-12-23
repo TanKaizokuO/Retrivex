@@ -8,8 +8,9 @@ models are covered like the other stages. Pure.
 
 from typing import Any
 
+from retrivex.recommend import evidence
 from retrivex.recommend.stages import Inputs, Note, StageResult
-from retrivex.recommend.vocabulary import STAGES, Stage, Technique, Vocabulary
+from retrivex.recommend.vocabulary import NONE_RERANKER, STAGES, Stage, Technique, Vocabulary
 
 
 def _g(value: float) -> str:
@@ -37,37 +38,42 @@ def _chunking_rule(tid: str, inputs: Inputs) -> tuple[str, tuple[str, ...]] | No
             )
         case "heading_based":
             return (
-                "heading_based needs heading_depth of 3+ with avg_paragraph_sentences above 3, or "
-                "heading_density above 0.03 with avg_paragraph_sentences above 2; measured "
-                f"{_g(sig('heading_depth'))}, {_g(sig('heading_density'))} and "
+                "heading_based is not picked from content signals: with "
+                f"{evidence.MEASURED_EMBEDDER} the headings rule did not beat the default in our "
+                "benchmark (the offline hash embedder did favour it) and the deeper-headings rule "
+                f"was never measured; measured heading_depth {_g(sig('heading_depth'))}, "
+                f"heading_density {_g(sig('heading_density'))} and avg_paragraph_sentences "
                 f"{_g(sig('avg_paragraph_sentences'))}",
                 ("heading_depth", "heading_density", "avg_paragraph_sentences"),
             )
         case "sentence_window":
             return (
-                "sentence_window needs question_density above 0.05, or avg_paragraph_sentences "
-                "below 3 with avg_sentence_length below 15; measured "
-                f"{_g(sig('question_density'))}, {_g(sig('avg_paragraph_sentences'))} and "
+                "sentence_window is not picked from content signals: the question and short-text "
+                "rules have not been measured; measured question_density "
+                f"{_g(sig('question_density'))}, avg_paragraph_sentences "
+                f"{_g(sig('avg_paragraph_sentences'))} and avg_sentence_length "
                 f"{_g(sig('avg_sentence_length'))}",
                 ("question_density", "avg_paragraph_sentences", "avg_sentence_length"),
             )
         case "semantic":
             return (
-                "semantic needs avg_sentence_length above 25; it is "
-                f"{_g(sig('avg_sentence_length'))}",
+                "semantic is not picked from content signals: the long-sentence rule (above 25) "
+                f"has not been measured; avg_sentence_length is {_g(sig('avg_sentence_length'))}",
                 ("avg_sentence_length",),
             )
         case "paragraph":
             return (
-                "paragraph is the rule for support documents; the document type is "
+                "paragraph is not picked from content signals: with "
+                f"{evidence.MEASURED_EMBEDDER} the support rule did not beat the default in our "
+                "benchmark (the offline hash embedder did favour it); the document type is "
                 f"{inputs.doc_type}",
                 ("total_words",),
             )
         case "recursive":
             return (
-                "recursive is the default and the choice for table-heavy text (table_ratio above "
-                f"0.1); table_ratio is {_g(sig('table_ratio'))}",
-                ("table_ratio",),
+                "recursive 512/50 is the default unless code_ratio is above 0.3; it is "
+                f"{_g(sig('code_ratio'))}",
+                ("code_ratio",),
             )
         case "contextual":
             return (
@@ -82,18 +88,12 @@ def _chunking_rule(tid: str, inputs: Inputs) -> tuple[str, tuple[str, ...]] | No
 def _retrieval_rule(tid: str, inputs: Inputs) -> tuple[str, tuple[str, ...]] | None:
     size, priority, query = inputs.corpus_size, inputs.priority, inputs.query_type
     if inputs.signals is not None:
-        measured = (
-            f"corpus is {size} and vocabulary_diversity is {_g(inputs.sig('vocabulary_diversity'))}"
-        )
         if tid == "semantic":
-            return (
-                "semantic is the primary only for a small corpus with vocabulary_diversity above "
-                f"0.7; {measured}",
-                ("vocabulary_diversity",),
-            )
+            diversity = inputs.sig("vocabulary_diversity")
+            return (evidence.semantic_not_picked(size, diversity), ("vocabulary_diversity",))
         if tid == "hybrid":
             return (
-                f"hybrid is the primary unless the corpus is small and diverse; {measured}",
+                f"hybrid is the primary for every set of content signals; corpus is {size}",
                 ("vocabulary_diversity",),
             )
         return None
@@ -110,6 +110,14 @@ def _retrieval_rule(tid: str, inputs: Inputs) -> tuple[str, tuple[str, ...]] | N
 def _reranking_rule(tid: str, inputs: Inputs) -> tuple[str, tuple[str, ...]] | None:
     priority, budget = inputs.priority, inputs.budget
     words = f"total_words is {_g(inputs.sig('total_words'))}"
+    if tid == NONE_RERANKER:
+        text = (
+            "none is picked after a neural embedding model; the embedder here is the offline "
+            "hash, and a rerank helped it in our benchmark"
+        )
+        if inputs.signals is None:
+            return text, ()
+        return f"{text}; {words}", ("total_words",)
     if inputs.signals is not None:
         rules = {
             "cascade": f"cascade needs more than 50000 words without speed priority; {words}, "

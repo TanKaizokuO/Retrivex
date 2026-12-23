@@ -19,12 +19,13 @@ def rule_text(recommendation: Mapping[str, Any]) -> str:
     reasoning = str(recommendation.get("reasoning") or "").strip()
     if reasoning:
         return reasoning
+    reranker = recommendation["reranker"]
+    reranked = "no reranker" if reranker == "none" else f"the {reranker} reranker"
     return (
         f"{recommendation['chunking_method']} chunking "
         f"({recommendation['chunk_size']} characters, "
         f"{recommendation['chunk_overlap']} overlap) with "
-        f"{recommendation['retrieval_strategy']} retrieval and the "
-        f"{recommendation['reranker']} reranker."
+        f"{recommendation['retrieval_strategy']} retrieval and {reranked}."
     )
 
 

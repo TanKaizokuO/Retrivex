@@ -56,7 +56,9 @@ SCALE_NOTE = (
     "Confidence = 0.6 + 0.35 x margin, where margin = min((value - threshold) / threshold, 1) "
     "for a signal above its threshold. It measures how clearly the input matched the rule, not "
     "retrieval quality; it is not calibrated against any benchmark. Overall confidence is the "
-    "unweighted mean of the chosen techniques' confidences, the embedding model included."
+    "unweighted mean of the chosen techniques' confidences, the embedding model included. A "
+    "default pick has 0.5 even where our benchmark favours it, because that benchmark is small and "
+    "the rules were chosen on it."
 )
 
 

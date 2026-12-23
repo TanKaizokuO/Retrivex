@@ -14,10 +14,15 @@ from retrivex.analysis.classify import DOC_TYPES
 from retrivex.recommend import engine
 from retrivex.recommend.modifiers import apply_modifiers
 from retrivex.recommend.stages import Inputs, ranked_embeddings, select_reranking, select_retrieval
-from retrivex.recommend.vocabulary import Vocabulary
+from retrivex.recommend.vocabulary import Vocabulary, is_real_embedder
 
 ALTERNATIVES = 2
 ALTERNATIVE_CONFIDENCE_FACTOR = 0.8
+# F-SUG-03/04 advise by document type; R4 found no support for that over the default.
+NOT_SUPPORTED_NOTE = (
+    "Our benchmark does not support this advice by document type over the default: try it on your "
+    "own questions."
+)
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,15 @@ def _alternative(
     if not vocab.is_available("chunking", method):
         warnings.append(f"{method} cannot run here, so recursive is used.")
         method = "recursive"
+    ranked = ranked_embeddings(
+        Inputs(
+            doc_type=rule.embedding_type,
+            budget=inputs.budget,
+            default_embedding=inputs.default_embedding,
+        ),
+        vocab,
+    )
+    model = ranked[0][0] if ranked else inputs.default_embedding
     typed = Inputs(
         doc_type=doc_type,
         corpus_size=inputs.corpus_size,
@@ -105,25 +119,20 @@ def _alternative(
         has_metadata=inputs.has_metadata,
         query_type=inputs.query_type,
         default_embedding=inputs.default_embedding,
-    )
-    ranked = ranked_embeddings(
-        Inputs(
-            doc_type=rule.embedding_type,
-            budget=inputs.budget,
-            default_embedding=inputs.default_embedding,
-        ),
-        vocab,
+        real_embedder=is_real_embedder(model),
+        embedder=model,
     )
     reasoning = [
         f"Base rule for {doc_type} documents: {method} {changed.chunk_size}/{changed.overlap}.",
         *changed.notes,
+        NOT_SUPPORTED_NOTE,
     ]
     return {
         "doc_type": doc_type,
         "chunking_method": method,
         "chunk_size": changed.chunk_size,
         "chunk_overlap": changed.overlap,
-        "embedding_model": ranked[0][0] if ranked else inputs.default_embedding,
+        "embedding_model": model,
         "retrieval_strategy": select_retrieval(typed, vocab).primary.id,
         "reranker": select_reranking(typed, vocab).primary.id,
         "confidence": round(rule.confidence * ALTERNATIVE_CONFIDENCE_FACTOR, 2),

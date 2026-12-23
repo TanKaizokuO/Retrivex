@@ -28,6 +28,7 @@ from retrivex.bench.sweep import (
     RECALL_K,
     SweepRun,
 )
+from retrivex.chunking.base import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
 from retrivex.retrieval.base import DEFAULT_FETCH_K
 
 RESULTS_JSON = "results.json"
@@ -303,8 +304,10 @@ ANTHROPIC_URL = "https://www.anthropic.com/engineering/contextual-retrieval"
 MIN_MISSED_ITEMS = 5
 # A mean regret this close to a random cell's (in MRR@10) is not told apart from it.
 CHANCE_MARGIN = 0.01
-# What the short-document modifier did at each `rules_revision` (results without one are 1).
-RULE_LABELS = {1: "original", 2: "corrected"}
+# The rules at each `rules_revision` (results without one are 1). 2 corrected the short-document
+# modifier (P22b); 3 is R4, which replaced rules with what the benchmark supported.
+RULE_LABELS = {1: "original", 2: "corrected", 3: "evidence-based"}
+EVIDENCE_REVISION = 3
 
 
 def _recommended(primaries: Mapping[str, Any]) -> str:
@@ -766,7 +769,76 @@ def headline_tables(document: Mapping[str, Any]) -> list[str]:
     return [*lines, "", "Best cells (up to three of the tied ones):", "", *best]
 
 
-def _verdict(document: Mapping[str, Any]) -> str:
+def _is_default(primaries: Mapping[str, Any]) -> bool:
+    """Whether a recommendation's primary choices are the fixed default."""
+    c = primaries["chunking"]
+    return (
+        (c["method"], c["chunk_size"], c["overlap"])
+        == ("recursive", DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP)
+        and primaries["retrieval"]["strategy"] == "hybrid"
+        and primaries["reranking"]["method"] == "none"
+    )
+
+
+def _defaults_picked(document: Mapping[str, Any]) -> str:
+    """ "3 of 4 groups": where the recommendation is the fixed default itself."""
+    groups = _complete(document)
+    same = sum(1 for g in groups if _is_default(g["recommendation"]["primaries"]))
+    return f"{same} of {len(groups)} groups"
+
+
+def _chosen_on_these(document: Mapping[str, Any]) -> bool:
+    """Whether the rules were chosen on the numbers this document holds."""
+    return _revision(document) >= EVIDENCE_REVISION and _in_sample(document)
+
+
+def _direction(before: float, after: float) -> str:
+    if abs(after - before) <= 1e-9:
+        return "unchanged"
+    return "better" if after < before else "worse"
+
+
+def _exact(document: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    view = document["headline"]
+    summary: Mapping[str, Any] | None = view["recommended_summary"] or view["summary"]
+    return summary
+
+
+def _evidence_verdict(document: Mapping[str, Any], before: Mapping[str, Any] | None) -> str:
+    """The verdict for rules chosen on the same numbers: what was picked, never a win."""
+    view, model = document["headline"], _embedder(document)[0]
+    grid, default, main = view["summary"], view["default_summary"], _exact(document)
+    assert grid is not None and main is not None
+    n = main["groups"]
+    numbers = f"recommender {main['mean_regret']:.3f}"
+    if default:
+        numbers += f", fixed default {default['mean_regret']:.3f}"
+    numbers += f", random grid cell {grid['mean_regret_of_grid']:.3f}"
+    text = (
+        f"**With `{model}` embeddings and the {RULE_LABELS[_revision(document)]} rules, the "
+        f"recommendation is the fixed default itself in {_defaults_picked(document)}. The rules "
+        "were chosen on these same numbers, so they do not show that the recommender beats the "
+        f"default.** Mean regret in MRR@10, lower is better: {numbers}."
+    )
+    if before and (previous := _exact(before)):
+        text += (
+            f" With the {RULE_LABELS[_revision(before)]} rules the recommender's was "
+            f"{previous['mean_regret']:.3f}."
+        )
+    text += (
+        f" It picks the best config in {main['top1']}/{n} groups (chance "
+        f"{main['expected_top1_by_chance']:.2f}) and a top-3 config in {main['top3']}/{n} (chance "
+        f"{main['expected_top3_by_chance']:.2f})."
+    )
+    if missing := _missing(view.get("incomplete", []), len(document["groups"])):
+        text += f" These means cover {missing}."
+    return text + (
+        f" With {n} groups and no significance test, this describes these numbers and nothing "
+        "wider. See the section on the R4 rules below."
+    )
+
+
+def _verdict(document: Mapping[str, Any], before: Mapping[str, Any] | None = None) -> str:
     view, model = document["headline"], _embedder(document)[0]
     grid, default = view["summary"], view["default_summary"]
     missing = _missing(view.get("incomplete", []), len(document["groups"]))
@@ -775,6 +847,8 @@ def _verdict(document: Mapping[str, Any]) -> str:
             f"**With `{model}` embeddings and the {RULE_LABELS[_revision(document)]} rules: "
             f"{NO_VERDICT}.** {missing}."
         )
+    if _chosen_on_these(document):
+        return _evidence_verdict(document, before)
     main = view["recommended_summary"] or grid
     how = "run exactly as recommended" if view["recommended_summary"] else "as the nearest cell"
     chance = grid["mean_regret_of_grid"]
@@ -809,7 +883,7 @@ def _verdict(document: Mapping[str, Any]) -> str:
     )
 
 
-def _also(document: Mapping[str, Any]) -> str:
+def _also(document: Mapping[str, Any], before: Mapping[str, Any] | None = None) -> str:
     """One line on another embedder's run of the same rules."""
     view = document["headline"]
     missing = _missing(view.get("incomplete", []), len(document["groups"]))
@@ -821,6 +895,20 @@ def _also(document: Mapping[str, Any]) -> str:
         )
     chance = view["summary"]["mean_regret_of_grid"]
     default = view["default_summary"]
+    if _chosen_on_these(document):
+        text = (
+            f"With `{_embedder(document)[0]}` the {RULE_LABELS[_revision(document)]} rules give a "
+            f"mean regret of {main['mean_regret']:.3f}"
+        )
+        if before and (previous := _exact(before)):
+            text += (
+                f" ({previous['mean_regret']:.3f} with the {RULE_LABELS[_revision(before)]} rules: "
+                f"{_direction(previous['mean_regret'], main['mean_regret'])})"
+            )
+        text += f"; a random cell's is {chance:.3f}"
+        if default:
+            text += f" and the fixed default's {default['mean_regret']:.3f}"
+        return f"{text}{'; over ' + missing if missing else ''}."
     text = (
         f"With `{_embedder(document)[0]}` the {RULE_LABELS[_revision(document)]} rules "
         f"give a recommendation that {_against(main['mean_regret'], chance)} a random cell"
@@ -919,8 +1007,10 @@ def _second_review_now(
 ) -> dict[str, dict[str, float]]:
     """The figures of `BEFORE_SECOND_REVIEW` as these documents have them (revision 2 on)."""
     now: dict[str, dict[str, float]] = {}
+    # The review's "after" is under the same rules as its "before": revision 2 where there is one.
+    same_rules = {_embedder(d)[0] for d in calibrations if _revision(d) == 2}
     for d in calibrations:
-        if _measurement(d) < 2:
+        if _measurement(d) < 2 or (_embedder(d)[0] in same_rules and _revision(d) != 2):
             continue
         figures = now.setdefault(_embedder(d)[0], {})
         view = d["headline"]
@@ -1063,9 +1153,9 @@ def _what_changed(
         "- **Rerankers did not see the context** of contextual chunks, though retrieval did.",
         "- Two reply parsers misread a count in a sentence and a verdict in bold.",
         "",
-        "Most of these do not touch the cells the recommender is measured with (hybrid with a "
-        "BM25 rerank over plain chunks, searched in memory), so its own figures were not expected "
-        "to move; the random-cell baseline can move through the MMR cells.",
+        "Most of these do not touch the cells the recommender was then measured with (hybrid with "
+        "a BM25 rerank over plain chunks, searched in memory), so its own figures were not "
+        "expected to move; the random-cell baseline can move through the MMR cells.",
         "",
         "Headline figures published before these fixes (mean regret in MRR@10, lower is better):",
         "",
@@ -1133,18 +1223,34 @@ def _rerank_effect(document: Mapping[str, Any]) -> list[str]:
 
 
 def _why_section(calibrations: Sequence[Mapping[str, Any]], *, in_sample: bool = True) -> list[str]:
-    tables = [t for d in calibrations if (t := _rerank_effect(d))]
+    """What the BM25 rerank does, from the revision 2 runs that recommended it (R4 acted on it);
+    without such runs, from whatever runs there are."""
+    before_r4 = [d for d in calibrations if _revision(d) == EVIDENCE_REVISION - 1]
+    tables = [t for d in before_r4 or calibrations if (t := _rerank_effect(d))]
     if not tables:
         return []
-    lines = [
-        "## What explains the recommender's result: its reranker",
-        "",
-        "With no cross-encoder available the rules recommend a BM25 rerank whatever the "
-        "embedder. It re-orders the retrieved candidates by words alone, which discards the "
-        "ranking the embedder produced. This is a diagnostic from "
-        f"{'the same in-sample' if in_sample else 'these same'} cells, not a tested improvement; "
-        "the rules are unchanged.",
-    ]
+    cells = "the same in-sample" if in_sample else "these same"
+    discards = (
+        "re-orders the retrieved candidates by words alone, which discards the ranking the "
+        "embedder produced."
+    )
+    if before_r4:
+        lines = [
+            "## What explained the recommender's result before R4: its reranker",
+            "",
+            "With no cross-encoder available the corrected rules (revision 2) recommended a BM25 "
+            f"rerank whatever the embedder. It {discards} This is a diagnostic from {cells} cells "
+            "of the revision 2 runs, not a tested improvement. R4 (revision 3) acted on it: with "
+            "a real embedder no reranker is recommended now; the hash embedder keeps the BM25 "
+            "rerank.",
+        ]
+    else:
+        lines = [
+            "## What the BM25 rerank does in these cells",
+            "",
+            f"A BM25 rerank {discards} This is a diagnostic from {cells} cells, not a tested "
+            "improvement.",
+        ]
     for table in tables:
         lines += ["", *table]
     return lines
@@ -1319,7 +1425,7 @@ def _before_and_after(documents: Sequence[Mapping[str, Any]]) -> list[str]:
         by_model.setdefault(_embedder(d)[0], []).append(d)
     rows: list[str] = []
     for model, runs in by_model.items():
-        ordered = sorted(runs, key=_revision)
+        ordered = sorted((d for d in runs if _revision(d) < EVIDENCE_REVISION), key=_revision)
         if len(ordered) < 2:
             continue
         before, after = ordered[0], ordered[-1]
@@ -1353,6 +1459,126 @@ def _before_and_after(documents: Sequence[Mapping[str, Any]]) -> list[str]:
         "|---|---|---|---|---|---|",
         *rows,
     ]
+
+
+def _one_best(document: Mapping[str, Any]) -> dict[str, float] | None:
+    """Mean regrets against one best per group, over the grid cells and the recommendation run
+    exactly, for every choice alike. The headline lets a recommendation outside the grid count in
+    its own best only."""
+    view = document["headline"]
+    excluded = set(view["excluded_rerankers"])
+    rows: list[tuple[float, float, float]] = []
+    for g in _complete(document):
+        grid = [
+            c["metrics"][MRR_KEY]
+            for c in g["cells"]
+            if c["status"] == "ok" and str(c["label"]).split(" · ")[-1] not in excluded
+        ]
+        h = view["groups"][g["group"]]
+        exact, default = h["recommended_result"], h["default_result"]
+        if exact is None or default is None:
+            continue
+        best = max([*grid, exact["mrr"]])
+        rows.append((best - exact["mrr"], best - default["mrr"], best - sum(grid) / len(grid)))
+    if not rows:
+        return None
+    means = [sum(column) / len(rows) for column in zip(*rows, strict=True)]
+    return {"recommender": means[0], "default": means[1], "random": means[2]}
+
+
+def _r4_section(documents: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Revision 2 against revision 3, per embedder and group."""
+    runs: dict[str, dict[int, Mapping[str, Any]]] = {}
+    for d in documents:
+        runs.setdefault(_embedder(d)[0], {})[_revision(d)] = d
+    pairs = [
+        (model, by[EVIDENCE_REVISION - 1], by[EVIDENCE_REVISION])
+        for model, by in runs.items()
+        if {EVIDENCE_REVISION - 1, EVIDENCE_REVISION} <= set(by)
+        and _exact(by[EVIDENCE_REVISION - 1])
+        and _exact(by[EVIDENCE_REVISION])
+    ]
+    if not pairs:
+        return []
+    chosen = any(_chosen_on_these(after) for _, _, after in pairs)
+    intro = (
+        "R4 starts from the fixed default (recursive 512/50, hybrid, no reranker) and leaves it "
+        "only where the benchmark supported that: code_aware 400/0 for code-heavy content, and a "
+        "reranker only after the offline hash embedder. The reasoning is in `docs/build-log.md` "
+        "(R4), written before the rules changed."
+    )
+    if chosen:
+        intro += (
+            ' **The rules were chosen on these same numbers**, so "after" is not a test of them '
+            "and says nothing about another corpus."
+        )
+    lines = [
+        "",
+        "## R4 rules: before and after",
+        "",
+        intro,
+        "",
+        "Mean regret in MRR@10, recommendation run exactly as recommended (lower is better):",
+        "",
+        "| embedder | rules | recommender | random cell | fixed default |",
+        "|---|---|---|---|---|",
+    ]
+    for model, before, after in pairs:
+        for d in (before, after):
+            view, main = d["headline"], _exact(d)
+            assert main is not None
+            default = view["default_summary"]
+            lines.append(
+                f"| `{model}` | {RULE_LABELS[_revision(d)]} | {main['mean_regret']:.3f} | "
+                f"{view['summary']['mean_regret_of_grid']:.3f} | "
+                f"{_num(default['mean_regret'] if default else None)} |"
+            )
+    lines.append("")
+    for model, before, after in pairs:
+        old, new = _exact(before), _exact(after)
+        assert old is not None and new is not None
+        direction = _direction(old["mean_regret"], new["mean_regret"])
+        line = (
+            f"- `{model}`: the result is {direction}, {old['mean_regret']:.3f} to "
+            f"{new['mean_regret']:.3f}. The recommendation is now the fixed default itself in "
+            f"{_defaults_picked(after)}"
+        )
+        others = [
+            g["group"]
+            for g in _complete(after)
+            if not _is_default(g["recommendation"]["primaries"])
+        ]
+        line += f" (not in: {', '.join(others)})." if others else "."
+        if one := _one_best(after):
+            line += (
+                " Against one best per group for every choice: recommender "
+                f"{one['recommender']:.3f}, fixed default {one['default']:.3f}, random cell "
+                f"{one['random']:.3f}."
+            )
+        lines.append(line)
+    lines += [
+        "",
+        "The headline counts a recommended cell that is outside the grid in the best for the "
+        "recommender only, so it can show the fixed default closer than it is; the figures "
+        "against one best per group do not.",
+        "",
+        "| embedder | group | recommended before | recommended after | before: MRR@10 (rank) "
+        "| after: MRR@10 (rank) |",
+        "|---|---|---|---|---|---|",
+    ]
+    for model, before, after in pairs:
+        earlier = {g["group"]: g for g in before["groups"]}
+        for g in after["groups"]:
+            name = g["group"]
+            was = earlier[name]["recommendation"]["primaries"]
+            now = g["recommendation"]["primaries"]
+            lines.append(
+                f"| `{model}` | {name} | {_recommended(was)} | "
+                f"{_recommended(now) if now != was else 'unchanged'} | "
+                f"{_at(before['headline']['groups'][name]['recommended_result'])} | "
+                f"{_at(after['headline']['groups'][name]['recommended_result'])} |"
+            )
+    return lines
 
 
 def _in_sample(document: Mapping[str, Any]) -> bool:
@@ -1389,9 +1615,10 @@ def _caveats(
     lines += [
         "- **Fake LLM**: an offline stub stands in wherever a language model would run. No real "
         "LLM was called, so cells reranked by `llm_pointwise` are left out of the headline.",
-        "- **No cross-encoder** was run, and the recommender was told none is available, so it "
-        "recommends `flashrank` (BM25). With the `local` extra installed the product recommends a "
-        "cross-encoder instead, which these runs do not measure.",
+        "- **No cross-encoder** was run in these calibrations, and the recommender was told none "
+        "is available. After a real embedder it now recommends no reranker either way. After the "
+        "hash embedder it recommends `flashrank` (BM25) here, and a cross-encoder where the "
+        "`local` extra is installed, which these runs do not measure.",
         "- **Labels are agent-curated**, not human: the corpus and the golden questions were "
         "written by coding agents for this project, with verbatim evidence quotes.",
     ]
@@ -1419,6 +1646,11 @@ def _caveats(
             "- **In-sample**: the rules and these results share one corpus, and the `measured` "
             "block the recommend API attaches comes from it. This is not independent validation."
         )
+        if any(_chosen_on_these(d) for d in calibrations):
+            lines.append(
+                "- **The evidence-based rules were chosen on these numbers**: how they score here "
+                "was known before they were written."
+            )
         if documents:
             lines.append(f"- {_sources(documents)}.")
     else:
@@ -1445,18 +1677,25 @@ def render_benchmark_report(
         "edit by hand.",
         "",
     ]
+    newest: dict[str, Mapping[str, Any]] = {}
+    for d in sorted(runs, key=_revision):
+        newest[_embedder(d)[0]] = d
+    current = [d for d in runs if newest[_embedder(d)[0]] is d]
+    previous = {
+        _embedder(d)[0]: d for d in runs if _revision(d) == _revision(newest[_embedder(d)[0]]) - 1
+    }
     if runs:
         main = runs[0]
         lines += [
             "## Result",
             "",
-            _verdict(main),
+            _verdict(main, previous.get(_embedder(main)[0])),
             "",
             *[
                 line
                 for d in runs[1:]
                 if _revision(d) == _revision(main) and _embedder(d) != _embedder(main)
-                for line in (_also(d), "")
+                for line in (_also(d, previous.get(_embedder(d)[0])), "")
             ],
             "Every calibration run over the headline grid (the grid without the stubbed LLM "
             f"reranker: {_cells_ran(main['headline'])}), by MRR@10:",
@@ -1477,16 +1716,13 @@ def render_benchmark_report(
         ]
     lines += [*_caveats(runs, ab_runs, others), ""]
     if runs:
-        lines += [*_chunk_sizes_section(runs, sweeps), ""]
+        # One run per embedder: the grid cells of its earlier rules are the same.
+        lines += [*_chunk_sizes_section(current, sweeps), ""]
         lines += [*_mmr_section(runs[0]), ""]
     lines += ["## Recommender calibration", ""]
     if not runs:
         lines.append("No calibration results file was found: run `retrivex bench calibrate`.")
     else:
-        newest = {}
-        for d in sorted(runs, key=_revision):
-            newest[_embedder(d)[0]] = d
-        current = [d for d in runs if newest[_embedder(d)[0]] is d]
         lines += [
             "For each group: analyse its documents as a project would be, take the rule engine's "
             f"recommendation (priority {runs[0]['priority']}, budget {runs[0]['budget']}), run the "
@@ -1506,6 +1742,7 @@ def render_benchmark_report(
                 *_budget_group_rows(d),
             ]
         lines += _before_and_after(runs)
+        lines += _r4_section(runs)
         lines += [
             "",
             "## Secondary: the full grid, stubbed reranker included",

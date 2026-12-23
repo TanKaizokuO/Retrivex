@@ -15,6 +15,7 @@ from retrivex.analysis import profiler_llm
 from retrivex.analysis.profiler_llm import SampleDoc, profile_corpus, stratified_sample
 from retrivex.analysis.signals import compute_signals
 from retrivex.config import Settings
+from retrivex.providers.embeddings import catalogue
 from retrivex.providers.llm.base import LLM
 from retrivex.providers.llm.fake import FakeLLM
 from retrivex.providers.llm.openai_compat import OpenAICompatLLM
@@ -27,6 +28,7 @@ from retrivex.recommend.prompts import (
     parse_select_prompt,
 )
 from retrivex.recommend.selector_llm import allowed_names, select_pipeline
+from retrivex.rerank import registry as rerank_registry
 
 URL = "http://llm.test/v1/chat/completions"
 VOCAB = vocabulary.build(Settings(llm_provider="fake", environment="test"))
@@ -194,6 +196,67 @@ def test_prompt_lists_only_names_that_can_run() -> None:
         assert names
         assert all(VOCAB.is_available(stage, name) for name in names)  # type: ignore[arg-type]
         assert not {"formula_preserving", "graph_rag"} & set(names)
+
+
+def _local_vocab(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A vocabulary whose first-ranked embedder is a neural one."""
+    monkeypatch.setattr(catalogue, "sentence_transformers_installed", lambda: True)
+    monkeypatch.setattr(rerank_registry, "sentence_transformers_installed", lambda: True)
+    return vocabulary.build(
+        Settings(
+            llm_provider="fake", environment="test", default_embedding_model="all-MiniLM-L6-v2"
+        )
+    )
+
+
+def test_lexical_rerankers_are_not_offered_after_a_neural_embedder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lexical = {"bm25", "flashrank", "contextual", "cascade"}
+    offline = allowed_names(VOCAB, doc_type="general", budget="moderate")
+    assert {"bm25", "flashrank", "contextual", "cascade", "none"} <= set(offline["reranking"])
+    real = allowed_names(_local_vocab(monkeypatch), doc_type="general", budget="moderate")
+    assert lexical.isdisjoint(real["reranking"]) and "none" in real["reranking"]
+
+
+async def test_a_selection_of_a_lexical_reranker_is_rejected_with_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vocab = _local_vocab(monkeypatch)
+    body = selection_json(
+        embedding=[entry("all-MiniLM-L6-v2", True)],
+        reranking=[entry("bm25", True), entry("diversity")],
+    )
+    with respx.mock:
+        respx.post(URL).mock(return_value=reply(body))
+        result = await select_pipeline(
+            compat(), vocab, profile={}, signals=SIGNALS, metrics=None, doc_type="general",
+            file_count=1, corpus_size="small", priority="accuracy", budget="moderate",
+        )  # fmt: skip
+    refused = next(r for r in result["rejected"] if r["name"] == "bm25")
+    assert "after a neural embedding model" in refused["reason"]
+    assert not {"bm25", "flashrank"} & {i["id"] for i in result["stages"]["reranking"]}
+
+
+@pytest.mark.parametrize(
+    ("picked", "expected"),
+    [
+        ([entry("cross_encoder", True), entry("none")], ["cross_encoder", "lost_in_middle"]),
+        ([entry("none", True)], ["none", "lost_in_middle"]),
+    ],
+)
+async def test_no_reranker_is_only_ever_a_primary(
+    monkeypatch: pytest.MonkeyPatch, picked: list[dict[str, Any]], expected: list[str]
+) -> None:
+    vocab = _local_vocab(monkeypatch)
+    body = selection_json(embedding=[entry("all-MiniLM-L6-v2", True)], reranking=picked)
+    with respx.mock:
+        respx.post(URL).mock(return_value=reply(body))
+        result = await select_pipeline(
+            compat(), vocab, profile={}, signals=SIGNALS, metrics=None, doc_type="general",
+            file_count=1, corpus_size="small", priority="accuracy", budget="moderate",
+        )  # fmt: skip
+    assert [i["id"] for i in result["stages"]["reranking"]] == expected
 
 
 async def test_fake_selection_meets_the_minimums_with_nothing_rejected() -> None:

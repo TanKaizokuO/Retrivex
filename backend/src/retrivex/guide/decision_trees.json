@@ -186,82 +186,97 @@
     ]
   },
   "reranking": {
-    "question": "Is speed the priority?",
+    "question": "Is a neural embedding model in use?",
     "options": [
       {
         "answer": "yes",
         "next": {
-          "leaf": "flashrank",
-          "reason": "Fast but lexical: only worth it with the offline hash embedder. With a neural embedder, skip reranking."
+          "leaf": "none",
+          "reason": "It already ranks by meaning. In our small benchmark a word-based rerank lowered ranking quality; a cross-encoder is worth testing on your own questions."
         }
       },
       {
-        "answer": "no",
+        "answer": "no, the offline hash embedder",
         "next": {
-          "question": "Is the budget free?",
+          "question": "Is speed the priority?",
           "options": [
             {
-              "answer": "yes, with a GPU",
+              "answer": "yes",
               "next": {
-                "leaf": "bge",
-                "reason": "A stronger local model. Needs the local extra; without it, skip reranking."
-              }
-            },
-            {
-              "answer": "yes, CPU only",
-              "next": {
-                "leaf": "cross_encoder",
-                "reason": "A small local model. Needs the local extra; without it, skip reranking."
+                "leaf": "flashrank",
+                "reason": "Fast and lexical: suits the offline hash embedder."
               }
             },
             {
               "answer": "no",
               "next": {
-                "question": "Is the budget unlimited and accuracy the priority?",
+                "question": "Is the budget free?",
                 "options": [
                   {
-                    "answer": "yes",
+                    "answer": "yes, with a GPU",
                     "next": {
-                      "leaf": "llm_listwise",
-                      "reason": "The model orders the passages."
+                      "leaf": "bge",
+                      "reason": "A stronger local model. Needs the local extra; without it, skip reranking."
+                    }
+                  },
+                  {
+                    "answer": "yes, CPU only",
+                    "next": {
+                      "leaf": "cross_encoder",
+                      "reason": "A small local model. Needs the local extra; without it, skip reranking."
                     }
                   },
                   {
                     "answer": "no",
                     "next": {
-                      "question": "Is the corpus large?",
+                      "question": "Is the budget unlimited and accuracy the priority?",
                       "options": [
                         {
                           "answer": "yes",
                           "next": {
-                            "leaf": "cascade",
-                            "reason": "Cheap stages first, accurate stages last."
+                            "leaf": "llm_listwise",
+                            "reason": "The model orders the passages."
                           }
                         },
                         {
                           "answer": "no",
                           "next": {
-                            "question": "Do results repeat each other, or fill a long context?",
+                            "question": "Is the corpus large?",
                             "options": [
                               {
-                                "answer": "they repeat",
+                                "answer": "yes",
                                 "next": {
-                                  "leaf": "diversity",
-                                  "reason": "Balance relevance with variety."
+                                  "leaf": "cascade",
+                                  "reason": "Cheap stages first, accurate stages last."
                                 }
                               },
                               {
-                                "answer": "long context",
+                                "answer": "no",
                                 "next": {
-                                  "leaf": "lost_in_middle",
-                                  "reason": "Put the strongest at both ends."
-                                }
-                              },
-                              {
-                                "answer": "neither",
-                                "next": {
-                                  "leaf": "cross_encoder",
-                                  "reason": "The accurate default. Needs the local extra; without it, skip reranking."
+                                  "question": "Do results repeat each other, or fill a long context?",
+                                  "options": [
+                                    {
+                                      "answer": "they repeat",
+                                      "next": {
+                                        "leaf": "diversity",
+                                        "reason": "Balance relevance with variety."
+                                      }
+                                    },
+                                    {
+                                      "answer": "long context",
+                                      "next": {
+                                        "leaf": "lost_in_middle",
+                                        "reason": "Put the strongest at both ends."
+                                      }
+                                    },
+                                    {
+                                      "answer": "neither",
+                                      "next": {
+                                        "leaf": "cross_encoder",
+                                        "reason": "The accurate default. Needs the local extra; without it, skip reranking."
+                                      }
+                                    }
+                                  ]
                                 }
                               }
                             ]

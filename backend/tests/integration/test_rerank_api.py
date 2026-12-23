@@ -115,6 +115,14 @@ async def test_rank_methods(client: httpx.AsyncClient, headers: dict[str, str]) 
     assert lim["results"][0]["id"] == "pasta"
 
 
+async def test_no_reranker_is_not_a_method(
+    client: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    resp = await rerank(client, headers, method="none")
+    assert resp.status_code == 400
+    assert resp.json()["error"]["details"]["reason"] == "unknown_method"
+
+
 async def test_unknown_method_is_400(client: httpx.AsyncClient, headers: dict[str, str]) -> None:
     resp = await rerank(client, headers, method="magic")
     assert resp.status_code == 400

@@ -5,6 +5,7 @@ covers: F-GDE-01, F-GDE-02, F-GDE-03, F-GDE-04, F-UI-26
 
 import itertools
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 from pydantic import ValidationError
@@ -57,6 +58,16 @@ def test_supplementary_entries_are_vocabulary_ids_outside_the_39() -> None:
         assert VOCAB.get(entry.category, entry.id) is not None, entry.id
         assert GUIDE.get(entry.id, entry.category).in_catalogue is False  # type: ignore[union-attr]
         assert entry.id not in {e.id for e in ENTRIES if e.category == entry.category}
+
+
+def test_no_reranker_has_an_entry_and_is_where_the_tree_starts() -> None:
+    entry = GUIDE.get("none", "reranking")
+    assert entry is not None and entry.available and not entry.in_catalogue
+    tree = DATA.trees["reranking"]
+    assert tree.question == "Is a neural embedding model in use?"
+    yes, no = tree.options
+    assert isinstance(yes.next, service.Leaf) and yes.next.leaf == "none"
+    assert "none" not in {leaf.leaf for leaf in service.leaves(no.next)}
 
 
 def test_unavailable_entries_say_why() -> None:
@@ -188,6 +199,8 @@ def test_example_configs_are_accepted_by_the_real_schemas() -> None:
             ChunkConfig(**config)
         elif entry.category == "retrieval":
             QueryRequest(query="example", **config)
+        elif entry.id == "none":
+            assert config == {}  # not a method: a request leaves the rerank block out
         else:
             spec = RerankSpec(**config)
             rerank_registry.get_info(spec.method).params.model_validate(spec.parameters)
@@ -254,7 +267,8 @@ def _profile_inputs() -> list[stages.Inputs]:
 def test_every_tree_leaf_is_reachable_by_the_engine(category: str) -> None:
     select = stages.STAGE_FUNCTIONS[category]
     named: set[str] = set()
-    for inputs in (*_requirement_inputs(), *_profile_inputs()):
+    inputs_list = [*_requirement_inputs(), *_profile_inputs()]
+    for inputs in (*inputs_list, *(replace(i, real_embedder=True) for i in inputs_list)):
         named |= _named(select(inputs, VOCAB))
     assert {leaf.leaf for leaf in service.leaves(DATA.trees[category])} <= named
 

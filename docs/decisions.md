@@ -62,3 +62,22 @@ the sweep (10) and the candidates for a reranker (20) each scored differently. A
 breadth, `max(spec.fetch_k, 40, 2 * max(depth, candidates))`, reranked or not. 40 is what the old rule already gave a
 reranked cell at 20 candidates, and pgvector's default `hnsw.ef_search`. The rule was not chosen by score: with the
 hash embedder it makes the published fixed-default figure worse.
+
+**D30, 2026-12-24 (R4): the recommender starts from the default.** The fixed default is recursive 512/50, hybrid, no
+reranker. With content signals the recommender leaves it only where the in-sample evidence supported that
+(`docs/build-log.md`, R4):
+
+1. **Chunking:** recursive 512/50, or `code_aware` 400/0 above 30% code. The other rules and the size modifiers no
+   longer decide; what they would have picked is listed as skipped. This deviates from F-ANL-04 / F-REC-01 / F-SUG-04,
+   whose decision function and modifiers still run in analysis and in the by-type suggestions.
+2. **Retrieval:** always hybrid.
+3. **Reranking:** none after a neural embedding model (any but `retrivex-hash-*`), on both paths; after the hash,
+   the rules as before. `none` is a choice of the vocabulary, not a method of the rerank registry: a client leaves the
+   `rerank` block out.
+
+Chunks of 1024/100 had the lowest mean regret of the 48 grid cells and are **not** adopted: the best of 48 cells on 4
+groups flatters itself, and with 6 to 10 chunks per index the top 10 returns nearly everything. Revisit on a larger
+corpus.
+
+The rules were chosen on the numbers that now flatter them. In-sample they equal the default in 3 of 4 groups with a
+neural embedder, so they are not shown to beat it.

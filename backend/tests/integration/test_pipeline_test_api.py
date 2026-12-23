@@ -394,6 +394,17 @@ async def test_answer_citing_unknown_numbers_is_flagged(
 # --- /query with a reranker (P12 follow-up) -------------------------------------------------------
 
 
+async def test_query_refuses_none_as_a_reranker_method(
+    client: httpx.AsyncClient,
+    corpus,  # type: ignore[no-untyped-def]
+) -> None:
+    pid, h, _ = corpus
+    resp = await client.post(
+        f"{P}/{pid}/query", json={"query": QUERY, "rerank": {"method": "none"}}, headers=h
+    )
+    assert resp.status_code == 400 and resp.json()["error"]["details"]["reason"] == "unknown_method"
+
+
 async def test_query_with_rerank_adds_a_rerank_stage(client: httpx.AsyncClient, corpus) -> None:  # type: ignore[no-untyped-def]
     # covers: F-RRK-01, X-TRC-01
     pid, h, _ = corpus

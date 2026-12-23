@@ -9,15 +9,22 @@ environment give the same output. Pure: no FastAPI or database imports.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from retrivex.cost import estimate as cost_estimate
 from retrivex.cost.pricing import UnknownModelError
 from retrivex.recommend import confidence as conf
+from retrivex.recommend import evidence
 from retrivex.recommend import why_not as why_not_mod
 from retrivex.recommend.stages import STAGE_FUNCTIONS, Inputs, StageResult, budget_gate
-from retrivex.recommend.vocabulary import STAGES, Stage, Vocabulary
+from retrivex.recommend.vocabulary import (
+    NONE_RERANKER,
+    STAGES,
+    Stage,
+    Vocabulary,
+    is_real_embedder,
+)
 
 CHARS_PER_WORD = 6  # corpus size estimate when only word counts are known
 BASE_LATENCY_MS = 200
@@ -32,6 +39,8 @@ ALTERNATIVE_CHAINS: dict[Stage, tuple[str, ...]] = {
     "reranking": ("flashrank", "cross_encoder", "llm_pointwise"),
     "embedding": (),
 }
+# After a neural embedding model a word-based rerank is never offered.
+NEURAL_RERANK_ALTERNATIVES = ("cross_encoder", "bge", "llm_pointwise")
 MAX_ALTERNATIVES_PER_STAGE = 2
 COST_AUGMENTATIONS = {"hyde": "hyde", "multi_query": "multi_query", "query_expansion": "expansion"}
 
@@ -100,6 +109,8 @@ def _alternatives(
             if stage == "embedding"
             else list(ALTERNATIVE_CHAINS[stage])
         )
+        if stage == "reranking" and inputs.real_embedder:
+            chain = list(NEURAL_RERANK_ALTERNATIVES)
         count = 0
         for tid in chain:
             tech = vocab.get(stage, tid)
@@ -107,14 +118,15 @@ def _alternatives(
                 continue
             if budget_gate(stage, tech.id, inputs.budget) is not None:
                 continue
-            out.append(
-                {
-                    "stage": stage,
-                    "technique": tech.id,
-                    "reason": f"Next available {stage} option after {result.primary.id}. "
-                    f"{tech.description}",
-                }
-            )
+            if result.primary.id == NONE_RERANKER:
+                reason = f"A reranker to try on your own questions. {tech.description}"
+                if tech.id in ("cross_encoder", "bge"):
+                    reason += f" {evidence.NOT_PICKED_AFTER_NEURAL[tech.id]}"
+            else:
+                reason = (
+                    f"Next available {stage} option after {result.primary.id}. {tech.description}"
+                )
+            out.append({"stage": stage, "technique": tech.id, "reason": reason})
             count += 1
             if count >= MAX_ALTERNATIVES_PER_STAGE:
                 break
@@ -139,9 +151,10 @@ def _estimates(
     elif primary_rerank in MODERATE_RERANKERS:
         latency += MODERATE_RERANK_MS
     basis = (
-        "Per query: query embedding, generation of a 5-chunk answer, a rerank fee, plus LLM "
-        "augmentations; per corpus: embedding (and contextual) tokens. Prices are the dated, "
-        "unverified table in cost.pricing. Latency: 200 ms base, +800 ms for LLM query rewrites, "
+        "Per query: query embedding, generation of a 5-chunk answer, a rerank fee if a reranker "
+        "is used, plus LLM augmentations; per corpus: embedding (and contextual) tokens. Prices "
+        "are the dated, unverified table in cost.pricing. Latency: 200 ms base, +800 ms for LLM "
+        "query rewrites, "
         "+2000 ms for an LLM reranker, +300 ms for a model reranker."
     )
     out: dict[str, Any] = {
@@ -162,7 +175,7 @@ def _estimates(
     try:
         query = cost_estimate.query(
             embedding_model=emb,
-            rerank=True,
+            rerank=primary_rerank != NONE_RERANKER,
             augmentation=augmentations,
             llm_model=llm_model or cost_estimate.DEFAULT_LLM_MODEL,
         )
@@ -210,7 +223,8 @@ def _summary(inputs: Inputs, results: dict[Stage, StageResult], overall: float) 
     for stage in STAGES:
         result = results[stage]
         p = result.primary
-        text = f"{stage.capitalize()}: {p.id}"
+        chosen = "no reranker" if stage == "reranking" and p.id == NONE_RERANKER else p.id
+        text = f"{stage.capitalize()}: {chosen}"
         size = p.params.get("chunk_size")
         if stage == "chunking" and size is not None:
             text += f" {size}/{p.params.get('overlap')}"
@@ -264,7 +278,13 @@ def recommend(
         default_embedding=vocab.settings.default_embedding_model,
         metrics=metrics if signals is not None else None,
     )
-    results: dict[Stage, StageResult] = {s: STAGE_FUNCTIONS[s](inputs, vocab) for s in STAGES}
+    # The embedder is chosen first: the reranking rule depends on it.
+    embedding = STAGE_FUNCTIONS["embedding"](inputs, vocab)
+    model = embedding.primary.id
+    inputs = replace(inputs, real_embedder=is_real_embedder(model), embedder=model)
+    results: dict[Stage, StageResult] = {
+        s: embedding if s == "embedding" else STAGE_FUNCTIONS[s](inputs, vocab) for s in STAGES
+    }
     chosen = [c.confidence for s in STAGES for c in (results[s].primary, *results[s].augmentations)]
     overall = conf.overall(chosen)
     why = why_not_mod.build(vocab, inputs, results)

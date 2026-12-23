@@ -22,7 +22,12 @@ from retrivex.analysis.classify import DOC_TYPES
 from retrivex.chunking import registry as chunking_registry
 from retrivex.chunking.base import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
 from retrivex.config import Settings
-from retrivex.providers.embeddings.catalogue import UNSUPPORTED_MODELS, list_catalogue
+from retrivex.providers.embeddings.catalogue import (
+    UNSUPPORTED_MODELS,
+    canonical,
+    find_spec,
+    list_catalogue,
+)
 from retrivex.providers.errors import ProviderUnavailable
 from retrivex.providers.llm.base import get_llm
 from retrivex.rerank import registry as rerank_registry
@@ -42,6 +47,10 @@ PRIORITIES = ("accuracy", "speed", "cost")
 BUDGETS = ("free", "low", "moderate", "high", "unlimited")
 CORPUS_SIZES = ("small", "medium", "large")
 QUERY_TYPES = ("factoid", "multi-hop", "analytical", "conversational")
+
+# "No reranker" as a choice of the reranking stage. It is not a method of `rerank.registry`: a
+# client leaves the `rerank` block out.
+NONE_RERANKER = "none"
 
 NODE_TYPES: tuple[tuple[str, str], ...] = (
     ("source", "Source documents"),
@@ -321,6 +330,17 @@ def _reranking() -> list[Technique]:
                 },
             )
         )
+    out.append(
+        Technique(
+            id=NONE_RERANKER,
+            stage="reranking",
+            label="No reranker",
+            description="Keeps the retriever's order: the pipeline has no rerank step.",
+            status="available",
+            origin="recommender",
+            executes_as=f"reranking:{NONE_RERANKER}",
+        )
+    )
     return out
 
 
@@ -354,6 +374,12 @@ def _embedding(settings: Settings) -> list[Technique]:
             )
         )
     return out
+
+
+def is_real_embedder(model_id: str) -> bool:
+    """Whether the model ranks by meaning: any but the offline `retrivex-hash-*` ones."""
+    spec = find_spec(canonical(model_id))
+    return spec is None or spec.provider != "retrivex"
 
 
 def _llm_problem(settings: Settings) -> str | None:

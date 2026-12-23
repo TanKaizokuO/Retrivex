@@ -16,12 +16,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from retrivex.analysis.decision import decide_chunking
+from retrivex.analysis.decision import FORMULA_NOTE, FORMULA_NOTE_THRESHOLD, decide_chunking
 from retrivex.chunking.base import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
 from retrivex.providers.embeddings.recommend import rank, tags_for
 from retrivex.recommend import confidence as conf
+from retrivex.recommend import evidence
 from retrivex.recommend.modifiers import apply_modifiers
-from retrivex.recommend.vocabulary import Stage, Technique, Vocabulary
+from retrivex.recommend.vocabulary import NONE_RERANKER, Stage, Technique, Vocabulary
 
 MAX_RETRIEVAL_AUGMENTATIONS = 8
 LARGE_CORPUS_WORDS = 50_000
@@ -68,6 +69,10 @@ class Inputs:
     query_type: str = "factoid"
     default_embedding: str = "retrivex-hash-384"
     metrics: Mapping[str, Any] | None = None  # document-profile values for F-SUG-04
+    # The embedding stage's pick, which the reranking stage depends on. The default keeps callers
+    # of one stage on the rules for the offline hash embedder.
+    real_embedder: bool = False
+    embedder: str | None = None
 
     @property
     def mode(self) -> str:
@@ -116,7 +121,7 @@ class Skipped:
 
     id: str
     strength: float
-    status: str  # unavailable | gated
+    status: str  # unavailable | gated | not_supported
     reason: str
     signals: dict[str, float] = field(default_factory=dict)
 
@@ -135,7 +140,8 @@ class Note:
     """Why a technique was not chosen, with the signal values behind the decision."""
 
     reason: str
-    status: str = "not_selected"  # not_selected | unavailable | gated | not_evaluated
+    # not_selected | unavailable | gated | not_evaluated | not_supported
+    status: str = "not_selected"
     signals: dict[str, float] = field(default_factory=dict)
 
 
@@ -384,36 +390,80 @@ def _requirements_chunking(inputs: Inputs) -> tuple[str, str, str]:
     )
 
 
+def _suggestion(inputs: Inputs, rule_id: str) -> tuple[dict[str, float], str, float | None]:
+    """(signals, what the text cites, confidence) of a chunking rule or modifier. A rule of the
+    decision function has its own confidence there (None here)."""
+    if rule_id == "support_qa":
+        return {}, f"document type {inputs.doc_type}", None
+    if rule_id == "modifier_complex_structure":
+        return {"has_complex_structure": 1.0}, "has_complex_structure true", conf.from_margin(0.0)
+    if rule_id == "modifier_repetition":
+        score = float((inputs.metrics or {})["repetition_score"])
+        return (
+            {"repetition_score": round(score, 4)},
+            f"repetition_score {_g(score)}",
+            conf.signal_confidence(score, 0.3),
+        )
+    key = {
+        "hierarchical_headings": "heading_depth",
+        "headings": "heading_density",
+        "questions": "question_density",
+        "long_sentences": "avg_sentence_length",
+        "short_text": "avg_sentence_length",
+    }.get(rule_id, "total_words")
+    return (
+        inputs.pick(*_CHUNK_RULE_SIGNALS.get(rule_id, (key,))),
+        f"{key} {_g(inputs.sig(key))}",
+        None,
+    )
+
+
+def _skip_unsupported_chunkers(
+    r: _Resolver, inputs: Inputs, decision: Mapping[str, Any], picked: str
+) -> None:
+    """Record what another rule or modifier would have chosen, and why it is not the pick."""
+    changed = apply_modifiers(
+        decision["method"], decision["chunk_size"], decision["overlap"], inputs.metrics
+    )
+    suggestions = [(str(decision["method"]), str(decision["rule_id"]))]
+    if changed.method_rule is not None:
+        suggestions.append((changed.method, changed.method_rule))
+    for method, rule_id in suggestions:
+        if method == picked or any(s.id == method for s in r.skipped):
+            continue
+        signals, cited, own = _suggestion(inputs, rule_id)
+        confidence = float(decision["confidence"]) if own is None else own
+        reason = evidence.unsupported_chunker(method, rule_id, cited)
+        r.skipped.append(
+            Skipped(method, round(confidence, 2), "not_supported", reason, dict(signals))
+        )
+        r.note(method, reason, "not_supported", **signals)
+
+
 def select_chunking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
+    """With content signals the pick is recursive 512/50, or code_aware 400/0 for code-heavy
+    content (R4). The decision function still runs: it is stored as `decision`, and what it or a
+    modifier would have chosen is listed as skipped."""
     r = _Resolver("chunking", inputs, vocab)
     detail: dict[str, Any] | None = None
-    warnings: list[str] = []
     if inputs.signals is not None:
         detail = decide_chunking(
             inputs.signals, doc_type=inputs.doc_type, corpus_size=inputs.corpus_size
         ).as_dict()
-        method, size, overlap = detail["method"], detail["chunk_size"], detail["overlap"]
-        rule_id, confidence = detail["rule_id"], detail["confidence"]
-        reasons = list(detail["reasons"])
+        rule_id = detail["rule_id"]
+        if rule_id in ("code_heavy", "insufficient_text"):
+            method, size, overlap = detail["method"], detail["chunk_size"], detail["overlap"]
+            confidence = detail["confidence"]
+            reasons = list(detail["reasons"])
+        else:
+            method, rule_id = "recursive", "default"
+            size, overlap = DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
+            confidence = conf.CONFIDENCE_DEFAULT
+            reasons = [evidence.DEFAULT_CHUNKING_REASON]
+            if inputs.sig("formula_ratio") > FORMULA_NOTE_THRESHOLD:
+                reasons.append(FORMULA_NOTE)
         rule_signals = inputs.pick(*_CHUNK_RULE_SIGNALS.get(rule_id, ()))
-        changed = apply_modifiers(method, size, overlap, inputs.metrics)
-        if changed.method_rule is not None:
-            r.note(
-                method,
-                f"the decision rule {rule_id} picked {method}, then {changed.method_rule} "
-                f"replaced it with {changed.method}",
-                "not_selected",
-                **rule_signals,
-            )
-            rule_id = changed.method_rule
-            confidence = (
-                conf.signal_confidence(float((inputs.metrics or {})["repetition_score"]), 0.3)
-                if rule_id == "modifier_repetition"
-                else conf.from_margin(0.0)
-            )
-        method, size, overlap = changed.method, changed.chunk_size, changed.overlap
-        reasons += changed.notes
-        warnings = list(changed.warnings)
+        _skip_unsupported_chunkers(r, inputs, detail, method)
     else:
         method, rule_id, reason = _requirements_chunking(inputs)
         size, overlap = REQUIREMENTS_CHUNKING[method]
@@ -479,7 +529,7 @@ def select_chunking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
         r.skipped,
         r.notes,
         rule_signals,
-        extra={"decision": detail, "warnings": warnings},
+        extra={"decision": detail, "warnings": []},
     )
 
 
@@ -540,21 +590,17 @@ def select_retrieval(inputs: Inputs, vocab: Vocabulary) -> StageResult:
     r = _Resolver("retrieval", inputs, vocab)
     if inputs.signals is not None:
         div = inputs.sig("vocabulary_diversity")
-        s = inputs.pick("vocabulary_diversity")
-        if inputs.corpus_size == "small" and div > 0.7:
-            wanted, rule_id = "semantic", "small_diverse"
-            confidence = conf.signal_confidence(div, 0.7)
-            why = (
-                f"A small corpus with vocabulary_diversity {_g(div)} (> 0.7): dense search "
-                "is enough."
-            )
-        else:
-            wanted, rule_id, confidence = "hybrid", "default_hybrid", conf.CONFIDENCE_DEFAULT
-            why = (
-                f"Corpus is {inputs.corpus_size} and vocabulary_diversity is {_g(div)}, so "
-                "dense plus keyword search is used."
-            )
-        signals = s
+        wanted, rule_id, confidence = "hybrid", "default_hybrid", conf.CONFIDENCE_DEFAULT
+        why = (
+            f"Corpus is {inputs.corpus_size} and vocabulary_diversity is {_g(div)}; dense plus "
+            "keyword search is used for every set of content signals."
+        )
+        signals = inputs.pick("vocabulary_diversity")
+        r.note(
+            "semantic",
+            evidence.semantic_not_picked(inputs.corpus_size, div),
+            vocabulary_diversity=div,
+        )
     else:
         wanted, rule_id, why = _requirements_retrieval(inputs)
         confidence = (
@@ -721,8 +767,35 @@ def _cascade_params(r: _Resolver) -> tuple[dict[str, Any], str | None]:
     return {"stages": stages, "note": f"cross_encoder is not usable ({problem})"}, None
 
 
-def select_reranking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
-    r = _Resolver("reranking", inputs, vocab)
+def _no_reranker(r: _Resolver, inputs: Inputs) -> tuple[Choice, dict[str, float]]:
+    """After a neural embedding model no reranker is picked, whatever the priority or budget."""
+    signals = inputs.pick("total_words") if inputs.signals is not None else {}
+    for tid, why_not in evidence.NOT_PICKED_AFTER_NEURAL.items():
+        tech = r.vocab.get("reranking", tid)
+        if tech is None:
+            continue
+        if tech.available:
+            r.note(tid, why_not, "not_selected", **signals)
+        else:
+            reason = f"{tid} cannot run here: {tech.reason or tech.status}. {why_not}"
+            r.note(tid, reason, "unavailable", **signals)
+    tech, _ = r.first_usable([NONE_RERANKER])
+    primary = _primary(
+        r,
+        tech,
+        None,
+        rule_id="no_rerank_real_embedder",
+        confidence=conf.CONFIDENCE_DEFAULT,
+        strength=None,
+        reasons=[evidence.no_reranker_reason(inputs.embedder or "the embedding model")],
+        signals=signals,
+        params={"method": NONE_RERANKER},
+    )
+    return primary, signals
+
+
+def _reranker(r: _Resolver, inputs: Inputs) -> tuple[Choice, dict[str, float]]:
+    """The reranker after the offline hash embedder (F-REC-04, F-REC-08)."""
     if inputs.signals is not None:
         words = inputs.sig("total_words")
         signals = inputs.pick("total_words")
@@ -777,6 +850,12 @@ def select_reranking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
         for x in stages:
             reason = f"{x['method']} runs as a stage of the cascade"
             r.note(x["method"], reason, "not_selected", **signals)
+    return primary, signals
+
+
+def select_reranking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
+    r = _Resolver("reranking", inputs, vocab)
+    primary, signals = (_no_reranker if inputs.real_embedder else _reranker)(r, inputs)
 
     if inputs.signals is not None:
         hd = inputs.sig("heading_density")
