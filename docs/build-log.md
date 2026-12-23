@@ -740,3 +740,22 @@ What the evidence cannot support:
 - Other embedders (one neural model was measured, though the reranking rule applies to all), other cross-encoders, long documents, large indexes, augmentations, stated-requirement rules.
 
 Caveat on the cross-encoder: by the standard that keeps `code_heavy` (a gain in the code group) it has the stronger case there (+.202 against +.068), and its unweighted mean over the four groups is +.041. It is not the pick because of its cost per query and because one model was tested. That is a judgement, not a measurement; code_aware with a cross-encoder was not measured.
+
+## R4a — Evidence, reasoning and catalogue fix — DONE
+
+- Features: F-REC-01, F-REC-05, F-REC-06, F-REC-07, F-SUG-04, F-EMB-06, X-BEN-04. No recommender rule changed; no tag.
+- Evidence and reasoning: the section above, committed before anything else.
+- Catalogue: with a provider key set, every hosted embedding model was listed as available, although a request naming one that is neither the default nor in `RETRIVEX_ALLOWED_EMBEDDING_MODELS` is refused. The catalogue (so also the vocabulary and the recommender) and the allowlist now share `catalogue.is_listed`. `availability()` is unchanged: it still decides refusal and pricing.
+- Acceptance: `make check` (1483 backend unit tests, 2 frontend) and `make test-int` (352 passed) exit 0.
+- Reproducibility: a second hash run gave the same 56 cells and derived figures; the bge cells were run once, and 20 of them equal cells of `calibration_bge_v2` within 1e-9. `--derive-only` rewrites the committed file byte for byte.
+- Existing tests changed: `test_catalogue_availability_follows_the_environment` and `test_a_key_makes_hosted_models_available` now enable the model, and assert that a key alone does not. New: `test_hosted_models_are_available_only_when_the_operator_enabled_them`, `test_catalogue_and_allowlist_agree`.
+
+Deviations and decisions:
+1. The R4 plan says seven chunker rows but names six chunkers; the seventh measured is heading_based 700/100, the size of `hierarchical_headings`.
+2. The evidence file also holds the derived figures (pair counts, regrets), so that every quoted number can be traced to it.
+3. Those derived figures were recomputed with `--derive-only` after the measuring run (pair means weighted by questions, as in the report; default and random added against the same best), so `git_sha` names the commit that measured.
+4. The cross-encoder rows were run for both embedders.
+
+Follow-ups for R4b:
+- Decide `headings` and the wording of the chunking `skipped` note (see the reasoning): the hash favours `headings` and `support_qa`.
+- The calibration headline counts an off-grid recommended cell in the best for the recommender only; the report's comparison with the default should say so.
