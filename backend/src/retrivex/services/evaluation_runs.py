@@ -26,8 +26,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.bench import report
 from retrivex.bench.config import RerankerSpec, RetrieverSpec, SweepError, SweepSpec
-from retrivex.bench.golden import ChunkRange, CorpusDoc, GoldenItem, is_relevant, resolve_items
-from retrivex.bench.sweep import EmbeddingCache, SweepProgress, prepare_items, run_sweep
+from retrivex.bench.golden import ChunkRange, CorpusDoc, GoldenItem, resolve_items
+from retrivex.bench.sweep import (
+    EmbeddingCache,
+    SweepProgress,
+    prepare_items,
+    relevant_result_counts,
+    run_sweep,
+)
 from retrivex.chunking.base import ChunkConfig
 from retrivex.config import Settings
 from retrivex.db.models.chunk import Chunk
@@ -47,6 +53,7 @@ from retrivex.providers.errors import ProviderError
 from retrivex.providers.llm.base import get_llm
 from retrivex.rerank.base import RerankerError
 from retrivex.retrieval.base import RetrievalError
+from retrivex.retrieval.pg_backend import PgSearchBackend
 from retrivex.safe_errors import describe_database_error, is_database_error
 from retrivex.schemas.evaluate import ContextChunk, EvaluateItem
 from retrivex.schemas.evaluations import BenchmarkCreate, EvaluationConfig, EvaluationCreate
@@ -369,28 +376,52 @@ def _answer_names(config: EvaluationConfig) -> list[str]:
 
 
 async def _relevant_counts(
-    session: AsyncSession, project_id: uuid.UUID, items: list[GoldenItem]
+    session: AsyncSession,
+    settings: Settings,
+    project: Project,
+    items: list[GoldenItem],
+    cfg: EvaluationConfig,
 ) -> dict[str, int]:
-    """For each answerable item, how many chunks of the project's index satisfy it."""
-    names = {
-        row.id: row.original_filename
-        for row in await session.execute(
-            select(Document.id, Document.original_filename).where(Document.project_id == project_id)
-        )
-    }
-    ranges = [
-        ChunkRange(names.get(row.document_id, ""), row.start_char, row.end_char)
-        for row in await session.execute(
-            select(Chunk.document_id, Chunk.start_char, Chunk.end_char).where(
-                Chunk.project_id == project_id
+    """For each answerable item, how many results a perfect ranking of `cfg`'s retriever could
+    hold: chunks of the project's index, or windows for the window strategies."""
+    documents = (
+        await session.execute(
+            select(Document.id, Document.original_filename, Document.extracted_text).where(
+                Document.project_id == project.id
             )
         )
-    ]
-    return {
-        item.id: sum(1 for r in ranges if is_relevant(r, item.spans))
-        for item in items
-        if item.answerable and item.spans
-    }
+    ).all()
+    names = {row.id: row.original_filename for row in documents}
+    chunks = (
+        await session.execute(
+            select(Chunk.id, Chunk.document_id, Chunk.start_char, Chunk.end_char).where(
+                Chunk.project_id == project.id
+            )
+        )
+    ).all()
+    retrieval = cfg.retrieval
+    name, _, base = query_service.plan_method(retrieval.method, retrieval.augmentation)
+    model_id, dim = query_service.resolve_model(project, retrieval.embedding_model, settings)
+    return await relevant_result_counts(
+        PgSearchBackend(session, project.id, model_id, dim),
+        ids=[row.id for row in chunks],
+        names=names,
+        documents={row.id: row.extracted_text or "" for row in documents},
+        ranges=[
+            ChunkRange(names.get(row.document_id, ""), row.start_char, row.end_char)
+            for row in chunks
+        ],
+        retriever={
+            "name": name,
+            "params": {
+                "base_method": base,
+                "children": retrieval.children,
+                "window": retrieval.window,
+                "parent_size": retrieval.parent_size,
+            },
+        },
+        items=items,
+    )
 
 
 def _answer_scores(
@@ -416,7 +447,10 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
         golden = stored_items(dataset)
         resolution = resolve_items(golden, await project_texts(session, project.id))
         items = resolution.items
-        relevant = await _relevant_counts(session, project.id, items)
+        relevant = {
+            side: await _relevant_counts(session, settings, project, items, cfg)
+            for side, cfg in sides
+        }
 
         await session.execute(
             delete(EvaluationResult).where(EvaluationResult.evaluation_id == run.id)
@@ -466,7 +500,7 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
                     item,
                     cfg,
                     tools.get(side),
-                    relevant.get(item.id, 0),
+                    relevant[side].get(item.id, 0),
                 )
                 latency = round((time.perf_counter() - started) * 1000)
                 row = result.to_row(run.id, side, item, latency)

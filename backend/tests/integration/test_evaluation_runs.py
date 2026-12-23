@@ -520,3 +520,19 @@ async def test_a_run_whose_worker_dies_is_marked_failed(
     await worker.requeue_stale()
     got = (await client.get(f"{E}/{created.json()['id']}", headers=h)).json()
     assert got["status"] == "failed" and "stopped before the run finished" in got["error"]
+
+
+async def test_window_ndcg_uses_the_windows_a_ranking_can_hold(
+    client: httpx.AsyncClient, worker: Worker, env
+) -> None:  # type: ignore[no-untyped-def]
+    """A parent as large as the document is one result, so it is the whole ideal: a ranking that
+    has it first scores 1, however many chunks would have matched (review R1 left-over)."""
+    pid, did, h = env
+    config = {"retrieval": {"method": "parent_document", "top_k": 5, "parent_size": 100_000}}
+    run = await finish(client, worker, h, await start(client, h, pid, did, config=config))
+    assert run["status"] == "completed", run
+    rows = (await results(client, h, run["id"]))["items"]
+    scored = [r for r in rows if "ndcg@10" in r["scores"]]
+    assert scored and all(r["metrics"]["relevant_chunks_in_index"] <= 1 for r in scored)
+    first = [r for r in scored if r["relevant_ranks"] == [1]]
+    assert first and all(r["scores"]["ndcg@10"] == 1.0 for r in first)

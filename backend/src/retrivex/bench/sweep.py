@@ -64,6 +64,7 @@ from retrivex.retrieval.base import (
     RetrievalError,
     RetrievalRequest,
     RetrievedChunk,
+    SearchBackend,
 )
 from retrivex.retrieval.memory_backend import MemoryChunk, MemorySearchBackend
 from retrivex.retrieval.sentence_window import document_windows
@@ -443,30 +444,39 @@ async def _build_index(
     )
 
 
-async def _relevant_results(
-    index: _Index, retriever: Mapping[str, Any], items: Sequence[GoldenItem]
+async def relevant_result_counts(
+    backend: SearchBackend,
+    *,
+    ids: Sequence[uuid.UUID],
+    names: Mapping[uuid.UUID, str],
+    documents: Mapping[uuid.UUID, str],
+    ranges: Sequence[ChunkRange],
+    retriever: Mapping[str, Any],
+    items: Sequence[GoldenItem],
 ) -> dict[str, int]:
-    """Per answerable item, how many results a perfect ranking of this retriever could hold."""
+    """Per answerable item, how many results a perfect ranking of this retriever could hold.
+
+    `retriever` is `{name, params}`; `ids` and `ranges` are every chunk of the index and
+    `documents` the text of each document (the nDCG ideal of the sweep and of an evaluation).
+    """
     params = retriever["params"]
     wrapped = (retriever["name"], params.get("base_method"))
     used = {*wrapped, *(params.get("children") or ())} & set(WINDOW_STRATEGIES)
     answerable = [i for i in items if i.answerable]
-    chunk_counts = {
-        i.id: sum(1 for r in index.ranges if is_relevant(r, i.spans)) for i in answerable
-    }
+    chunk_counts = {i.id: sum(1 for r in ranges if is_relevant(r, i.spans)) for i in answerable}
     if not used:
         return chunk_counts
     windows: dict[str, dict[uuid.UUID, list[tuple[int, int]]]] = {}
     if "parent_document" in used:
         size = int(params.get("parent_size", DEFAULT_PARENT_SIZE))
         spans: dict[uuid.UUID, list[tuple[int, int]]] = defaultdict(list)
-        for chunk in await index.backend.get_chunks(index.ids):
-            spans[chunk.document_id].append(await parent_span(index.backend, chunk, size))
+        for chunk in await backend.get_chunks(ids):
+            spans[chunk.document_id].append(await parent_span(backend, chunk, size))
         windows["parent_document"] = spans
     if "sentence_window" in used:
         window = int(params.get("window", DEFAULT_WINDOW))
         windows["sentence_window"] = {
-            doc: document_windows(text, window) for doc, text in index.documents.items()
+            doc: document_windows(text, window) for doc, text in documents.items()
         }
     counts: dict[str, int] = {}
     for item in answerable:
@@ -476,7 +486,7 @@ async def _relevant_results(
                     [
                         (start, end)
                         for start, end in ranges
-                        if is_relevant(ChunkRange(index.names[doc], start, end), item.spans)
+                        if is_relevant(ChunkRange(names[doc], start, end), item.spans)
                     ]
                 )
                 for doc, ranges in by_doc.items()
@@ -488,6 +498,20 @@ async def _relevant_results(
             per_kind.append(chunk_counts[item.id])
         counts[item.id] = max(per_kind)
     return counts
+
+
+async def _relevant_results(
+    index: _Index, retriever: Mapping[str, Any], items: Sequence[GoldenItem]
+) -> dict[str, int]:
+    return await relevant_result_counts(
+        index.backend,
+        ids=index.ids,
+        names=index.names,
+        documents=index.documents,
+        ranges=index.ranges,
+        retriever=retriever,
+        items=items,
+    )
 
 
 def _embed_function(embedder: Embedder) -> Callable[[Sequence[str]], Any]:
