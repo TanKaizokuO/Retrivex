@@ -28,6 +28,7 @@ from retrivex.bench.sweep import (
     RECALL_K,
     SweepRun,
 )
+from retrivex.retrieval.base import DEFAULT_FETCH_K
 
 RESULTS_JSON = "results.json"
 RESULTS_MD = "results.md"
@@ -855,16 +856,195 @@ EARLIER_HEADLINE = (
     ("BAAI/bge-small-en-v1.5", 0.115, 0.104, 0.044),
     ("retrivex-hash-384", 0.095, 0.134, 0.162),
 )
+# Published before the second review, at commit eddb257 (measurement revision 1), per embedder.
+# `grid` is hybrid without a reranker over the per-group indexes, `corpus` the same over the
+# whole-corpus sweep (the hash only), `ab_*` the two arms of the contextual A/B.
+BEFORE_SECOND_REVIEW: dict[str, dict[str, float]] = {
+    "BAAI/bge-small-en-v1.5": {
+        "exact": 0.115,
+        "nearest": 0.128,
+        "random": 0.104,
+        "default": 0.044,
+        "grid": 0.884,
+        "ab_plain": 0.876,
+        "ab_contextual": 0.797,
+        "ab_plain_failure": 0.013,
+        "ab_contextual_failure": 0.000,
+    },
+    "retrivex-hash-384": {
+        "exact": 0.095,
+        "nearest": 0.108,
+        "random": 0.134,
+        "default": 0.162,
+        "grid": 0.788,
+        "corpus": 0.654,
+        "ab_plain": 0.670,
+        "ab_contextual": 0.698,
+        "ab_plain_failure": 0.093,
+        "ab_contextual_failure": 0.060,
+    },
+}
+SECOND_REVIEW_FIGURES = (
+    ("exact", "Mean regret: recommender, exactly as recommended"),
+    ("nearest", "Mean regret: recommender, nearest grid cell"),
+    ("random", "Mean regret: random grid cell"),
+    ("default", "Mean regret: fixed default"),
+    ("grid", "Hybrid without a reranker, MRR@10: per-group indexes"),
+    ("corpus", "Hybrid without a reranker, MRR@10: whole corpus, mean of the chunkers"),
+    ("ab_plain", "Hybrid without a reranker, MRR@10: A/B, plain chunks"),
+    ("ab_contextual", "Hybrid without a reranker, MRR@10: A/B, contextual chunks"),
+    ("ab_plain_failure", "Hybrid without a reranker, failure@20: A/B, plain chunks"),
+    ("ab_contextual_failure", "Hybrid without a reranker, failure@20: A/B, contextual chunks"),
+)
 
 
-def _what_changed() -> list[str]:
+def _measurement(document: Mapping[str, Any]) -> int:
+    return int(document["environment"].get("measurement_revision", 1))
+
+
+def _hybrid_unreranked(cells: Sequence[Mapping[str, Any]]) -> list[float]:
+    """MRR@10 of the hybrid cells without a reranker among slim calibration cells."""
+    scores = []
+    for c in cells:
+        _, _, retriever, reranker = str(c["label"]).split(" · ")
+        if c["status"] == "ok" and retriever.startswith("hybrid") and reranker == "none":
+            scores.append(float(c["metrics"][MRR_KEY]))
+    return scores
+
+
+def _second_review_now(
+    calibrations: Sequence[Mapping[str, Any]],
+    abs_: Sequence[Mapping[str, Any]],
+    sweeps: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, float]]:
+    """The figures of `BEFORE_SECOND_REVIEW` as these documents have them (revision 2 on)."""
+    now: dict[str, dict[str, float]] = {}
+    for d in calibrations:
+        if _measurement(d) < 2:
+            continue
+        figures = now.setdefault(_embedder(d)[0], {})
+        view = d["headline"]
+        for key, summary, value in (
+            ("exact", "recommended_summary", "mean_regret"),
+            ("nearest", "summary", "mean_regret"),
+            ("random", "summary", "mean_regret_of_grid"),
+            ("default", "default_summary", "mean_regret"),
+        ):
+            if view[summary]:
+                figures[key] = view[summary][value]
+        weighted = [
+            (score, float(g["golden_counts"]["answerable"]))
+            for g in _complete(d)
+            for score in _hybrid_unreranked(g["cells"])
+        ]
+        if weighted:
+            figures["grid"] = sum(s * w for s, w in weighted) / sum(w for _, w in weighted)
+    for d in sweeps:
+        if _measurement(d) < 2:
+            continue
+        cells = [
+            c
+            for c in d["configs"]
+            if c["retriever"]["name"] == "hybrid" and c["reranker"]["name"] == "none"
+        ]
+        if cells and all(c["status"] == "ok" for c in cells):
+            mean_mrr = sum(c["metrics"][MRR_KEY] for c in cells) / len(cells)
+            now.setdefault(_embedder(d)[0], {})["corpus"] = mean_mrr
+    for d in abs_:
+        if _measurement(d) < 2:
+            continue
+        for arm in d["comparison"]["arms"]:
+            if not arm["retriever"].startswith("hybrid") or arm["reranker"] != "none":
+                continue
+            figures = now.setdefault(_embedder(d)[0], {})
+            for key, side in (("ab_plain", "baseline"), ("ab_contextual", "contextual")):
+                figures[key] = arm[side]["mrr@10"]
+                figures[f"{key}_failure"] = arm[side]["failure_rate@20"]
+    return now
+
+
+def _nothing_failed(documents: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether no document records a failed cell, a failed or degraded query or a group left out
+    of its means."""
+    cells: list[Mapping[str, Any]] = []
+    for d in documents:
+        if d.get("failed_cells") or d.get("incomplete") or d.get("headline", {}).get("incomplete"):
+            return False
+        cells += d.get("configs", [])
+        for g in d.get("groups", []):
+            cells += [*g["cells"], g["recommended_cell"]]
+    return all(
+        c["status"] == "ok"
+        and not c.get("quality", {}).get("failed_queries")
+        and not c.get("quality", {}).get("degraded_queries")
+        for c in cells
+    )
+
+
+def _second_review(
+    calibrations: Sequence[Mapping[str, Any]],
+    abs_: Sequence[Mapping[str, Any]],
+    sweeps: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    now = _second_review_now(calibrations, abs_, sweeps)
+    if not now:
+        return []
+    rows: list[str] = []
+    for model, after in now.items():
+        before = BEFORE_SECOND_REVIEW.get(model, {})
+        for key, name in SECOND_REVIEW_FIGURES:
+            if key in before and key in after:
+                form = ".1%" if key.endswith("_failure") else ".3f"
+                rows.append(f"| `{model}` | {name} | {before[key]:{form}} | {after[key]:{form}} |")
+    errors = (
+        "A failed query, a question that does not fit the corpus and a group missing from a mean "
+        "are now errors or are named."
+    )
+    if _nothing_failed([*calibrations, *abs_, *sweeps]):
+        errors += " None had occurred in the published runs."
+    return [
+        "",
+        "### Second review",
+        "",
+        "A second review (of commit eddb257) found that the candidate pool depended on the number "
+        "of results asked for. In the default sweep each search leg fetched 20 candidates without "
+        "a reranker and 40 with one, and the product fetched 10. The hybrid score is a min-max "
+        "over that pool, so the measured effect of a reranker included a pool effect, and the "
+        "product's top 5 differed from the benchmark's first 5 in 29 of 75 questions (hybrid, "
+        "hash embedder, recursive 512/50). Both now use one rule: each leg of semantic, keyword, "
+        "hybrid and metadata-filter search fetches `max(40, fetch_k, 2 * top_k)` candidates, and "
+        "every cell of a sweep gets the same breadth (40 in the default grid, 80 in the A/B). "
+        "The rule was chosen for that consistency, not for the score.",
+        "",
+        "The same review found that the unanswerable top-1 figure (`unans. top-1` in the sweep "
+        "tables) was the best score anywhere in the list, not the first result's. It now reads "
+        "the first result; no other metric uses it.",
+        "",
+        errors,
+        "",
+        "Before (commit eddb257) and after, with the same rules, corpus, questions and grid. "
+        "Regret and failure@20: lower is better. MRR@10: higher is better.",
+        "",
+        "| embedder | figure | before | after |",
+        "|---|---|---|---|",
+        *rows,
+    ]
+
+
+def _what_changed(
+    calibrations: Sequence[Mapping[str, Any]],
+    abs_: Sequence[Mapping[str, Any]],
+    sweeps: Sequence[Mapping[str, Any]],
+) -> list[str]:
     rows = [f"| `{m}` | {a:.3f} | {b:.3f} | {c:.3f} |" for m, a, b, c in EARLIER_HEADLINE]
+    pool = calibrations[0]["environment"].get("candidate_pool") if calibrations else None
+    breadth = f" ({pool} here)" if pool else ""
     return [
         "## What was wrong with the earlier numbers",
         "",
         "A review of the code behind the previously published results (commit 8206876) found "
-        "these faults. All are fixed, and every result here was regenerated; the recommender "
-        "rules, golden set, corpus and grid are unchanged.",
+        "these faults. All were fixed and every result was regenerated after that review, with "
+        "the recommender rules, golden set, corpus and grid unchanged.",
         "",
         "- **The benchmark did not describe the product's keyword search.** Postgres required "
         "every word of the question (`websearch_to_tsquery`); the in-memory BM25 of the "
@@ -873,7 +1053,8 @@ def _what_changed() -> list[str]:
         "all for 52 questions; hybrid 0.615 against 0.671 (hash) and 0.842 against 0.869 (bge). "
         "The product now matches any term; the current figures are below.",
         "- **MMR with a reranker was plain semantic search.** MMR chose 20 of 20 candidates. It "
-        "now chooses from twice as many as it returns, where the index has them.",
+        f"now chooses from the same number of candidates in every cell of a sweep{breadth}, where "
+        "the index has them.",
         "- **A fixed k favours large chunks**, which read more text. Hit rate and MRR within "
         f"{BUDGET_CHARS:,} retrieved characters are now shown beside the MRR@10 figures.",
         "- **The unanswerable top-1 score was 1.0 by construction** (min-max scaling). It is now "
@@ -896,6 +1077,7 @@ def _what_changed() -> list[str]:
         "a `code_aware` chunk. That correction was prompted by a result for the code group on "
         "this same corpus, so it is not independently tested. Results from before it are in git "
         "history and `docs/build-log.md`.",
+        *_second_review(calibrations, abs_, sweeps),
     ]
 
 
@@ -1120,6 +1302,13 @@ def _mmr_section(document: Mapping[str, Any]) -> list[str]:
         f"matters, so MMR can score differently; where an index has at most {plain} chunks it "
         "returns the same set as semantic search.",
     ]
+    if pool := document["environment"].get("candidate_pool"):
+        lines += [
+            "",
+            f"MMR here chooses from {pool} candidates. The product's MMR chooses from "
+            f"{DEFAULT_FETCH_K} by default (`fetch_k`), so these cells choose from more than the "
+            "product does.",
+        ]
     return lines
 
 
@@ -1282,7 +1471,7 @@ def render_benchmark_report(
             *_why_section(runs, in_sample=in_sample),
             "",
             # The history of the published numbers says nothing about another corpus.
-            *([*_what_changed(), ""] if in_sample else []),
+            *([*_what_changed(runs, ab_runs, sweeps), ""] if in_sample else []),
             *_parity_section(parity),
             "",
         ]
