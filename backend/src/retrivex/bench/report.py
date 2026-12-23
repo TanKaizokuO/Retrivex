@@ -777,6 +777,10 @@ def _what_changed() -> list[str]:
         "- **Rerankers did not see the context** of contextual chunks, though retrieval did.",
         "- Two reply parsers misread a count in a sentence and a verdict in bold.",
         "",
+        "Most of these do not touch the cells the recommender is measured with (hybrid with a "
+        "BM25 rerank over plain chunks, searched in memory), so its own figures were not expected "
+        "to move; the random-cell baseline can move through the MMR cells.",
+        "",
         "Headline figures published before these fixes (mean regret in MRR@10, lower is better):",
         "",
         "| embedder | recommender | random cell | fixed default |",
@@ -788,6 +792,74 @@ def _what_changed() -> list[str]:
         "this same corpus, so it is not independently tested. Results from before it are in git "
         "history and `docs/build-log.md`.",
     ]
+
+
+def _rerank_effect(document: Mapping[str, Any]) -> list[str]:
+    """What the recommended reranker (BM25) does to each retriever, and what the recommendation
+    would score without it. A diagnostic read from the stored cells: no rule is changed."""
+    view = document["headline"]
+    pairs: dict[str, list[tuple[float, float, float]]] = {}  # retriever: (without, with, weight)
+    with_it: list[float] = []
+    without_it: list[float] = []
+    for g in document["groups"]:
+        scores = {str(c["label"]): c["metrics"][MRR_KEY] for c in g["cells"] if c["status"] == "ok"}
+        weight = float(g["golden_counts"]["answerable"])
+        for label, score in scores.items():
+            head, _, reranker = label.rpartition(" · ")
+            if reranker == "bm25" and f"{head} · none" in scores:
+                retriever = head.split(" · ")[-1]
+                pairs.setdefault(retriever, []).append((scores[f"{head} · none"], score, weight))
+        cell = view["groups"][g["group"]]
+        head, _, reranker = str(cell["mapped"]["label"]).rpartition(" · ")
+        if reranker == "bm25" and f"{head} · none" in scores:
+            best = cell["result"]["best_mrr"]
+            with_it.append(cell["result"]["regret"])
+            without_it.append(best - scores[f"{head} · none"])
+    if not pairs:
+        return []
+    lines = [
+        f"### `{_embedder(document)[0]}`",
+        "",
+        "| retriever | MRR@10 without a reranker | with BM25 rerank | change | cell pairs worse |",
+        "|---|---|---|---|---|",
+    ]
+    for retriever, rows in pairs.items():
+        total = sum(w for _, _, w in rows)
+        plain = sum(a * w for a, _, w in rows) / total
+        reranked = sum(b * w for _, b, w in rows) / total
+        worse = sum(1 for a, b, _ in rows if b < a - 1e-9)
+        lines.append(
+            f"| {retriever} | {plain:.3f} | {reranked:.3f} | {reranked - plain:+.3f} | "
+            f"{worse}/{len(rows)} |"
+        )
+    if with_it:
+        n = len(with_it)
+        default = view["default_summary"]
+        also = f" (fixed default: {default['mean_regret']:.3f})" if default else ""
+        lines += [
+            "",
+            f"Nearest grid cell of each recommendation that reranks with BM25 ({n} of "
+            f"{len(document['groups'])} groups): mean regret {sum(with_it) / n:.3f} as "
+            f"recommended, {sum(without_it) / n:.3f} for the same cell without the reranker{also}.",
+        ]
+    return lines
+
+
+def _why_section(calibrations: Sequence[Mapping[str, Any]]) -> list[str]:
+    tables = [t for d in calibrations if (t := _rerank_effect(d))]
+    if not tables:
+        return []
+    lines = [
+        "## What explains the recommender's result: its reranker",
+        "",
+        "With no cross-encoder available the rules recommend a BM25 rerank whatever the "
+        "embedder. It re-orders the retrieved candidates by words alone, which discards the "
+        "ranking the embedder produced. This is a diagnostic from the same in-sample cells, "
+        "not a tested improvement; the rules are unchanged.",
+    ]
+    for table in tables:
+        lines += ["", *table]
+    return lines
 
 
 def _parity_section(documents: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -1067,6 +1139,8 @@ def render_benchmark_report(
             "reward larger chunks:",
             "",
             *_summary_of_runs(runs, budget=True),
+            "",
+            *_why_section(runs),
             "",
             *_what_changed(),
             "",

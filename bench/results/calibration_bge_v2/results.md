@@ -1,6 +1,6 @@
 # Recommender calibration
 
-- Commit 9000884, generated 2026-12-23T13:01:36+00:00.
+- Commit d13ea02, generated 2026-12-23T13:23:00+00:00.
 - Embeddings {'BAAI/bge-small-en-v1.5': 'local'}, LLM fake; labels agent-curated (not human labels).
 
 ## Headline (without the stubbed LLM reranker)
@@ -19,7 +19,25 @@
 | code | code_aware 400/0, hybrid, flashrank | 0.663 (13/49) | 0.639 (16/48) | 0.682 (10/48) | 0.741 | 1 |
 | policy | heading_based 512/50, hybrid, flashrank | 0.851 (42/49) | 0.868 (31/48) | 0.961 (8/48) | 1.000 | 1 |
 | support | paragraph 400/50, hybrid, flashrank | 0.818 (34/49) | 0.773 (44/48) | 0.882 (19/48) | 0.938 | 3 |
-| technical | heading_based 600/75, hybrid, flashrank | 0.888 (22/49) | 0.888 (22/48) | 0.980 (2/48) | 1.000 | 1 |
+| technical | heading_based 600/75, hybrid, flashrank | 0.888 (23/49) | 0.888 (23/48) | 0.980 (2/48) | 1.000 | 1 |
+
+By MRR within 2,000 retrieved characters:
+
+| choice | best (ties count) | top-3 | mean regret | max regret |
+|---|---|---|---|---|
+| Recommender, exactly as recommended | 0/4 | 0/4 | 0.112 | 0.158 |
+| Recommender, nearest grid cell | 0/4 | 0/4 | 0.126 | 0.165 |
+| Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 1/4 | 0.043 | 0.062 |
+| Random grid cell (expected) | 0.12/4 | 0.29/4 | 0.108 | n/a |
+
+The same choices by MRR within 2,000 retrieved characters (the recommended and default chunk sizes differ, so compare these as well):
+
+| group | exact: MRR@2000c (rank) | nearest cell (rank) | fixed default (rank) | best MRR@2000c | cells at best |
+|---|---|---|---|---|---|
+| code | 0.663 (8/49) | 0.628 (18/48) | 0.672 (7/48) | 0.722 | 1 |
+| policy | 0.842 (42/49) | 0.868 (30/48) | 0.961 (8/48) | 1.000 | 1 |
+| support | 0.818 (34/49) | 0.773 (44/48) | 0.875 (17/48) | 0.938 | 3 |
+| technical | 0.888 (23/49) | 0.888 (23/48) | 0.980 (2/48) | 1.000 | 1 |
 
 Best cells (up to three of the tied ones):
 
@@ -50,7 +68,7 @@ Chance baseline: a cell drawn at random from the grid would be expected to be be
 | code | 15 | code_aware 400/0, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.639 | 0.783 | 0.144 | 40/72 | 8 | 1 |
 | policy | 19 | heading_based 512/50, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.868 | 1.000 | 0.132 | 54/72 | 6 | 1 |
 | support | 16 | paragraph 400/50, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.773 | 0.969 | 0.196 | 68/72 | 2 | 6 |
-| technical | 25 | heading_based 600/75, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.888 | 1.000 | 0.112 | 41/72 | 2 | 1 |
+| technical | 25 | heading_based 600/75, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.888 | 1.000 | 0.112 | 42/72 | 1 | 1 |
 
 ### The recommendation run exactly as recommended
 
@@ -61,7 +79,7 @@ Ranked among the grid cells plus itself. (`measured` in the recommend API ranks 
 | code | code_aware-400, hybrid(a=0.7), flashrank | 0.663 | 0.783 | 0.120 | 36/73 |
 | policy | heading_based-512, hybrid(a=0.7), flashrank | 0.851 | 1.000 | 0.149 | 66/73 |
 | support | paragraph-400, hybrid(a=0.7), flashrank | 0.818 | 0.969 | 0.151 | 54/73 |
-| technical | heading_based-600, hybrid(a=0.7), flashrank | 0.888 | 1.000 | 0.112 | 41/73 |
+| technical | heading_based-600, hybrid(a=0.7), flashrank | 0.888 | 1.000 | 0.112 | 42/73 |
 
 ### Best cells by group (up to three of the tied ones)
 

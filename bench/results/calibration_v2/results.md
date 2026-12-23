@@ -1,6 +1,6 @@
 # Recommender calibration
 
-- Commit 9000884, generated 2026-12-23T13:01:14+00:00.
+- Commit d13ea02, generated 2026-12-23T13:22:26+00:00.
 - Embeddings {'retrivex-hash-384': 'retrivex'}, LLM fake; labels agent-curated (not human labels).
 
 ## Headline (without the stubbed LLM reranker)
@@ -21,6 +21,24 @@
 | support | paragraph 400/50, hybrid, flashrank | 0.818 (23/49) | 0.773 (36/48) | 0.753 (41/48) | 0.938 | 3 |
 | technical | heading_based 600/75, hybrid, flashrank | 0.893 (5/49) | 0.893 (5/48) | 0.880 (14/48) | 0.980 | 1 |
 
+By MRR within 2,000 retrieved characters:
+
+| choice | best (ties count) | top-3 | mean regret | max regret |
+|---|---|---|---|---|
+| Recommender, exactly as recommended | 0/4 | 0/4 | 0.097 | 0.120 |
+| Recommender, nearest grid cell | 0/4 | 0/4 | 0.110 | 0.165 |
+| Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0.173 | 0.203 |
+| Random grid cell (expected) | 0.12/4 | 0.29/4 | 0.148 | n/a |
+
+The same choices by MRR within 2,000 retrieved characters (the recommended and default chunk sizes differ, so compare these as well):
+
+| group | exact: MRR@2000c (rank) | nearest cell (rank) | fixed default (rank) | best MRR@2000c | cells at best |
+|---|---|---|---|---|---|
+| code | 0.663 (4/49) | 0.628 (8/48) | 0.541 (29/48) | 0.739 | 1 |
+| policy | 0.842 (28/49) | 0.868 (15/48) | 0.754 (36/48) | 0.947 | 1 |
+| support | 0.818 (21/49) | 0.773 (33/48) | 0.734 (40/48) | 0.938 | 3 |
+| technical | 0.893 (5/49) | 0.893 (5/48) | 0.880 (13/48) | 0.980 | 1 |
+
 Best cells (up to three of the tied ones):
 
 - **code**: semantic-512, keyword, none
@@ -30,7 +48,7 @@ Best cells (up to three of the tied ones):
 
 ## Full grid
 
-**The recommender picked the best config in 0/4 groups and a top-3 config in 0/4. Mean regret: 0.128 MRR@10 (largest 0.196).** These figures use the grid cell nearest to each recommendation; 4 of 4 recommendations had no exact cell in the grid. Run exactly as recommended, it is best in 0/4 and top-3 in 0/4, with mean regret 0.115. **Against a cell drawn at random from the grid (mean regret 0.130), the nearest cell is no different from chance (0.128) and the exact recommendation is better than chance (0.115).** Each group has its own grid of 72 cells.
+**The recommender picked the best config in 0/4 groups and a top-3 config in 0/4. Mean regret: 0.128 MRR@10 (largest 0.196).** These figures use the grid cell nearest to each recommendation; 4 of 4 recommendations had no exact cell in the grid. Run exactly as recommended, it is best in 0/4 and top-3 in 0/4, with mean regret 0.115. **Against a cell drawn at random from the grid (mean regret 0.131), the nearest cell is no different from chance (0.128) and the exact recommendation is better than chance (0.115).** Each group has its own grid of 72 cells.
 
 Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells share a rank; "best, untied" counts only groups where no other cell matches the recommended one.
 
@@ -41,7 +59,7 @@ Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells sha
 | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0/4 | 0.183 | 0.231 |
 | Recommender, whole-corpus index | 0/4 | 0/4 | 0/4 | 0.119 | 0.170 |
 
-Chance baseline: a cell drawn at random from the grid would be expected to be best in 0.14 of 4 groups and top-3 in 0.31, with mean regret 0.130. The whole-corpus row searches the same questions against all documents (a sensitivity check, not the headline).
+Chance baseline: a cell drawn at random from the grid would be expected to be best in 0.14 of 4 groups and top-3 in 0.31, with mean regret 0.131. The whole-corpus row searches the same questions against all documents (a sensitivity check, not the headline).
 
 ### By group
 

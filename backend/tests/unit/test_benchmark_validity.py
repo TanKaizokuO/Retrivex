@@ -362,5 +362,6 @@ async def test_report_marks_groups_where_mmr_cannot_differ_and_shows_the_budget_
     assert "\u2021" in mmr and "do not test MMR" in mmr
     assert "| keyword | 0.800 | 0.500 |" in text
     assert "## What was wrong with the earlier numbers" in text
+    assert "without a reranker | with BM25 rerank" in text
     assert "MRR@2000c" in text and "within 2,000 retrieved characters" in text
     assert text.index("## Result") < text.index("## What was wrong") < text.index("## Read this")
