@@ -353,7 +353,7 @@ def calibration_tables(document: Mapping[str, Any]) -> list[str]:
         "",
         "| choice | best (ties count) | best, untied | top-3 | mean regret | max regret |",
         "|---|---|---|---|---|---|",
-        _summary_row("Recommender, nearest grid cell (headline)", summary),
+        _summary_row("Recommender, nearest grid cell", summary),
     ]
     if exact:
         lines.append(_summary_row("Recommender, exactly as recommended", exact))

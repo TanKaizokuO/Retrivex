@@ -327,6 +327,15 @@ def test_modifiers_keep_code_aware_and_ignore_missing_profiles() -> None:
         assert apply_modifiers("recursive", 512, 50, nothing).chunk_size == 512
 
 
+def test_short_text_does_not_shrink_code_aware_chunks() -> None:
+    code = apply_modifiers("code_aware", 400, 0, metrics(total_words=300))
+    assert (code.method, code.chunk_size, code.overlap) == ("code_aware", 400, 0)
+    assert code.notes == () and code.warnings == ()
+    # The input stays the corpus total, and every other method still shrinks.
+    assert apply_modifiers("recursive", 500, 50, metrics(total_words=499)).chunk_size == 300
+    assert apply_modifiers("recursive", 500, 50, metrics(total_words=500)).chunk_size == 500
+
+
 def test_modifiers_reach_the_chunking_stage() -> None:
     signals = {"total_words": 300}
     rec = run(DEFAULT, signals, metrics=metrics(total_words=300, has_complex_structure=True))

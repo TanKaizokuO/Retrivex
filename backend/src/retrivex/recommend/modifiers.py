@@ -2,8 +2,12 @@
 
 ``metrics`` are the document-profile values the content signals do not carry (see
 ``analysis.profile.profile_metrics``). Two changes from the spec: a ``code_aware`` choice is never
-replaced (splitting code on its ``#`` comment "headings" would break definitions), and the overlap
-never exceeds a quarter of the chunk size. Pure: no FastAPI or database imports.
+replaced or made smaller (splitting code on its ``#`` comment "headings", or in smaller pieces,
+breaks definitions), and the overlap never exceeds a quarter of the chunk size.
+
+``total_words`` is the word total of everything analysed together (one text or a whole corpus):
+the short-text shrink is for an index with only a handful of chunks to choose from. A short file in
+a larger corpus keeps the normal size. Pure: no FastAPI or database imports.
 """
 
 from collections.abc import Mapping
@@ -11,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 # Bumped when a rule changes what gets recommended; calibration results record it.
-RULES_REVISION = 1
+RULES_REVISION = 2
 REPETITION_THRESHOLD = 0.3
 DENSITY_THRESHOLD = 2000
 SHORT_DOCUMENT_WORDS = 500
@@ -22,7 +26,7 @@ REPETITION_WARNING = (
     "Repetition score above 0.3: semantic chunking is used to group repeated passages."
 )
 STRUCTURE_WARNING = "Tables may be fragmented."
-SHORT_WARNING = "Very short document (under 500 words): chunks are made smaller."
+SHORT_WARNING = "Very little text (under 500 words in total): chunks are made smaller."
 
 
 @dataclass(frozen=True)
@@ -66,9 +70,9 @@ def apply_modifiers(
     if metrics.get("language_complexity") == "complex":
         overlap = int(overlap + size * 0.05)
         notes.append("Complex language, so the overlap is larger.")
-    if words < SHORT_DOCUMENT_WORDS:
+    if words < SHORT_DOCUMENT_WORDS and not protected:
         size = max(MIN_CHUNK_SIZE, size - 200)
-        notes.append("The document is under 500 words, so chunks are smaller.")
+        notes.append("The text is under 500 words in total, so chunks are smaller.")
         warnings.append(SHORT_WARNING)
     overlap = min(overlap, int(size * MAX_OVERLAP_SHARE))
     return Modified(method, size, overlap, tuple(notes), tuple(warnings), rule)
