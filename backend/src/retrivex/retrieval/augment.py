@@ -10,7 +10,7 @@ model, params, query), so a different model or variant count never shares an ent
 * multi_query: the original plus up to `variants - 1` rewrites; each is embedded (one batch) and
   retrieved one after the other (they share one session); results are fused with RRF (k = 60).
 * hyde: the hypothetical answer is embedded and drives the vector leg; the keyword leg keeps the
-  original query, because the Postgres keyword search ANDs every term of a long passage.
+  original query, so that the many terms of a generated passage do not outweigh the user's own.
 * expansion: the expanded query (original plus related keywords) is embedded and used for both legs.
 
 An embedding failure is reported and degrades the run (variants reuse the original vector; HyDE and
