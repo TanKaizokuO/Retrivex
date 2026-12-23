@@ -584,7 +584,7 @@ Follow-ups:
 - `decision_trees.json` is tied to the recommender rules by `test_every_tree_leaf_is_reachable_by_the_engine`: a rule change that stops naming a leaf or changes a default updates the trees in the same change (R4).
 - The `cascade` default stages and its example config still start with a lexical rerank; not measured as a pre-filter before a cross-encoder.
 
-## M1 — The benchmark measures what it says — PARTIAL (M1a done, M1b to do)
+## M1 — The benchmark measures what it says — DONE
 
 ### M1a: guards and failure accounting
 - Features: F-EVL-10, X-BEN-03, X-BEN-04, X-BEN-05 (review A5-1, A5-2, A5-4, A6-1 to A6-6). No published metric changes; nothing under `bench/results/` or `docs/benchmark-report.md` was touched.
@@ -604,6 +604,55 @@ Deviations and decisions:
 Follow-ups:
 - In the product, a benchmark over a dataset that names a document the project no longer has ready, or whose quote occurs twice, is now 400 `dataset_does_not_fit`. The dataset API does not report repeated quotes, so the first sign is at benchmark time.
 - The report still says the corpus and questions were written by coding agents for this project, whatever the corpus. HOLDOUT should check that line.
+
+### M1b: one candidate-pool rule, the top-1 figure, regenerated results
+- Features: F-RET-03, F-EVL-09, F-EVL-10, X-BEN-03, X-BEN-04, X-BEN-05 (review A5-3 = B1-2, A5-5). Measurement revision 2.
+- Verdicts: both confirmed. A5-3: hybrid's first 5 at `top_k` 5 and 10 differed in 29 of 75 questions, 19 as sets (hash, recursive 512/50).
+- The rule (D18 amendment): each leg of semantic, keyword, hybrid and metadata_filter fetches `max(40, fetch_k, 2 * top_k)`; a sweep gives every cell one breadth, `max(spec.fetch_k, 40, 2 * max(depth, candidates))`. Reason: the hybrid score is a min-max over the pool, so the pool must not depend on the number of results asked for. It was **not** chosen by score: with the hash it makes the published fixed-default regret worse (0.162 to 0.167; 0.1625 to 0.1675).
+- 5b: `unans. top-1` reads the first result's leg score, not the best in the list; no figure when the first result has none. Only that column uses it.
+- Acceptance: `make check` (1434 backend unit tests, 2 frontend) and `make test-int` (352 passed) exit 0. The report rendered from the published results equals the staging one.
+- Regeneration (at 6edf82a): 0 failed or degraded queries, 0 failed cells, 0 incomplete groups. 25 cells moved, all hybrid or MMR without a reranker, all as expected: `default` 12, `calibration_v2` 4 (`technical`, recursive-512 and heading_based-1024; recursive-512 MMR only in nDCG@10), `calibration_bge_v2` 1 (heading_based-1024 hybrid, `technical`, .960 to .980), `contextual_ab` 2, `contextual_ab_bge` 2 (the contextual arm, not predicted: .797 to .819), `parity` and `parity_bge` 2 each (hybrid). In `default`, hybrid recall and hit@10 move both ways (recursive 512/50 hit@10 .880 to .853).
+- Also moved, outside the plan's table, because calibration's whole-corpus grid has large indexes too: bge whole-corpus mean regret .154 to .159, hash full-grid default .183 to .188. Control: with the old pool rule emulated in memory, the new code reproduces both published calibration files with no value differing by more than 1e-9, so the rule is the only cause.
+
+| mean regret in MRR@10, before → after | hash | bge |
+|---|---|---|
+| recommender, exactly as recommended | .095 → .095 | .115 → .115 |
+| recommender, nearest cell | .108 → .108 | .128 → .128 |
+| random cell | .134 → .134 | .104 → .104 |
+| fixed default | .162 → .167 | .044 → .044 |
+| fixed default, within 2,000 characters | .173 → .178 | .043 → .043 |
+
+| hybrid without a reranker, MRR@10, before → after | hash | bge |
+|---|---|---|
+| per-group indexes | .788 → .789 | .884 → .885 |
+| whole corpus, mean of 6 chunkers | .654 → .673 | not run |
+| A/B, plain | .670 → .703 | .876 → .868 |
+| A/B, contextual | .698 → .729 | .797 → .819 |
+
+`unans. top-1` before → after (the pool rule and 5b together; only hybrid cells moved):
+
+| cell (hybrid, no reranker) | before | after |
+|---|---|---|
+| default, fixed-512/50 | .270 | .265 |
+| default, recursive-512/50 | .287 | .283 |
+| default, recursive-1024/100 | .272 | .267 |
+| default, sentence-512 | .282 | .271 |
+| default, heading_based-1024 | .325 | .299 |
+| default, semantic-512 | .286 | .281 |
+| contextual_ab, plain | .287 | .271 |
+| contextual_ab, contextual | .341 | .326 |
+| contextual_ab_bge, plain | .733 | .727 |
+| contextual_ab_bge, contextual | .719 | .710 |
+
+Tests changed: `test_retrieval_memory.py` (`test_hybrid_worked_example_alpha_07`, `test_alpha_extremes...`: the legs now fetch 40) and `retrieval_contract.py` (hybrid weighted sum: pool 40). Two in `test_bench_guards.py` assumed revision 1: the "another revision" one now uses current + 1, and the "results without hashes" one makes its copies and the code revision 1 itself. New in `test_benchmark_validity.py`: ranking prefix, top 5 independent of `top_k`, `candidate_pool`, sweep breadth, refused `fetch_k`, first-result top-1.
+
+Left alone:
+- `sentence_window`, `parent_document` and the augmented strategies still search `2 * top_k` (none is in a published grid).
+- MMR in the product keeps `fetch_k` 20, so the sweep's MMR cells (40) choose from more; the report says so. `ensemble` is unchanged.
+- Recommendations already stored keep the old `measured` ranks. A queued benchmark whose sweep has a retriever `fetch_k` below the breadth now fails validation.
+
+Follow-ups:
+- R4 must re-read its evidence against revision 2, and P23's quoted figures should be checked (M1 plan, section 8).
 
 ## Fix — analysis regexes
 - One uploaded document could freeze the API: the code patterns in `analysis/classify.py` and `analysis/signals.py` backtracked super-linearly (stalls of many seconds on 3,000 spaces, 20,000 newlines or 40,000 curly quotes). Indentation under `MULTILINE` is now `^[^\S\n]*+`, adjacent runs no longer overlap, and the dialogue pattern tries only the first opening curly quote of a quotation.
