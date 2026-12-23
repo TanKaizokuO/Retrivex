@@ -1,0 +1,79 @@
+Support desk - shift handover, week of 7 December 2026
+Free text. Add to the top of your day, don't edit other people's entries. Initials only.
+
+MONDAY 7 Dec, early shift (RK)
+
+Ferncross station again. Door 31 on the north bank sticks when it's cold - opened on the second go both times this morning. Ticket PWT-44821. Technician booked for Wednesday. Please do NOT suggest customers squirt anything into the latch, someone did last winter and it gummed up completely.
+
+Brisk Hollow Couriers rang: their new drivers are scanning the return barcode when they mean deposit. Their depot manager will brief them Tuesday. If you see a deposit fail twice in a row with them, ask which barcode is on the handheld.
+
+One customer at Quennell Street library convinced they'd been charged twice. It was one charge and one card pre-authorisation, which drops off by itself. Explain calmly, no refund needed.
+
+MONDAY 7 Dec, late shift (JM)
+
+Dunmarrow retail park: host tells us the car park barrier now comes down at 23:00, so the bank is out of reach overnight even though our site page says 24 hours. I've asked ops to correct the listing. Until it's changed, warn anyone who says they'll come late.
+
+PWT-44857 - gentleman's parcel went to the Ferncross SOUTH bank, he was at the north one for twenty minutes. The signs are tiny. Raised with ops to get bigger labels.
+
+TUESDAY 8 Dec, early (SA)
+
+Oakmere campus is packed because of end-of-term deliveries. Expect NOCAP complaints from retailers until about the 18th. Ops has agreed with the host to add a temporary two-column unit beside the sports hall from Thursday.
+
+Saltby harbour hinges are showing salt corrosion again, doors 4 to 9 squeak. Not a fault yet. Added to the monthly wipe-down list, field team please use the marine grease, not the ordinary one.
+
+TUESDAY 8 Dec, late (DP)
+
+Phone line was poor for about an hour from 17:00; if you pick up a callback with no notes, that's why, sorry.
+
+A parcel at Quennell Street has been sitting in an S compartment since before the weekend with nothing in our records. Courier likely typed the wrong door. Treating as left-behind; taken to depot, ref PWT-44902.
+
+WEDNESDAY 9 Dec, early (RK)
+
+Door 31 at Ferncross fixed. Technician found the tray slightly bowed and pressing on the door, not the latch at all. Worth remembering before we order latches.
+
+Reminder that the holiday rota is in the shared calendar. Cover between 24 and 26 December is one agent plus an on-call Senior Agent, and P3/P4 queues are parked over those days, so set customer expectations accordingly.
+
+WEDNESDAY 9 Dec, late (JM)
+
+Seagulls. A pair has been sitting on the Saltby canopy and the camera clips are full of them. Harmless, but the host wants spikes; that's their decision and their cost.
+
+THURSDAY 10 Dec (SA)
+
+Temporary unit at Oakmere is live, shown in the system as "Oakmere Sports Hall T1". It comes out again on 8 January. Don't offer it for anything due after that.
+
+New macro in the console for "code not received": it includes the junk folder advice, please use it instead of typing your own.
+
+FRIDAY 11 Dec (DP)
+
+The Dunmarrow listing now says 06:00 to 23:00. Closing PWT-44857's follow-up too; labels are printed and will go on next week.
+
+Heads up: two callers this week claimed to be "from Pellwick head office" asking for a code. We never do that. Hang up politely, note the number, tell the Privacy Lead.
+
+MONDAY 14 Dec, early (RK)
+
+Quiet weekend apart from Dunmarrow: the whole bank ran on battery for most of Sunday afternoon after the host's electricians switched off the wrong breaker. Host has now put a label on it. No parcels affected. PWT-45110.
+
+TUESDAY 15 Dec, late (JM)
+
+New firmware starts rolling today. If a caller says the screen "looks different", that's expected - ask which site and check the version before logging a fault.
+
+A recipient at Ferncross swears the XL door was empty when opened. Occupancy sensor history shows something inside until the courier's own reopening two minutes after deposit. Passed to SA with PWT-45133. Do not discuss the footage with the caller.
+
+WEDNESDAY 16 Dec, early (SA)
+
+Following up 45133: courier had taken the box back out, wrong address on label. Carrier has confirmed in writing. Caller informed, case closed.
+
+Retailer partner "Lantern & Loom" goes live on Monday 21st, expect questions from their customers about step-free doors, their checkout doesn't offer it yet - point people to the account setting.
+
+FRIDAY 18 Dec (DP)
+
+Mince pies in the kitchen. Also: please stop closing tickets as "resolved" when we are only waiting for the carrier. Use "pending third party" so they don't drop off the board.
+
+MONDAY 21 Dec, early (RK)
+
+Lantern & Loom is live. First two calls were both people who thought the bank was inside the shop. It isn't; their nearest is Quennell Street.
+
+Christmas volume is high. If a site shows nothing free, don't ring the carrier yourself, the partner team is already doing it each morning at nine.
+
+Kettle is broken. Again.
+Someone please order teabags too.

@@ -1,0 +1,27 @@
+{
+  "name": "Pellwick held-out corpus",
+  "description": "Fictional documents written by an AI agent for an independent held-out evaluation. Not for tuning.",
+  "groups": ["technical", "code", "policy", "support"],
+  "documents": [
+    {"file": "locker_bank_hardware.md", "group": "technical", "title": "Locker bank hardware reference", "format": "markdown"},
+    {"file": "device_protocol.md", "group": "technical", "title": "Bank-to-gateway protocol", "format": "markdown"},
+    {"file": "partner_api_guide.md", "group": "technical", "title": "Partner API guide", "format": "markdown"},
+    {"file": "installation_guide.md", "group": "technical", "title": "Installation and commissioning guide", "format": "markdown"},
+    {"file": "platform_overview.txt", "group": "technical", "title": "Platform overview for new engineers", "format": "text"},
+    {"file": "pickup_codes.py", "group": "code", "title": "Pickup codes", "format": "python"},
+    {"file": "compartment_allocator.py", "group": "code", "title": "Compartment allocator", "format": "python"},
+    {"file": "heartbeat_monitor.py", "group": "code", "title": "Heartbeat monitor", "format": "python"},
+    {"file": "webhook_signer.ts", "group": "code", "title": "Webhook signing and delivery", "format": "typescript"},
+    {"file": "fees.ts", "group": "code", "title": "Overstay fees", "format": "typescript"},
+    {"file": "parcel_holding_policy.md", "group": "policy", "title": "Parcel holding, overstay and returns policy", "format": "markdown"},
+    {"file": "data_retention_privacy.txt", "group": "policy", "title": "Data retention and privacy policy", "format": "text"},
+    {"file": "refunds_claims_policy.md", "group": "policy", "title": "Refunds, claims and compensation policy", "format": "markdown"},
+    {"file": "access_control_policy.txt", "group": "policy", "title": "Access control policy", "format": "text"},
+    {"file": "field_safety_policy.md", "group": "policy", "title": "Field safety policy", "format": "markdown"},
+    {"file": "customer_faq.txt", "group": "support", "title": "Questions from customers", "format": "text"},
+    {"file": "troubleshooting_playbook.md", "group": "support", "title": "Support desk troubleshooting playbook", "format": "markdown"},
+    {"file": "incident_report_heartbeat.md", "group": "support", "title": "Incident report PI-2026-014", "format": "markdown"},
+    {"file": "release_notes.md", "group": "support", "title": "Firmware and console release notes", "format": "markdown"},
+    {"file": "shift_handover_notes.txt", "group": "support", "title": "Shift handover notes", "format": "text"}
+  ]
+}

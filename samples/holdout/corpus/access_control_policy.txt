@@ -1,0 +1,72 @@
+ACCESS CONTROL POLICY
+
+This policy governs who can do what in Pellwick's systems and at Pellwick's locker banks. A locker bank holds other people's property, so the ability to open a door is treated as seriously as access to money.
+
+ROLES
+
+  Viewer ................ reads dashboards; cannot change anything
+  Support Agent ......... handles tickets, sends replacement codes, opens doors remotely
+  Senior Agent .......... as above, plus views camera clips and decides claims
+  Field Technician ...... service mode and hardware work at banks
+  Operations Lead ....... approves exceptions, takes banks live or out of use
+  Administrator ......... manages accounts and configuration; does not handle tickets
+
+One person holds one working role at a time. An Administrator who also needs to work the support queue uses a second, separate account.
+
+ACCOUNTS AND SIGN-IN
+
+Every account belongs to a named individual. Shared accounts are forbidden. Passwords are at least 14 characters and are kept in the company password manager. Multi-factor authentication is required for every role, including Viewer. A console session that has been idle for 15 minutes is signed out.
+
+An account that has not been used for 45 days is disabled automatically. It is re-enabled only on a request from the person's manager.
+
+JOINERS, MOVERS AND LEAVERS
+
+A manager requests access for a new starter and names the role. The Administrator grants that role and nothing more. When someone changes job, the old role is removed on the day the new one begins. When someone leaves, all access is revoked within four hours of the departure being confirmed, and any keys are collected on the last working day.
+
+ACCESS REVIEWS
+
+Every quarter each manager confirms the list of people in their team and the role each one holds. Accounts that are not confirmed within ten working days are suspended. The Privacy Lead spot-checks a sample of the reviews.
+
+OPENING DOORS REMOTELY
+
+A remote open releases a door that somebody else is relying on to stay shut. Before opening any compartment that holds a parcel, the agent verifies the caller as described in the support playbook and confirms that the caller is standing at that bank. A Support Agent may open an empty compartment alone. Opening an occupied compartment for anyone other than the verified recipient or the delivering courier needs a Senior Agent's approval.
+
+Every remote open records one of these reason codes:
+
+  RO-01  recipient's code failed
+  RO-02  courier deposited in the wrong compartment
+  RO-03  police or court request
+  RO-04  maintenance or fault clearing
+  RO-05  suspected dangerous or prohibited item
+
+RO-03 and RO-05 can be used only by a Senior Agent or the Operations Lead. Camera footage of the event is reviewed for every RO-03.
+
+TECHNICIAN ACCESS AT THE BANK
+
+Service mode is entered with the button behind the service panel and confirmed in the technician app with a technician PIN. PINs are personal and change every 30 days. K7 service keys are numbered and signed out from the key register each day. A lost key must be reported within one hour of being noticed; the locks on every bank that the holder visited in the previous week are then changed within five working days.
+
+Site hosts, cleaners and courier staff are never given service keys or PINs.
+
+EMERGENCY ADMINISTRATOR ACCOUNT
+
+One emergency account exists for the case where normal administrator sign-in is impossible. Its password is split between two sealed envelopes held by the Operations Lead and the Privacy Lead, so that neither can use it alone. Every use is reported to the Privacy Lead within 24 hours and the password is changed afterwards.
+
+PARTNER KEYS
+
+API keys issued to carriers are treated as credentials. They are shown once, stored hashed, and revoked at once if found in a public place. The partner team contacts the carrier before revoking unless there is evidence of misuse.
+
+MONITORING AND BREACHES OF THIS POLICY
+
+Actions in the console are logged and cannot be edited by the people they describe. Looking up a parcel or a person without a ticket is a breach, whether or not anything is done with the information. Breaches are handled under the disciplinary procedure and, where personal data is involved, are also reported to the Privacy Lead.
+
+DEVICES
+
+The console may be used only from a company laptop or a company phone with disk encryption and a screen lock. Personal devices are not permitted, including for a quick look at a ticket. A lost or stolen device is reported to the Administrator at once so that it can be wiped and the person's sessions ended.
+
+THIRD PARTIES
+
+Contractors receive accounts in their own names with an end date set on the day they are created, never longer than the contract. Suppliers who need to see a system for fault finding are given a temporary Viewer account and are watched by a member of staff while they use it. No supplier is ever given the Administrator role.
+
+EXCEPTIONS
+
+A request to depart from this policy is made in writing, says why the normal route will not work and names an end date of no more than 90 days. The Operations Lead and the Privacy Lead must both approve it.

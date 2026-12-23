@@ -1,0 +1,65 @@
+PELLWICK PARCEL LOCKERS
+DATA RETENTION AND PRIVACY POLICY
+
+Owner: Privacy Lead. Reviewed every January and after any change to the kinds of data we collect.
+
+1. What this policy covers
+
+Pellwick holds information about the people who receive parcels, the staff of carriers and site hosts, and its own employees. This policy says what is kept, for how long, who may see it and how people can exercise their rights over it. It applies to the live services, to backups and to any copy taken for testing or analysis.
+
+2. Principles
+
+We collect only what is needed to get a parcel to the right person and to prove afterwards what happened. We do not sell personal data. We do not use collection history to build advertising profiles. Personal data is never copied into test environments; engineers use generated data instead.
+
+3. What we collect from recipients
+
+A name if the carrier supplies one, a mobile number or e-mail address, the parcel reference, the bank and compartment used, the times of deposit and collection, payment tokens for any overstay fee and any messages sent to support. The bank camera records a short clip each time a compartment is opened or the screen is used. It does not record continuously and it has no microphone.
+
+4. Retention periods
+
+The clock for each period starts as stated. When a period ends the data is deleted or irreversibly anonymised by a nightly job.
+
+  Pickup code hashes ............ 30 days after the parcel is collected or returned
+  Recipient contact details ..... 90 days after the parcel reaches its final status
+  Camera clips .................. 28 days from recording
+  Door and event logs ........... 13 months
+  Support tickets ............... 2 years after the ticket is closed
+  Payment records ............... 7 years, as required for accounting
+  Staff access logs ............. 18 months
+  Database backups .............. 35 days
+
+Camera clips linked to an open claim, police request or safety incident are placed on hold and kept until 90 days after the matter is closed. Only the Privacy Lead may place or lift a hold. A hold applies to the specific clips concerned, never to a whole bank.
+
+After anonymisation we keep counts of deposits and collections per bank and size for capacity planning. These cannot be traced back to a person.
+
+Data deleted from the live database remains in backups until those backups expire. If a backup is restored, the deletion job is run again before the restored system is opened to users.
+
+5. Who may see the data
+
+Access follows the roles in the access control policy. Support agents see a recipient's number and address only while working on a ticket for that parcel, and the console shows them partly masked. Camera clips may be viewed only by Senior Agents and above, and every viewing is recorded with the reason. Carriers see the status of their own parcels but never the recipient's collection footage. Site hosts receive no personal data at all.
+
+6. Requests from the police and others
+
+Disclosure to the police or a court needs a written request naming the legal basis, the bank and the time window. The Privacy Lead decides and records the decision. Staff must not show footage informally, even to an officer standing at a site.
+
+7. Rights of individuals
+
+Anyone may ask for a copy of their data, ask us to correct it or ask us to delete it. We answer within 30 days. If a request is unusually complex the Privacy Lead may extend this by a further 60 days and must tell the person why before the first 30 days are over. Before acting we confirm identity by sending a one-time link to the contact detail we already hold.
+
+A deletion request does not remove payment records or anything under a hold, and the reply says so plainly.
+
+8. Suppliers
+
+The SMS provider, the e-mail provider, the card payment processor and the data centre operator act on our instructions under written contracts. They may not use the data for their own purposes. A new supplier that will handle personal data needs the Privacy Lead's approval before any data is sent.
+
+9. Breaches
+
+Anyone who suspects that personal data has been lost, exposed or seen by the wrong person reports it to the Privacy Lead immediately, at any hour. The Privacy Lead assesses the risk and, where the law requires it, notifies the supervisory authority within 72 hours of the company becoming aware. People affected are told without undue delay if the risk to them is high.
+
+10. Employees' own data
+
+Records about staff are kept separately from customer data. Location readings from the technician app are used only for lone-working checks and are deleted after 14 days. Recruitment records for unsuccessful applicants are removed six months after the decision unless the applicant agrees to stay on file.
+
+11. Using data for analysis
+
+Analysts work from a copy in which names, numbers and addresses have been removed and parcel references replaced. They may not try to work out who a record belongs to, and any accidental identification is reported as described in section 9.

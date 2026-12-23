@@ -1,0 +1,52 @@
+HOW THE PELLWICK PLATFORM FITS TOGETHER
+Orientation notes for new engineers. Informal on purpose. Read it once before your first on-call week, then use the individual service runbooks.
+
+The short version. A carrier or retailer books a compartment through the partner API. A courier turns up, scans the deposit barcode, puts the parcel in and shuts the door. The bank tells the gateway, the gateway tells everyone else, and the recipient gets a code. Later the recipient types the code and takes the parcel. Almost everything interesting happens when one of those steps only half works.
+
+The pieces
+
+The device gateway holds the open connections to the banks. It is deliberately dumb: it authenticates banks, passes commands down, writes events to the event log and publishes them on the internal queue. It makes no decisions about parcels. If you are tempted to add business logic to the gateway, don't.
+
+The allocation service decides which compartment a reservation gets. It keeps its own picture of which doors are free, occupied, reserved or faulted, built from the event log. If that picture ever disagrees with the bank, the bank wins, because the bank has the physical doors.
+
+The code service creates pickup codes and verifies them. It stores only salted hashes, never the codes themselves, so nobody in the company can read a code back to a customer. A support agent can only issue a replacement.
+
+The notification service sends the code by SMS and e-mail. If the SMS provider has not confirmed delivery within ten minutes, the service sends the same code by e-mail as a fallback, provided we have an address. Both messages include the site name and the last day on which the parcel can be collected.
+
+The billing service works out overstay fees and records card payments made on the bank screen. It never touches card numbers; the payment terminal returns a token.
+
+The support console is what agents see. It reads from the other services and can ask the allocation service to open a door remotely, which is logged with the agent's name and a reason code.
+
+The fleet dashboard is what operations and field staff see: bank status, battery test results, fault flags, firmware versions.
+
+How an event travels
+
+A door closes. The controller numbers the event and sends it. The gateway writes it to the event log first and acknowledges afterwards, never the other way round. Then it publishes to the queue. Consumers must cope with seeing the same event twice, because the queue promises at-least-once delivery and nothing stronger. Each consumer keeps the last sequence number it processed per bank and skips anything older.
+
+Where the data lives
+
+There is one primary database for reservations, parcels and accounts, and a separate append-only store for door events. The primary runs in our north data centre with a continuously updated standby in the east one. Failover is manual: the on-call lead decides, because an automatic failover during a brief network split once risked two primaries accepting writes. Our targets are to be serving again within 30 minutes of that decision and to lose no more than 5 minutes of data. A full backup is taken every night at 02:30 and restore is rehearsed on the second Tuesday of each month. Retention periods for all of this are set by the data retention and privacy policy, not by engineers.
+
+What happens when things break
+
+If the notification service is down, deposits still succeed and codes queue up. Recipients get them late, which generates support calls but loses nothing.
+
+If the allocation service is down, partners cannot reserve, but couriers who already hold a deposit barcode can still drop off, since the barcode carries a signed compartment assignment.
+
+If the code service is down, connected banks fall back to their cached hashes, the same ones they would use offline.
+
+If the gateway is down, every bank goes into offline mode within about a minute. Collections carry on, deposits stop. This is the worst single failure we have and the reason the gateway runs as three instances behind a load balancer.
+
+Deploys
+
+Services deploy on weekdays between 10:00 and 15:00 only. Nothing goes out on a Friday afternoon or in the week before a public holiday unless it fixes a live incident. A gateway deploy drains one instance at a time and waits for its banks to reconnect elsewhere before touching the next.
+
+On call
+
+One primary and one secondary engineer, rotating weekly, handover on Monday morning. The pager fires for banks going offline in groups of five or more, for queue backlog older than fifteen minutes and for any failed nightly backup. A single bank going offline is an operations matter and does not page engineering. Write down what you did, even if you only restarted something; the next person will thank you.
+
+Things that surprise people
+
+A parcel is not "deposited" until the door has closed. An open door with a box inside is still just an open door. If a courier walks away without shutting it, the bank sounds a chime after 45 seconds and, after three minutes, raises a fault so that support can phone the carrier.
+
+Test banks in the office are real banks as far as the gateway is concerned. Give them names that start with LAB so the pager rules ignore them.
