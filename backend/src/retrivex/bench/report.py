@@ -783,8 +783,16 @@ def _is_default(primaries: Mapping[str, Any]) -> bool:
 def _defaults_picked(document: Mapping[str, Any]) -> str:
     """ "3 of 4 groups": where the recommendation is the fixed default itself."""
     groups = _complete(document)
-    same = sum(1 for g in groups if _is_default(g["recommendation"]["primaries"]))
-    return f"{same} of {len(groups)} groups"
+    return f"{len(groups) - len(_not_default(document))} of {len(groups)} groups"
+
+
+def _not_default(document: Mapping[str, Any]) -> list[str]:
+    """The groups whose recommendation is something else than the fixed default."""
+    return [
+        str(g["group"])
+        for g in _complete(document)
+        if not _is_default(g["recommendation"]["primaries"])
+    ]
 
 
 def _chosen_on_these(document: Mapping[str, Any]) -> bool:
@@ -820,6 +828,12 @@ def _evidence_verdict(document: Mapping[str, Any], before: Mapping[str, Any] | N
         "were chosen on these same numbers, so they do not show that the recommender beats the "
         f"default.** Mean regret in MRR@10, lower is better: {numbers}."
     )
+    others = _not_default(document)
+    if others and len(others) < len(_complete(document)):
+        text += (
+            " Where it is the default it scores the same as the default, so the whole difference "
+            f"between the two comes from: {', '.join(others)}."
+        )
     if before and (previous := _exact(before)):
         text += (
             f" With the {RULE_LABELS[_revision(before)]} rules the recommender's was "
@@ -1112,7 +1126,8 @@ def _second_review(
         "",
         errors,
         "",
-        "Before (commit eddb257) and after, with the same rules, corpus, questions and grid. "
+        "Before (commit eddb257) and after, with the same rules (the corrected ones, revision 2), "
+        "corpus, questions and grid. "
         "Regret and failure@20: lower is better. MRR@10: higher is better.",
         "",
         "| embedder | figure | before | after |",
@@ -1543,12 +1558,13 @@ def _r4_section(documents: Sequence[Mapping[str, Any]]) -> list[str]:
             f"{new['mean_regret']:.3f}. The recommendation is now the fixed default itself in "
             f"{_defaults_picked(after)}"
         )
-        others = [
-            g["group"]
-            for g in _complete(after)
-            if not _is_default(g["recommendation"]["primaries"])
-        ]
+        others = _not_default(after)
         line += f" (not in: {', '.join(others)})." if others else "."
+        if all(
+            g["recommendation"]["primaries"]["reranking"]["method"] != "none"
+            for g in _complete(after)
+        ):
+            line += " It keeps a reranker in every group, which the fixed default does not have."
         if one := _one_best(after):
             line += (
                 " Against one best per group for every choice: recommender "

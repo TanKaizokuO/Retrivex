@@ -786,3 +786,44 @@ Behaviour changes (no response schema changed): 422 for an oversized sweep; 409 
 Follow-ups:
 - The UI does not show the new counts or a stale AI selection yet.
 - `relevant_result_counts` still runs on the event loop (items x chunks x spans).
+
+## R4 — Recommender rules that follow the evidence — DONE
+
+- Features: F-REC-01, F-REC-03, F-REC-04, F-REC-05, F-REC-06, F-REC-07, F-REC-08, F-REC-09, F-SUG-04, X-BEN-04. R4a is above; this is R4b (R4 plan section 4, items 4 to 12).
+- Rules (revision 3, D30): with content signals recursive 512/50, or `code_aware` 400/0 above 30% code, and hybrid; no reranker after a neural embedding model on both paths, today's rules after the hash. What the decision function or a modifier would have picked is listed as skipped (`not_supported`). The embedding stage runs first. `none` is a vocabulary choice, not a rerank method. No rule, threshold, grid or question was changed after a result.
+- Results in `bench/results/calibration_v3` and `calibration_bge_v3` (at 41bec8c); `_v2` kept. All 72 cells of every group, so also the 48 of the headline, equal those of `_v2` for both embedders (largest difference 0.0). Mean regret in MRR@10, recommendation run exactly as recommended:
+
+  | embedder | recommender before → after | random cell | fixed default |
+  |---|---|---|---|
+  | bge | 0.115 → 0.029 | 0.104 → 0.104 | 0.044 → 0.044 |
+  | hash | 0.095 → 0.109 (**worse**) | 0.134 → 0.134 | 0.167 → 0.167 |
+
+  | recommender's regret by group | code | policy | support | technical |
+  |---|---|---|---|---|
+  | bge | 0.077 → 0.000 | 0.149 → 0.040 | 0.120 → 0.056 | 0.112 → 0.020 |
+  | hash | 0.076 → 0.076 | 0.097 → 0.087 | 0.120 → 0.165 | 0.087 → 0.110 |
+
+  Against one best per group for every choice: bge recommender 0.029, default 0.046, random 0.106. All figures are within 0.001 of the expectation written before the change.
+- **What this does not show:** that the recommender beats the default. With bge it is the default in 3 of 4 groups; the whole difference is the code group. The rules were chosen on these same numbers.
+- Acceptance: `make check` and `make test-int` exit 0 (1587 backend unit tests, 2 frontend, 370 integration); `docs/benchmark-report.md` regenerates identically from the committed results (now a unit test).
+- Existing tests changed (all in `test_recommend.py` unless named):
+  - `test_chunking_primary`: the heading case expects recursive 512/50.
+  - `test_confidence_grows_with_the_signal_margin`: the question case left the parametrization (replaced by `test_a_dropped_rule_leaves_the_default_confidence`); the test runs on the hash-only vocabulary, for the word-count case.
+  - `test_retrieval_rules`: a small diverse corpus gets hybrid, with a note on `semantic`.
+  - `test_modifiers_reach_the_chunking_stage`: the modifier's chunker is skipped, not picked, and warns no more.
+  - `test_reranking_rules`, `test_requirements_path`, `test_cost_and_latency_estimates_are_numeric`: reranker assertions unchanged, on the hash-only vocabulary.
+  - **Not in the plan's list:** `test_chunking_augmentations` (its synthetic signals have no words, so the short-text rule fires and, per item 5, is now listed as skipped; the test compares the other entries as before and asserts that one too); `test_summary_names_the_type_and_every_technique` (`none` reads "no reranker", item 6).
+  - `test_guide.py`: `test_example_configs_are_accepted_by_the_real_schemas` skips `none`; `test_every_tree_leaf_is_reachable_by_the_engine` adds `real_embedder=True` inputs.
+  - `test_calibrate.py`: revision 3 directory names added. The other listed changes (profile why-not text, report caveat, the two catalogue tests, done in R4a) needed no edit here.
+  - Everything else is new tests.
+- Deviations and decisions:
+  1. The `skipped` text says the hash favoured a rule only for `headings` and `support_qa`: for the structure modifier it did not (-0.009).
+  2. The why-not of `cross_encoder` also says that its own model (ms-marco-MiniLM) was not measured: the figures are from `bge-reranker-base`.
+  3. LLM selector: `none` is only ever a primary; it is dropped beside another reranker and never added to reach a minimum count.
+  4. Report: with revision 3 results measured in-sample the verdict states what was picked and no win; the reranker diagnostic reads the revision 2 runs (any runs where there are none); the second-review table stays on revision 2; chunk-size tables use one run per embedder.
+  5. Guide: the reranking tree asks first whether a neural embedding model is in use; the `flashrank` leaf of the hash branch was shortened.
+  6. Rebased onto main (the chunking and evaluation fixes) before calibrating.
+- Follow-ups:
+  - The LLM selector leaves out word-based rerankers by the **first-ranked** embedder (plan item 8). With the hash as default, a local model that the rules or the LLM then pick (budget `free`, `local` extra) can still come with `bm25` from the LLM.
+  - Alternatives for chunking and retrieval still offer `heading_based` and `semantic`, beside why-not entries that say they are not supported.
+  - P28a: `choices.reranking` is null for `none`.

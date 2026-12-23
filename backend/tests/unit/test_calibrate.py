@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from retrivex.bench import calibrate, report
+from retrivex.bench import calibrate, cli, report
 from retrivex.bench.cli import app
 from retrivex.bench.config import RerankerSpec, SweepSpec, load_sweep
 from retrivex.bench.golden import load_corpus, load_golden
@@ -504,6 +504,13 @@ def test_every_quoted_figure_is_in_the_committed_evidence() -> None:
     for rule, (chunker, group) in fired.items():
         assert derived["chunker_minus_default"][chunker][group] <= 1e-9, rule
         assert (hashed[chunker][group] > 1e-9) == (rule in evidence.RULES_THE_HASH_FAVOURED)
+
+
+def test_the_committed_report_is_what_the_committed_results_render(tmp_path: Path) -> None:
+    target = cli._write_report(ROOT / "bench" / "results", tmp_path / "report.md")
+    assert target is not None
+    published = ROOT / "docs" / "benchmark-report.md"
+    assert target.read_text(encoding="utf-8") == published.read_text(encoding="utf-8")
 
 
 def _as_bge(document: dict[str, Any], revision: int) -> dict[str, Any]:
