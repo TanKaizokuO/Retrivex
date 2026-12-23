@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from retrivex.config import Settings
 from retrivex.jobs import queue
+from retrivex.safe_errors import describe_database_error, is_database_error
 
 log = logging.getLogger(__name__)
 
@@ -171,9 +172,13 @@ class Worker:
                     "error_type": type(exc).__name__,
                 },
             )
-            # A database error quotes its parameters, which can hold document text.
-            detail = "database error" if isinstance(exc, SQLAlchemyError) else str(exc)
-            await self._record_failure(ctx, f"{type(exc).__name__}: {detail}")
+            # A database error quotes its values, which can hold document text.
+            error = (
+                describe_database_error(exc)
+                if is_database_error(exc)
+                else f"{type(exc).__name__}: {exc}"
+            )
+            await self._record_failure(ctx, error)
         else:
             async with self.sessionmaker() as session:
                 done = await queue.complete(session, ctx.job_id, ctx.lease, result)

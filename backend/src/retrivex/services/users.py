@@ -3,6 +3,7 @@
 import re
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.auth.security import hash_password
@@ -34,6 +35,10 @@ async def get_user_by_email(session: AsyncSession, email: str) -> User | None:
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
+def _email_taken() -> AppError:
+    return AppError(ErrorCode.ALREADY_EXISTS, "An account with this email already exists")
+
+
 async def create_user(
     session: AsyncSession, email: str, password: str, *, role: str = "user"
 ) -> User:
@@ -41,8 +46,14 @@ async def create_user(
     email = normalize_email(email)
     validate_credentials(email, password)
     if await get_user_by_email(session, email) is not None:
-        raise AppError(ErrorCode.ALREADY_EXISTS, "An account with this email already exists")
+        raise _email_taken()
     user = User(email=email, password_hash=hash_password(password), role=role)
     session.add(user)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:  # another request registered the address since the check
+        await session.rollback()
+        if getattr(exc.orig, "sqlstate", None) != "23505":  # unique_violation
+            raise
+        raise _email_taken() from None
     return user

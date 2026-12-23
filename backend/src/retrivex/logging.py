@@ -15,6 +15,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from retrivex.safe_errors import ScrubDatabaseErrors
+
 REQUEST_ID_HEADER = "X-Request-ID"
 _REQUEST_ID_OK = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
@@ -24,6 +26,7 @@ _EXTRA_FIELDS = ("request_id", "method", "path", "status", "duration_ms", "error
 
 access_logger = logging.getLogger("retrivex.access")
 error_logger = logging.getLogger("retrivex.error")
+_SCRUB = ScrubDatabaseErrors()
 
 
 def get_request_id() -> str | None:
@@ -54,6 +57,8 @@ class JsonFormatter(logging.Formatter):
                 payload[key] = getattr(record, key)
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
+        elif record.exc_text:  # a scrubbed database error
+            payload["exc"] = record.exc_text
         return json.dumps(payload, default=str)
 
 
@@ -66,7 +71,10 @@ def configure_logging(debug: bool = False) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
     handler._retrivex = True  # type: ignore[attr-defined]
+    handler.addFilter(_SCRUB)
     root.addHandler(handler)
+    # uvicorn logs escaped exceptions through its own handlers (adding twice is a no-op).
+    logging.getLogger("uvicorn.error").addFilter(_SCRUB)
     root.setLevel(logging.DEBUG if debug else logging.INFO)
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     logging.getLogger("uvicorn.access").disabled = True

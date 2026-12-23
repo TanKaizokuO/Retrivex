@@ -18,6 +18,7 @@ def create_engine(settings: Settings) -> AsyncEngine:
     return create_async_engine(
         settings.database_url,
         echo=False,
+        hide_parameters=True,  # bound values stay out of error text (see `safe_errors`)
         pool_pre_ping=True,
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,

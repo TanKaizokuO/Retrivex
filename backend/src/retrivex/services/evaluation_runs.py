@@ -45,6 +45,7 @@ from retrivex.providers.errors import ProviderError
 from retrivex.providers.llm.base import get_llm
 from retrivex.rerank.base import RerankerError
 from retrivex.retrieval.base import RetrievalError
+from retrivex.safe_errors import describe_database_error, is_database_error
 from retrivex.schemas.evaluate import ContextChunk, EvaluateItem
 from retrivex.schemas.evaluations import BenchmarkCreate, EvaluationConfig, EvaluationCreate
 from retrivex.schemas.pipeline_test import PipelineConfig
@@ -72,6 +73,8 @@ def default_sweep() -> SweepSpec:
 
 
 def _describe(exc: BaseException) -> str:
+    if is_database_error(exc):
+        return describe_database_error(exc)
     message = getattr(exc, "message", None) or str(exc)
     return f"{type(exc).__name__}: {message}"[:MAX_ERROR_CHARS]
 
