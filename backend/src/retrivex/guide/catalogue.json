@@ -1,0 +1,1955 @@
+{
+  "entries": [
+    {
+      "id": "fixed",
+      "name": "Fixed-Size",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Cuts text into windows of a set number of characters.",
+      "guidance": "Start here only to get a baseline: it ignores sentences, sections and layout.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "baseline",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "You need a predictable chunk length",
+        "The text has no structure to follow"
+      ],
+      "avoid_when": [
+        "Sentences or rows must stay whole",
+        "Documents hold tables or code"
+      ],
+      "best_for": [
+        "Baselines",
+        "Logs and unstructured dumps"
+      ],
+      "tradeoffs": "Cheapest and fully predictable, but it cuts words and sentences in half.",
+      "pairs_with": [
+        "hybrid",
+        "cross_encoder"
+      ],
+      "pro_tip": "Keep an overlap of about 10% so that a cut sentence survives in one of the two chunks.",
+      "example_config": {
+        "method": "fixed",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "decision_factors": [
+        "Need for uniform size",
+        "Amount of structure in the text"
+      ]
+    },
+    {
+      "id": "recursive",
+      "name": "Recursive Character",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Splits on paragraphs, then lines, sentences and words until each chunk fits.",
+      "guidance": "The default choice for mixed or unknown content.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Content type is mixed or unknown",
+        "Paragraphs carry one idea each"
+      ],
+      "avoid_when": [
+        "Code must be split along definitions",
+        "Headings are the main unit of meaning"
+      ],
+      "best_for": [
+        "General prose",
+        "Mixed document collections"
+      ],
+      "tradeoffs": "Respects natural breaks at no cost, but does not understand headings or meaning.",
+      "pairs_with": [
+        "hybrid",
+        "cross_encoder"
+      ],
+      "pro_tip": "Raise chunk_size to about 800 when tables are common, so that rows stay together.",
+      "example_config": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "decision_factors": [
+        "Content type",
+        "Average paragraph length"
+      ]
+    },
+    {
+      "id": "semantic",
+      "name": "Semantic",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Splits where the embedding similarity between neighbouring sentences drops.",
+      "guidance": "Use it for long, dense prose where topics shift without headings.",
+      "complexity": "moderate",
+      "latency": "moderate",
+      "cost": "low",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Sentences are long and dense",
+        "Topics change inside long sections"
+      ],
+      "avoid_when": [
+        "Text is short or already well structured",
+        "Indexing must be as cheap as possible"
+      ],
+      "best_for": [
+        "Legal and medical prose",
+        "Reports without headings"
+      ],
+      "tradeoffs": "Chunks follow topics, but every sentence window has to be embedded at indexing time. In our small benchmark it was no better than recursive at the same size.",
+      "pairs_with": [
+        "hybrid",
+        "cross_encoder"
+      ],
+      "pro_tip": "A higher threshold_percentile makes fewer, larger chunks.",
+      "example_config": {
+        "method": "semantic",
+        "chunk_size": 512,
+        "threshold_percentile": 90,
+        "min_chunk_size": 100
+      },
+      "decision_factors": [
+        "Sentence length",
+        "Indexing budget",
+        "Embedding model quality"
+      ]
+    },
+    {
+      "id": "sentence_window",
+      "name": "Sentence Window",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Makes small windows of consecutive sentences that overlap.",
+      "guidance": "Small windows match precise questions; widen the context at retrieval time.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Answers are one or two sentences",
+        "Content is questions and short answers"
+      ],
+      "avoid_when": [
+        "Answers need a whole section",
+        "Text is mostly tables or code"
+      ],
+      "best_for": [
+        "FAQs",
+        "Short-text knowledge bases"
+      ],
+      "tradeoffs": "Precise matches, but more chunks to embed and less context per chunk.",
+      "pairs_with": [
+        "sentence_window_retrieval",
+        "parent_document",
+        "cross_encoder"
+      ],
+      "pro_tip": "Pair with the sentence_window_retrieval retriever to return the surrounding sentences.",
+      "example_config": {
+        "method": "sentence_window",
+        "window_size": 3,
+        "window_overlap": 1
+      },
+      "decision_factors": [
+        "Question density",
+        "Answer length"
+      ]
+    },
+    {
+      "id": "paragraph",
+      "name": "Paragraph",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Packs whole blank-line separated paragraphs up to the chunk size.",
+      "guidance": "A good fit when authors already group one idea per paragraph.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Support or question and answer content",
+        "Paragraphs are short and self-contained"
+      ],
+      "avoid_when": [
+        "Text has no blank lines",
+        "Large tables dominate the page"
+      ],
+      "best_for": [
+        "Help centres",
+        "Articles and policies"
+      ],
+      "tradeoffs": "Keeps ideas whole, but chunk sizes vary with the author's style.",
+      "pairs_with": [
+        "hybrid",
+        "cross_encoder"
+      ],
+      "pro_tip": "Check the preview for very long paragraphs, which are sub-split.",
+      "example_config": {
+        "method": "paragraph",
+        "chunk_size": 400,
+        "overlap": 50
+      },
+      "decision_factors": [
+        "Paragraph length",
+        "Content type"
+      ]
+    },
+    {
+      "id": "code_aware",
+      "name": "Code-Aware",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Keeps fenced code and top-level definitions together and splits prose by paragraph.",
+      "guidance": "Choose it when code is a large share of the content.",
+      "complexity": "moderate",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "More than about a third of the lines are code",
+        "Readers ask about functions or classes"
+      ],
+      "avoid_when": [
+        "The corpus is plain prose"
+      ],
+      "best_for": [
+        "Repositories",
+        "Technical documentation with examples"
+      ],
+      "tradeoffs": "Definitions stay whole, but chunk sizes are uneven.",
+      "pairs_with": [
+        "hybrid",
+        "keyword",
+        "cross_encoder"
+      ],
+      "pro_tip": "Use hybrid retrieval so that exact identifiers still match.",
+      "example_config": {
+        "method": "code_aware",
+        "chunk_size": 400,
+        "overlap": 0
+      },
+      "decision_factors": [
+        "Share of code lines",
+        "Need for exact identifiers"
+      ]
+    },
+    {
+      "id": "heading_based",
+      "name": "Heading-Based",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Makes one chunk per heading section and sub-splits long sections.",
+      "guidance": "Use it when headings mark real topic boundaries.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Documents have clear, nested headings",
+        "Sections hold several sentences"
+      ],
+      "avoid_when": [
+        "Headings are missing or decorative",
+        "Sections are one line long"
+      ],
+      "best_for": [
+        "Manuals",
+        "Academic papers",
+        "Policies with numbered sections"
+      ],
+      "tradeoffs": "Chunks match how the author organised the text, but depend on headings being detected.",
+      "pairs_with": [
+        "metadata_filter",
+        "parent_document",
+        "diversity"
+      ],
+      "pro_tip": "Sections with large tables are safer with a bigger chunk_size.",
+      "example_config": {
+        "method": "heading_based",
+        "chunk_size": 600,
+        "overlap": 75
+      },
+      "decision_factors": [
+        "Heading depth and density",
+        "Section length"
+      ]
+    },
+    {
+      "id": "contextual",
+      "name": "Contextual",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Adds a generated context preamble to each chunk before it is embedded and indexed.",
+      "guidance": "Anthropic-style contextual retrieval. Without a model a deterministic context is built from the title and headings, which is free but weaker.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "moderate",
+      "accuracy_tier": "state-of-art",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Chunks lose meaning out of their document",
+        "Accuracy matters more than indexing cost"
+      ],
+      "avoid_when": [
+        "Chunks are already self-contained",
+        "Documents change very often"
+      ],
+      "best_for": [
+        "Financial filings",
+        "Contracts with cross references"
+      ],
+      "tradeoffs": "Published results show better recall on ambiguous chunks; our own A/B was too small to confirm it. One model call per chunk when indexing.",
+      "pairs_with": [
+        "hybrid",
+        "cross_encoder"
+      ],
+      "pro_tip": "Unchanged documents are skipped on a re-run; a new chunk size or `force` pays for every context again.",
+      "example_config": {
+        "method": "contextual",
+        "chunk_size": 512,
+        "overlap": 50,
+        "base_method": "recursive"
+      },
+      "decision_factors": [
+        "Indexing budget",
+        "Cross references",
+        "Corpus size"
+      ]
+    },
+    {
+      "id": "hybrid",
+      "name": "Hybrid",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Weighted sum of dense vector scores and keyword scores.",
+      "guidance": "The safe default: it covers both meaning and exact terms.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Queries mix natural language with names or numbers",
+        "You want one robust default"
+      ],
+      "avoid_when": [
+        "The corpus cannot be indexed with embeddings"
+      ],
+      "best_for": [
+        "General question answering",
+        "Documents with identifiers or tables"
+      ],
+      "tradeoffs": "Robust across query styles, with one weight (alpha) to tune.",
+      "pairs_with": [
+        "recursive",
+        "cross_encoder"
+      ],
+      "pro_tip": "Lower alpha towards 0.5 when exact terms and table values matter.",
+      "example_config": {
+        "method": "hybrid",
+        "top_k": 5,
+        "alpha": 0.7
+      },
+      "decision_factors": [
+        "Exact-term needs",
+        "Query style"
+      ]
+    },
+    {
+      "id": "multi_query",
+      "name": "Multi-Query",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Retrieves for several model-written rewrites of the question and fuses the results.",
+      "guidance": "Helps when one phrasing of a question misses relevant passages.",
+      "complexity": "moderate",
+      "latency": "slow",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Questions are analytical or vague",
+        "Recall matters more than latency"
+      ],
+      "avoid_when": [
+        "Latency is tight",
+        "Queries are exact look-ups"
+      ],
+      "best_for": [
+        "Research questions",
+        "Users unfamiliar with the corpus vocabulary"
+      ],
+      "tradeoffs": "Higher recall, at a model call and several searches per question.",
+      "pairs_with": [
+        "cross_encoder",
+        "rrf"
+      ],
+      "pro_tip": "Three variants usually give most of the gain.",
+      "example_config": {
+        "method": "multi_query",
+        "top_k": 5,
+        "variants": 3
+      },
+      "decision_factors": [
+        "Latency budget",
+        "Query ambiguity"
+      ]
+    },
+    {
+      "id": "hyde",
+      "name": "HyDE",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Searches with a hypothetical answer written by the model.",
+      "guidance": "The imagined answer often sits closer to the documents than the short question does.",
+      "complexity": "moderate",
+      "latency": "slow",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Documents are written in a formal register",
+        "Questions are short and documents long"
+      ],
+      "avoid_when": [
+        "The model knows little about the domain",
+        "Latency is tight"
+      ],
+      "best_for": [
+        "Academic search",
+        "Technical literature"
+      ],
+      "tradeoffs": "Bridges the gap between question and document wording, but a wrong guess misleads search.",
+      "pairs_with": [
+        "dense",
+        "cross_encoder"
+      ],
+      "pro_tip": "The keyword leg keeps your original question, so exact terms still count.",
+      "example_config": {
+        "method": "hyde",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Register of the documents",
+        "Latency budget"
+      ]
+    },
+    {
+      "id": "parent_document",
+      "name": "Parent Document",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Matches small chunks and returns the surrounding window of neighbouring chunks.",
+      "guidance": "Small-to-big: search precisely, then give the generator more context.",
+      "complexity": "moderate",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Answers need more context than a small chunk holds",
+        "Chunks are small"
+      ],
+      "avoid_when": [
+        "Chunks are already large",
+        "The context window is tight"
+      ],
+      "best_for": [
+        "Manuals",
+        "Long structured documents"
+      ],
+      "tradeoffs": "More context per hit, at the price of longer prompts.",
+      "pairs_with": [
+        "sentence_window",
+        "heading_based",
+        "lost_in_middle"
+      ],
+      "pro_tip": "Index small chunks and let parent_size decide how much the generator sees.",
+      "example_config": {
+        "method": "parent_document",
+        "top_k": 5,
+        "parent_size": 2000
+      },
+      "decision_factors": [
+        "Chunk size",
+        "Prompt budget"
+      ]
+    },
+    {
+      "id": "mmr",
+      "name": "MMR",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Picks chunks that are relevant to the question but different from each other.",
+      "guidance": "Use it when the top results repeat one another.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "The corpus has many near-duplicates",
+        "Answers need several angles"
+      ],
+      "avoid_when": [
+        "One precise passage answers the question"
+      ],
+      "best_for": [
+        "Summaries",
+        "Repetitive corpora"
+      ],
+      "tradeoffs": "Less repetition, but a strongly relevant near-duplicate can be dropped.",
+      "pairs_with": [
+        "recursive",
+        "cross_encoder"
+      ],
+      "pro_tip": "An mmr_lambda near 1 favours relevance, near 0 favours variety.",
+      "example_config": {
+        "method": "mmr",
+        "top_k": 5,
+        "mmr_lambda": 0.5,
+        "fetch_k": 20
+      },
+      "decision_factors": [
+        "Redundancy in the corpus",
+        "Need for coverage"
+      ]
+    },
+    {
+      "id": "query_expansion",
+      "name": "Query Expansion",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Adds related terms to the question before searching.",
+      "guidance": "A light alternative to multi-query: one model call and one search.",
+      "complexity": "simple",
+      "latency": "moderate",
+      "cost": "low",
+      "accuracy_tier": "good",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Users use different words from the documents",
+        "Queries are very short"
+      ],
+      "avoid_when": [
+        "Queries are already detailed",
+        "No language model is configured"
+      ],
+      "best_for": [
+        "Short keyword-style questions"
+      ],
+      "tradeoffs": "Catches synonyms, but added terms can drift off topic.",
+      "pairs_with": [
+        "hybrid",
+        "cross_encoder"
+      ],
+      "pro_tip": "Compare against plain hybrid on your own questions before keeping it.",
+      "example_config": {
+        "method": "query_expansion",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Query length",
+        "Vocabulary mismatch"
+      ]
+    },
+    {
+      "id": "sentence_window",
+      "name": "Sentence Window Retrieval",
+      "category": "retrieval",
+      "aliases": [
+        "sentence_window_retrieval"
+      ],
+      "summary": "Finds the best sentence in each hit and returns it with the sentences around it.",
+      "guidance": "A retriever, separate from the sentence window chunker, that works on any chunking.",
+      "complexity": "moderate",
+      "latency": "moderate",
+      "cost": "low",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Answers are single facts inside long chunks",
+        "Prompts should stay short"
+      ],
+      "avoid_when": [
+        "Answers span a whole section",
+        "Text is mostly tables or code"
+      ],
+      "best_for": [
+        "Fact look-up",
+        "FAQs"
+      ],
+      "tradeoffs": "Tight context, at the cost of embedding the sentences of every hit.",
+      "pairs_with": [
+        "sentence_window",
+        "cross_encoder"
+      ],
+      "pro_tip": "Widen window when answers come back cut off.",
+      "example_config": {
+        "method": "sentence_window",
+        "top_k": 5,
+        "window": 2
+      },
+      "decision_factors": [
+        "Answer length",
+        "Prompt budget"
+      ]
+    },
+    {
+      "id": "contextual_compression",
+      "name": "Contextual Compression",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Trims each retrieved chunk to the parts that matter for the question.",
+      "guidance": "Useful when chunks are long and only a few lines are relevant.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Prompt space is scarce",
+        "Chunks are long and noisy"
+      ],
+      "avoid_when": [
+        "Latency is tight",
+        "Exact quotes must be kept whole"
+      ],
+      "best_for": [
+        "Long reports"
+      ],
+      "tradeoffs": "Shorter prompts, at a model call per hit and a risk of cutting the answer.",
+      "pairs_with": [
+        "parent_document",
+        "cross_encoder"
+      ],
+      "pro_tip": "Keep the original chunk for citations.",
+      "example_config": {
+        "method": "contextual_compression",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Prompt budget",
+        "Latency budget"
+      ]
+    },
+    {
+      "id": "self_query",
+      "name": "Self-Query",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Lets the model turn the question into a search text plus metadata filters.",
+      "guidance": "Fits questions that name a date, type or author that exists as metadata.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Documents carry reliable metadata",
+        "Questions mention dates, types or sources"
+      ],
+      "avoid_when": [
+        "Metadata is missing or inconsistent"
+      ],
+      "best_for": [
+        "Catalogues",
+        "Dated records"
+      ],
+      "tradeoffs": "Precise filtering, but a wrong filter hides the right answer.",
+      "pairs_with": [
+        "metadata_filter",
+        "hybrid"
+      ],
+      "pro_tip": "Until it is built, pass filters yourself to metadata_filter.",
+      "example_config": {
+        "method": "self_query",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Metadata quality",
+        "Question style"
+      ]
+    },
+    {
+      "id": "metadata_filter",
+      "name": "Metadata Filter",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Hybrid retrieval with metadata filters applied before ranking.",
+      "guidance": "Narrow the search to the right documents first, then rank.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Documents have types, dates or other fields",
+        "The corpus is large"
+      ],
+      "avoid_when": [
+        "There is nothing reliable to filter on"
+      ],
+      "best_for": [
+        "Multi-tenant collections",
+        "Versioned documentation"
+      ],
+      "tradeoffs": "Fast and precise when filters are right; with no filters it behaves as hybrid.",
+      "pairs_with": [
+        "heading_based",
+        "cross_encoder"
+      ],
+      "pro_tip": "Filter on document fields you control rather than guessed tags.",
+      "example_config": {
+        "method": "metadata_filter",
+        "top_k": 5,
+        "filters": {
+          "file_type": "pdf"
+        }
+      },
+      "decision_factors": [
+        "Metadata availability",
+        "Corpus size"
+      ]
+    },
+    {
+      "id": "time_weighted",
+      "name": "Time-Weighted",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Boosts newer chunks over older ones.",
+      "guidance": "Use it when the latest version of a fact should win.",
+      "complexity": "moderate",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Facts change over time",
+        "News or release notes"
+      ],
+      "avoid_when": [
+        "Old documents are as valid as new ones"
+      ],
+      "best_for": [
+        "Changelogs",
+        "News archives"
+      ],
+      "tradeoffs": "Fresh results rise, but a better old passage can be pushed down.",
+      "pairs_with": [
+        "hybrid",
+        "cross_encoder"
+      ],
+      "pro_tip": "Until it is built, a date_after filter gives a hard cut-off.",
+      "example_config": {
+        "method": "time_weighted",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "How fast facts go stale"
+      ]
+    },
+    {
+      "id": "ensemble",
+      "name": "Ensemble",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Runs several retrievers and merges their ranks with reciprocal rank fusion.",
+      "guidance": "Use it when no single retriever wins across your questions.",
+      "complexity": "moderate",
+      "latency": "moderate",
+      "cost": "free",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Query styles vary a lot",
+        "Score scales differ between retrievers"
+      ],
+      "avoid_when": [
+        "Latency is tight",
+        "One retriever already does well"
+      ],
+      "best_for": [
+        "Mixed audiences",
+        "Broad corpora"
+      ],
+      "tradeoffs": "Stable ranking without score tuning, at the sum of the child search times.",
+      "pairs_with": [
+        "hybrid",
+        "keyword",
+        "cross_encoder"
+      ],
+      "pro_tip": "Fusion uses ranks only, so children need no score calibration.",
+      "example_config": {
+        "method": "ensemble",
+        "top_k": 5,
+        "children": [
+          "semantic",
+          "keyword"
+        ],
+        "rrf_k": 60
+      },
+      "decision_factors": [
+        "Query variety",
+        "Latency budget"
+      ]
+    },
+    {
+      "id": "sub_query",
+      "name": "Sub-Query",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Splits a complex question into simpler ones and retrieves for each.",
+      "guidance": "Suits comparisons and multi-hop questions.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Questions compare two things",
+        "An answer needs facts from several places"
+      ],
+      "avoid_when": [
+        "Questions are single facts",
+        "Latency is tight"
+      ],
+      "best_for": [
+        "Analyst questions",
+        "Comparisons"
+      ],
+      "tradeoffs": "Better coverage of compound questions, at several model and search calls.",
+      "pairs_with": [
+        "multi_query",
+        "cross_encoder"
+      ],
+      "pro_tip": "Until it is built, multi_query is the nearest working choice.",
+      "example_config": {
+        "method": "sub_query",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Question complexity",
+        "Latency budget"
+      ]
+    },
+    {
+      "id": "step_back",
+      "name": "Step-Back",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Also retrieves for a more general form of the question.",
+      "guidance": "Brings in background that a very specific question would miss.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "moderate",
+      "accuracy_tier": "good",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Questions are narrow and need background"
+      ],
+      "avoid_when": [
+        "General passages would crowd out the specific answer"
+      ],
+      "best_for": [
+        "Scientific and legal reasoning"
+      ],
+      "tradeoffs": "Adds background context, along with some less relevant passages.",
+      "pairs_with": [
+        "hybrid",
+        "cross_encoder"
+      ],
+      "pro_tip": "Rerank afterwards so that background does not displace the direct answer.",
+      "example_config": {
+        "method": "step_back",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Need for background",
+        "Latency budget"
+      ]
+    },
+    {
+      "id": "adaptive",
+      "name": "Adaptive",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Routes each question to a strategy according to its complexity.",
+      "guidance": "Spends effort only on the questions that need it.",
+      "complexity": "advanced",
+      "latency": "moderate",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Simple and hard questions arrive together",
+        "Conversational use"
+      ],
+      "avoid_when": [
+        "Behaviour must be identical for every question"
+      ],
+      "best_for": [
+        "Assistants",
+        "Support chat"
+      ],
+      "tradeoffs": "Saves cost on easy questions, but routing mistakes are harder to debug.",
+      "pairs_with": [
+        "hybrid",
+        "multi_query"
+      ],
+      "pro_tip": "Log which route each question took.",
+      "example_config": {
+        "method": "adaptive",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Spread of question difficulty",
+        "Budget"
+      ]
+    },
+    {
+      "id": "corrective",
+      "name": "Corrective (CRAG)",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Grades the retrieved passages and searches again when they are weak.",
+      "guidance": "For answers where a bad context is worse than a slow one.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "high",
+      "accuracy_tier": "state-of-art",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Wrong answers are costly",
+        "Budget allows extra model calls"
+      ],
+      "avoid_when": [
+        "Latency or cost is tight"
+      ],
+      "best_for": [
+        "High-stakes question answering"
+      ],
+      "tradeoffs": "Catches poor retrieval, at the highest per-question cost.",
+      "pairs_with": [
+        "hybrid",
+        "llm_pointwise"
+      ],
+      "pro_tip": "Set a retry limit so that an unanswerable question stops.",
+      "example_config": {
+        "method": "corrective",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Cost of a wrong answer",
+        "Budget"
+      ]
+    },
+    {
+      "id": "document_summary",
+      "name": "Document Summary",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Finds the right documents by their summaries, then searches their chunks.",
+      "guidance": "A two-level search for large collections.",
+      "complexity": "advanced",
+      "latency": "moderate",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "The corpus has many documents on different subjects"
+      ],
+      "avoid_when": [
+        "There are only a few documents"
+      ],
+      "best_for": [
+        "Large libraries",
+        "Report archives"
+      ],
+      "tradeoffs": "Less noise in large corpora, but summaries must be built and kept current.",
+      "pairs_with": [
+        "contextual",
+        "hybrid"
+      ],
+      "pro_tip": "Until it is built, filter by document with metadata_filter.",
+      "example_config": {
+        "method": "document_summary",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Number of documents",
+        "Corpus size"
+      ]
+    },
+    {
+      "id": "keyword",
+      "name": "Keyword",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Ranks chunks by full-text match of the words in the question.",
+      "guidance": "No embeddings needed; it is strong on exact names, codes and table values.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Users search for exact terms or identifiers",
+        "You need a free baseline"
+      ],
+      "avoid_when": [
+        "Questions are paraphrased",
+        "Synonyms matter"
+      ],
+      "best_for": [
+        "Error codes",
+        "Part numbers",
+        "Tables of values"
+      ],
+      "tradeoffs": "Fast and transparent, but blind to meaning.",
+      "pairs_with": [
+        "fixed",
+        "cross_encoder"
+      ],
+      "pro_tip": "Compare it with dense search to see how much meaning matters in your corpus.",
+      "example_config": {
+        "method": "keyword",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Exact-term needs",
+        "Embedding availability"
+      ]
+    },
+    {
+      "id": "cross_encoder",
+      "name": "Cross-Encoder",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "Scores each question and passage pair with a local ms-marco-MiniLM model.",
+      "guidance": "The usual accuracy upgrade over first-stage search. Needs the local extra, runs on CPU.",
+      "complexity": "moderate",
+      "latency": "moderate",
+      "cost": "free",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Accuracy matters and a few hundred milliseconds are fine",
+        "Data must stay local"
+      ],
+      "avoid_when": [
+        "The local extra cannot be installed",
+        "Hundreds of candidates per question"
+      ],
+      "best_for": [
+        "General reranking"
+      ],
+      "tradeoffs": "Much better ordering, at one model pass per candidate.",
+      "pairs_with": [
+        "hybrid",
+        "recursive",
+        "cascade"
+      ],
+      "pro_tip": "Retrieve about 20 candidates and keep 5.",
+      "example_config": {
+        "method": "cross_encoder",
+        "parameters": {},
+        "top_k": 5,
+        "model": "cross-encoder/ms-marco-MiniLM-L-6-v2"
+      },
+      "decision_factors": [
+        "Latency budget",
+        "Number of candidates",
+        "Local compute"
+      ]
+    },
+    {
+      "id": "cohere",
+      "name": "Cohere Rerank",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "Sends the candidates to the hosted Cohere rerank API.",
+      "guidance": "A hosted alternative to running a cross-encoder yourself.",
+      "complexity": "simple",
+      "latency": "moderate",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "You want a managed multilingual reranker"
+      ],
+      "avoid_when": [
+        "Documents may not leave your infrastructure"
+      ],
+      "best_for": [
+        "Multilingual corpora"
+      ],
+      "tradeoffs": "No local compute, but a per-request price and data leaves your system.",
+      "pairs_with": [
+        "hybrid"
+      ],
+      "pro_tip": "Model names change; treat the one in the example as an example.",
+      "example_config": {
+        "method": "cohere",
+        "parameters": {},
+        "top_k": 5,
+        "model": "rerank-english-v3.0"
+      },
+      "decision_factors": [
+        "Data policy",
+        "Budget"
+      ]
+    },
+    {
+      "id": "bm25",
+      "name": "BM25 Rerank",
+      "category": "reranking",
+      "aliases": [
+        "bm25_rerank"
+      ],
+      "summary": "Reorders the candidates by lexical BM25 score.",
+      "guidance": "Useful with the offline hash embedder. With a neural embedder it lowered ranking quality in our small benchmark, so skip it.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "baseline",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "The offline hash embedder is in use"
+      ],
+      "avoid_when": [
+        "Questions are paraphrased",
+        "A neural embedding model already ranks the results"
+      ],
+      "best_for": [
+        "First stage of a cascade"
+      ],
+      "tradeoffs": "Instant and offline, but it only counts words.",
+      "pairs_with": [
+        "cascade"
+      ],
+      "pro_tip": "For exact terms use hybrid retrieval instead of a lexical rerank.",
+      "example_config": {
+        "method": "bm25",
+        "parameters": {
+          "k1": 1.5,
+          "b": 0.75
+        },
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Exact-term needs",
+        "Latency budget"
+      ]
+    },
+    {
+      "id": "rrf",
+      "name": "Reciprocal Rank Fusion",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "Scores each item by its position, ignoring the raw scores.",
+      "guidance": "It scores one list by position, so in a pipeline it leaves the order as it was. To fuse rankings use the ensemble retriever; multi-query and ensemble already fuse by themselves.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "baseline",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Scores must be replaced by rank-based ones"
+      ],
+      "avoid_when": [
+        "You want relevance to be judged again"
+      ],
+      "best_for": [
+        "Inspecting rank-only scores"
+      ],
+      "tradeoffs": "No tuning and no model, but it does not reorder a single list and merges nothing here.",
+      "pairs_with": [
+        "ensemble",
+        "multi_query"
+      ],
+      "pro_tip": "The constant k defaults to 60.",
+      "example_config": {
+        "method": "rrf",
+        "parameters": {
+          "k": 60
+        },
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Whether rank-only scores are needed"
+      ]
+    },
+    {
+      "id": "llm_pointwise",
+      "name": "LLM Pointwise",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "Asks the language model to grade each passage from 0 to 10.",
+      "guidance": "Flexible judgement, including domain rules that a small model misses.",
+      "complexity": "moderate",
+      "latency": "slow",
+      "cost": "high",
+      "accuracy_tier": "excellent",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Relevance needs reasoning",
+        "Budget allows a call per passage"
+      ],
+      "avoid_when": [
+        "Latency or cost is tight"
+      ],
+      "best_for": [
+        "Low-volume, high-value questions"
+      ],
+      "tradeoffs": "Strong judgement, at one model call per candidate.",
+      "pairs_with": [
+        "cascade",
+        "corrective"
+      ],
+      "pro_tip": "Put it last in a cascade so that it grades only a short list.",
+      "example_config": {
+        "method": "llm_pointwise",
+        "parameters": {
+          "concurrency": 5
+        },
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Budget",
+        "Latency budget"
+      ]
+    },
+    {
+      "id": "lost_in_middle",
+      "name": "Lost-in-the-Middle",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "Reorders passages so that the strongest sit at the start and end of the context.",
+      "guidance": "A reordering step, not a scorer: it changes what the generator notices.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Long contexts are sent to the generator"
+      ],
+      "avoid_when": [
+        "Only one or two passages are used",
+        "The order shown to users must follow relevance"
+      ],
+      "best_for": [
+        "Final step before generation"
+      ],
+      "tradeoffs": "Free, but it does not improve which passages are chosen.",
+      "pairs_with": [
+        "parent_document",
+        "cross_encoder"
+      ],
+      "pro_tip": "Set pre_reranker to cross_encoder to score first and reorder afterwards.",
+      "example_config": {
+        "method": "lost_in_middle",
+        "parameters": {},
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Context length"
+      ]
+    },
+    {
+      "id": "diversity",
+      "name": "Diversity (MMR)",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "Reorders candidates to balance relevance with variety using embeddings.",
+      "guidance": "Use it when the reranked list repeats the same point.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "low",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Documents have many similar sections"
+      ],
+      "avoid_when": [
+        "The single best passage is all that is needed"
+      ],
+      "best_for": [
+        "Broad questions",
+        "Repetitive corpora"
+      ],
+      "tradeoffs": "Wider coverage, at some loss of pure relevance.",
+      "pairs_with": [
+        "heading_based",
+        "cross_encoder"
+      ],
+      "pro_tip": "lambda_param near 1 keeps relevance order.",
+      "example_config": {
+        "method": "diversity",
+        "parameters": {
+          "lambda_param": 0.7
+        },
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Redundancy",
+        "Need for coverage"
+      ]
+    },
+    {
+      "id": "llm_listwise",
+      "name": "LLM Listwise",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "The language model orders windows of passages, in the style of RankGPT.",
+      "guidance": "It compares passages with each other instead of grading them one by one.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "high",
+      "accuracy_tier": "state-of-art",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "Ranking quality matters most",
+        "Budget allows model calls"
+      ],
+      "avoid_when": [
+        "Latency or cost is tight",
+        "Very long candidate lists"
+      ],
+      "best_for": [
+        "Expert search"
+      ],
+      "tradeoffs": "Excellent ordering, but slow, and scores are only positions.",
+      "pairs_with": [
+        "hybrid",
+        "cascade"
+      ],
+      "pro_tip": "Keep step_size at half of window_size so that windows overlap.",
+      "example_config": {
+        "method": "llm_listwise",
+        "parameters": {
+          "window_size": 10,
+          "step_size": 5
+        },
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Budget",
+        "Candidate count"
+      ]
+    },
+    {
+      "id": "llm_pairwise",
+      "name": "LLM Pairwise",
+      "category": "reranking",
+      "aliases": [
+        "pairwise_llm"
+      ],
+      "summary": "Asks the model to compare passages two at a time.",
+      "guidance": "The most thorough and most expensive form of model reranking.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "high",
+      "accuracy_tier": "state-of-art",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "A very short list must be ordered carefully"
+      ],
+      "avoid_when": [
+        "The list is long",
+        "Latency or cost matters"
+      ],
+      "best_for": [
+        "Offline evaluation"
+      ],
+      "tradeoffs": "Fine-grained comparisons, at a call count that grows fast with the list.",
+      "pairs_with": [
+        "cascade"
+      ],
+      "pro_tip": "Until it is built, use llm_listwise.",
+      "example_config": {
+        "method": "llm_pairwise",
+        "parameters": {},
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Candidate count",
+        "Budget"
+      ]
+    },
+    {
+      "id": "flashrank",
+      "name": "FlashRank",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "A lightweight fast reranker; in this build it runs the BM25 scorer.",
+      "guidance": "The FlashRank neural model is not installed, so results match BM25 and are labelled so.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "baseline",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "The offline hash embedder is in use"
+      ],
+      "avoid_when": [
+        "You need neural accuracy",
+        "A neural embedding model already ranks the results"
+      ],
+      "best_for": [
+        "Low-latency applications"
+      ],
+      "tradeoffs": "Very fast, but here it is lexical only.",
+      "pairs_with": [
+        "cascade"
+      ],
+      "pro_tip": "Check the implementation field of the response to see what ran.",
+      "example_config": {
+        "method": "flashrank",
+        "parameters": {},
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Latency budget"
+      ]
+    },
+    {
+      "id": "bge",
+      "name": "BGE Reranker",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "A cross-encoder using BAAI/bge-reranker-base.",
+      "guidance": "A stronger, heavier local model than MiniLM. Needs the local extra.",
+      "complexity": "moderate",
+      "latency": "moderate",
+      "cost": "free",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "You want better local accuracy and can afford the time"
+      ],
+      "avoid_when": [
+        "Memory or latency is limited"
+      ],
+      "best_for": [
+        "Multilingual and technical text"
+      ],
+      "tradeoffs": "Higher quality than MiniLM, at a larger download and slower scoring.",
+      "pairs_with": [
+        "hybrid",
+        "cascade"
+      ],
+      "pro_tip": "A GPU speeds it up but is not required.",
+      "example_config": {
+        "method": "bge",
+        "parameters": {},
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Local compute",
+        "Accuracy need"
+      ]
+    },
+    {
+      "id": "contextual",
+      "name": "Contextual Rerank",
+      "category": "reranking",
+      "aliases": [
+        "contextual_rerank"
+      ],
+      "summary": "Prefixes source and section metadata to each passage before a base reranker.",
+      "guidance": "Helps the base reranker tell similar passages from different documents apart.",
+      "complexity": "moderate",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Passages lack the name of their source",
+        "Metadata is reliable"
+      ],
+      "avoid_when": [
+        "There is no useful metadata"
+      ],
+      "best_for": [
+        "Versioned or multi-product documentation"
+      ],
+      "tradeoffs": "Cheap extra signal, limited by the quality of the base reranker. The default base is BM25: with a neural embedder it lowered ranking quality in our small benchmark.",
+      "pairs_with": [
+        "metadata_filter",
+        "heading_based"
+      ],
+      "pro_tip": "Set base to cross_encoder for a neural score with context.",
+      "example_config": {
+        "method": "contextual",
+        "parameters": {
+          "base": {
+            "method": "cross_encoder"
+          }
+        },
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Metadata quality",
+        "Document similarity"
+      ]
+    },
+    {
+      "id": "cascade",
+      "name": "Cascade",
+      "category": "reranking",
+      "aliases": [],
+      "summary": "Chains rerankers so that cheap stages shrink the list before expensive ones.",
+      "guidance": "The default stages are BM25 then an LLM grade; local stages avoid model cost.",
+      "complexity": "advanced",
+      "latency": "moderate",
+      "cost": "moderate",
+      "accuracy_tier": "state-of-art",
+      "requires_llm": true,
+      "requires_gpu": false,
+      "use_when": [
+        "There are many candidates",
+        "A large corpus needs both speed and accuracy"
+      ],
+      "avoid_when": [
+        "The candidate list is already short"
+      ],
+      "best_for": [
+        "Large collections"
+      ],
+      "tradeoffs": "Good accuracy for the compute spent, with more settings to tune.",
+      "pairs_with": [
+        "flashrank",
+        "cross_encoder",
+        "hybrid"
+      ],
+      "pro_tip": "Read the per-stage report: a stage that cannot run is skipped and says so.",
+      "example_config": {
+        "method": "cascade",
+        "parameters": {
+          "stages": [
+            {
+              "method": "flashrank",
+              "keep": 20
+            },
+            {
+              "method": "cross_encoder",
+              "keep": 5
+            }
+          ]
+        },
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Candidate count",
+        "Latency budget",
+        "Budget"
+      ]
+    }
+  ],
+  "supplementary": [
+    {
+      "id": "sentence",
+      "name": "Sentence",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Packs whole sentences up to the chunk size.",
+      "guidance": "A middle ground between recursive and sentence window chunking.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Sentences must never be cut"
+      ],
+      "avoid_when": [
+        "Text has no sentence punctuation"
+      ],
+      "best_for": [
+        "Clean prose"
+      ],
+      "tradeoffs": "Never splits a sentence, but ignores paragraphs and headings.",
+      "pairs_with": [
+        "hybrid"
+      ],
+      "pro_tip": "Preview it against recursive on the same file.",
+      "example_config": {
+        "method": "sentence",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "decision_factors": [
+        "Need for whole sentences"
+      ]
+    },
+    {
+      "id": "parent_child",
+      "name": "Parent-Child",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Indexes small chunks and returns the surrounding parent section.",
+      "guidance": "Runs as the parent_document retriever over small chunks.",
+      "complexity": "moderate",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Documents have a section hierarchy"
+      ],
+      "avoid_when": [
+        "Chunks are already large"
+      ],
+      "best_for": [
+        "Manuals"
+      ],
+      "tradeoffs": "Precise matching with wide context, at longer prompts.",
+      "pairs_with": [
+        "parent_document"
+      ],
+      "pro_tip": "Use small chunks and the parent_document retriever together.",
+      "example_config": {
+        "method": "recursive",
+        "chunk_size": 256,
+        "overlap": 30
+      },
+      "decision_factors": [
+        "Heading depth"
+      ]
+    },
+    {
+      "id": "summary_augmented",
+      "name": "Section-Context Augmented",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Adds the document title and heading path to what is embedded for each chunk.",
+      "guidance": "Runs as the contextual chunker; a model-written context is optional.",
+      "complexity": "moderate",
+      "latency": "moderate",
+      "cost": "low",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Chunks lean on their surroundings"
+      ],
+      "avoid_when": [
+        "Chunks are self-contained"
+      ],
+      "best_for": [
+        "Cross-referenced documents"
+      ],
+      "tradeoffs": "Better matching of vague chunks, with slightly longer embeddings.",
+      "pairs_with": [
+        "contextual"
+      ],
+      "pro_tip": "The offline context is free.",
+      "example_config": {
+        "method": "contextual",
+        "chunk_size": 512,
+        "overlap": 50,
+        "base_method": "recursive"
+      },
+      "decision_factors": [
+        "Cross references",
+        "Named entities"
+      ]
+    },
+    {
+      "id": "formula_preserving",
+      "name": "Formula Preserving",
+      "category": "chunking",
+      "aliases": [],
+      "summary": "Would keep each formula inside one chunk.",
+      "guidance": "Planned. No chunker in this build guards formulas.",
+      "complexity": "advanced",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Documents hold many formulas"
+      ],
+      "avoid_when": [
+        "There are no formulas"
+      ],
+      "best_for": [
+        "Mathematics"
+      ],
+      "tradeoffs": "Not available in this release.",
+      "pairs_with": [
+        "heading_based"
+      ],
+      "pro_tip": "Use larger chunks to reduce split formulas for now.",
+      "example_config": {},
+      "decision_factors": [
+        "Formula density"
+      ]
+    },
+    {
+      "id": "semantic",
+      "name": "Semantic (Dense)",
+      "category": "retrieval",
+      "aliases": [
+        "dense"
+      ],
+      "summary": "Ranks chunks by embedding similarity to the question.",
+      "guidance": "The plain dense search that most other retrievers build on.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Questions are paraphrased",
+        "Speed is the priority"
+      ],
+      "avoid_when": [
+        "Exact identifiers or table values matter"
+      ],
+      "best_for": [
+        "General prose"
+      ],
+      "tradeoffs": "Understands meaning, but can miss exact terms.",
+      "pairs_with": [
+        "cross_encoder"
+      ],
+      "pro_tip": "Switch to hybrid when names or codes are missed.",
+      "example_config": {
+        "method": "semantic",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Vocabulary diversity",
+        "Latency budget"
+      ]
+    },
+    {
+      "id": "bm25_boost",
+      "name": "Keyword Boost",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Hybrid retrieval with more weight on the keyword score.",
+      "guidance": "Runs as hybrid with alpha 0.5.",
+      "complexity": "simple",
+      "latency": "fast",
+      "cost": "free",
+      "accuracy_tier": "good",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Formulas, tables or exact terms matter"
+      ],
+      "avoid_when": [
+        "Questions are mostly paraphrases"
+      ],
+      "best_for": [
+        "Technical and financial text"
+      ],
+      "tradeoffs": "Better exact matching, at some loss of meaning-based matching.",
+      "pairs_with": [
+        "hybrid"
+      ],
+      "pro_tip": "Tune alpha on your own golden set.",
+      "example_config": {
+        "method": "hybrid",
+        "top_k": 5,
+        "alpha": 0.5
+      },
+      "decision_factors": [
+        "Table ratio",
+        "Formula ratio"
+      ]
+    },
+    {
+      "id": "graph_rag",
+      "name": "Graph RAG",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Would follow entity and cross-reference links between chunks.",
+      "guidance": "Planned. No graph index is built in this release.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "high",
+      "accuracy_tier": "state-of-art",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Answers depend on linked entities"
+      ],
+      "avoid_when": [
+        "Facts stand alone"
+      ],
+      "best_for": [
+        "Knowledge bases"
+      ],
+      "tradeoffs": "Not available in this release.",
+      "pairs_with": [
+        "hybrid"
+      ],
+      "pro_tip": "Use hybrid retrieval until a graph index exists.",
+      "example_config": {},
+      "decision_factors": [
+        "Cross references",
+        "Named entities"
+      ]
+    },
+    {
+      "id": "multi_hop",
+      "name": "Multi-Hop",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Would chain retrievals through cross references.",
+      "guidance": "Planned. No multi-hop retriever is built in this release.",
+      "complexity": "advanced",
+      "latency": "slow",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Answers span linked passages"
+      ],
+      "avoid_when": [
+        "One passage answers"
+      ],
+      "best_for": [
+        "Contracts"
+      ],
+      "tradeoffs": "Not available in this release.",
+      "pairs_with": [
+        "multi_query"
+      ],
+      "pro_tip": "multi_query widens recall for now.",
+      "example_config": {},
+      "decision_factors": [
+        "Cross references"
+      ]
+    },
+    {
+      "id": "contextual_retrieval",
+      "name": "Contextual Retrieval",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Searches chunks that were indexed with a context preamble.",
+      "guidance": "Runs as contextual chunking followed by ordinary retrieval.",
+      "complexity": "advanced",
+      "latency": "moderate",
+      "cost": "moderate",
+      "accuracy_tier": "state-of-art",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "The corpus is medium or large"
+      ],
+      "avoid_when": [
+        "The corpus is tiny"
+      ],
+      "best_for": [
+        "Ambiguous chunks"
+      ],
+      "tradeoffs": "Published results show better recall; our own A/B was too small to confirm it. Extra indexing work.",
+      "pairs_with": [
+        "contextual",
+        "hybrid"
+      ],
+      "pro_tip": "The offline context is free.",
+      "example_config": {
+        "method": "hybrid",
+        "top_k": 5
+      },
+      "decision_factors": [
+        "Corpus size",
+        "Indexing budget"
+      ]
+    },
+    {
+      "id": "multi_scale_indexing",
+      "name": "Multi-Scale Indexing",
+      "category": "retrieval",
+      "aliases": [],
+      "summary": "Would index several chunk sizes and fuse the results.",
+      "guidance": "Planned. One index per chunk size per project is not built in this release.",
+      "complexity": "advanced",
+      "latency": "moderate",
+      "cost": "moderate",
+      "accuracy_tier": "excellent",
+      "requires_llm": false,
+      "requires_gpu": false,
+      "use_when": [
+        "Question granularity varies"
+      ],
+      "avoid_when": [
+        "Storage is tight"
+      ],
+      "best_for": [
+        "Large corpora"
+      ],
+      "tradeoffs": "Not available in this release.",
+      "pairs_with": [
+        "ensemble"
+      ],
+      "pro_tip": "Compare chunk sizes with a benchmark sweep for now.",
+      "example_config": {},
+      "decision_factors": [
+        "Corpus size",
+        "Storage"
+      ]
+    }
+  ]
+}

@@ -567,3 +567,19 @@ Follow-ups (not changed here):
 - The cap is per account: with registration open, more accounts mean more spend (10 per hour per address). Turn registration off for a public demo.
 - Throttle and minute limit are per API process. A distributed flood can still queue hash requests.
 - Logout does not revoke a copied Bearer token (P02 decision).
+
+## P23 — Strategy guide — DONE
+- Features: F-GDE-01, F-GDE-02, F-GDE-03, F-GDE-04, F-UI-26 (backend half). A public, read-only catalogue of 39 strategies (8 chunking, 18 retrieval, 13 reranking) with search and filters, pairs, comparison of 2 or 3 entries and a decision tree per category.
+- Acceptance: `make check` (1298 backend unit tests, 2 frontend) and `make test-int` (343 passed, none skipped, `test_guide_api.py` included) exit 0 (`logs/p23_check.log`, `logs/p23_int.log`).
+
+Deviations and decisions:
+1. **10 supplementary entries**, so every vocabulary id resolves. They answer by id only: not listed, searched or counted. BUILD_PLAN asks both for 8/18/13 and for an entry per technique id.
+2. **Availability comes from the live vocabulary**, not from the JSON, because it depends on keys and installed extras.
+3. **14 entries are `requires_llm`**, not the spec's 12: `query_expansion` and `cascade` call the model in this build.
+4. **Field names are `use_when`, `avoid_when` and `pairs_with`.**
+5. **The benchmark overrides the spec's advice.** A lexical rerank (`bm25`, `flashrank`) is not advised after a neural embedder, retrieval entries do not pair with it, tiers were adjusted (`keyword`, semantic chunking, `flashrank`), and contextual recall gains are attributed to the published results.
+6. **Ids are unique per category only**; `?category=` picks between them and spec names are aliases.
+
+Follow-ups:
+- `decision_trees.json` is tied to the recommender rules by `test_every_tree_leaf_is_reachable_by_the_engine`: a rule change that stops naming a leaf or changes a default updates the trees in the same change (R4).
+- The `cascade` default stages and its example config still start with a lexical rerank; not measured as a pre-filter before a cross-encoder.

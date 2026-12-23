@@ -1,0 +1,281 @@
+{
+  "chunking": {
+    "question": "Is a large share of the content code (over 30% of lines)?",
+    "options": [
+      {
+        "answer": "yes",
+        "next": {
+          "leaf": "code_aware",
+          "reason": "Definitions stay whole."
+        }
+      },
+      {
+        "answer": "no",
+        "next": {
+          "question": "Is it support or question and answer content?",
+          "options": [
+            {
+              "answer": "yes",
+              "next": {
+                "leaf": "paragraph",
+                "reason": "Each entry stays intact."
+              }
+            },
+            {
+              "answer": "no",
+              "next": {
+                "question": "Are there clear headings over multi-sentence paragraphs?",
+                "options": [
+                  {
+                    "answer": "yes",
+                    "next": {
+                      "leaf": "heading_based",
+                      "reason": "Sections follow the author's headings."
+                    }
+                  },
+                  {
+                    "answer": "no",
+                    "next": {
+                      "question": "Are many lines questions, or are sentences and paragraphs short?",
+                      "options": [
+                        {
+                          "answer": "yes",
+                          "next": {
+                            "leaf": "sentence_window",
+                            "reason": "Small windows give precise matches."
+                          }
+                        },
+                        {
+                          "answer": "no",
+                          "next": {
+                            "question": "Are sentences long and dense (over 25 words on average)?",
+                            "options": [
+                              {
+                                "answer": "yes",
+                                "next": {
+                                  "leaf": "semantic",
+                                  "reason": "Chunks split where the meaning shifts."
+                                }
+                              },
+                              {
+                                "answer": "no",
+                                "next": {
+                                  "question": "Is accuracy the priority with an unlimited budget?",
+                                  "options": [
+                                    {
+                                      "answer": "yes",
+                                      "next": {
+                                        "leaf": "contextual",
+                                        "reason": "Each chunk gets a generated context."
+                                      }
+                                    },
+                                    {
+                                      "answer": "no",
+                                      "next": {
+                                        "leaf": "recursive",
+                                        "reason": "The safe default."
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "retrieval": {
+    "question": "Is speed the priority?",
+    "options": [
+      {
+        "answer": "yes",
+        "next": {
+          "leaf": "semantic",
+          "reason": "Plain dense search is fastest."
+        }
+      },
+      {
+        "answer": "no",
+        "next": {
+          "question": "What kind of questions are asked?",
+          "options": [
+            {
+              "answer": "multi-hop",
+              "next": {
+                "leaf": "sub_query",
+                "reason": "Split them into sub-questions. Not built yet: use multi_query."
+              }
+            },
+            {
+              "answer": "analytical",
+              "next": {
+                "leaf": "multi_query",
+                "reason": "Search with several rewrites."
+              }
+            },
+            {
+              "answer": "conversational",
+              "next": {
+                "leaf": "adaptive",
+                "reason": "Choose a strategy per question. Not built yet: use hybrid."
+              }
+            },
+            {
+              "answer": "academic with long sentences",
+              "next": {
+                "leaf": "hyde",
+                "reason": "A hypothetical answer matches the register."
+              }
+            },
+            {
+              "answer": "factual",
+              "next": {
+                "question": "Is the corpus large?",
+                "options": [
+                  {
+                    "answer": "yes, with metadata",
+                    "next": {
+                      "leaf": "metadata_filter",
+                      "reason": "Filter before ranking."
+                    }
+                  },
+                  {
+                    "answer": "yes, without metadata",
+                    "next": {
+                      "leaf": "document_summary",
+                      "reason": "Find documents first. Not built yet: use hybrid."
+                    }
+                  },
+                  {
+                    "answer": "no",
+                    "next": {
+                      "question": "Is the budget unlimited?",
+                      "options": [
+                        {
+                          "answer": "yes",
+                          "next": {
+                            "leaf": "corrective",
+                            "reason": "Grade results and retry. Not built yet: use hybrid."
+                          }
+                        },
+                        {
+                          "answer": "no",
+                          "next": {
+                            "leaf": "hybrid",
+                            "reason": "The safe default."
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "reranking": {
+    "question": "Is speed the priority?",
+    "options": [
+      {
+        "answer": "yes",
+        "next": {
+          "leaf": "flashrank",
+          "reason": "Fast but lexical: only worth it with the offline hash embedder. With a neural embedder, skip reranking."
+        }
+      },
+      {
+        "answer": "no",
+        "next": {
+          "question": "Is the budget free?",
+          "options": [
+            {
+              "answer": "yes, with a GPU",
+              "next": {
+                "leaf": "bge",
+                "reason": "A stronger local model. Needs the local extra; without it, skip reranking."
+              }
+            },
+            {
+              "answer": "yes, CPU only",
+              "next": {
+                "leaf": "cross_encoder",
+                "reason": "A small local model. Needs the local extra; without it, skip reranking."
+              }
+            },
+            {
+              "answer": "no",
+              "next": {
+                "question": "Is the budget unlimited and accuracy the priority?",
+                "options": [
+                  {
+                    "answer": "yes",
+                    "next": {
+                      "leaf": "llm_listwise",
+                      "reason": "The model orders the passages."
+                    }
+                  },
+                  {
+                    "answer": "no",
+                    "next": {
+                      "question": "Is the corpus large?",
+                      "options": [
+                        {
+                          "answer": "yes",
+                          "next": {
+                            "leaf": "cascade",
+                            "reason": "Cheap stages first, accurate stages last."
+                          }
+                        },
+                        {
+                          "answer": "no",
+                          "next": {
+                            "question": "Do results repeat each other, or fill a long context?",
+                            "options": [
+                              {
+                                "answer": "they repeat",
+                                "next": {
+                                  "leaf": "diversity",
+                                  "reason": "Balance relevance with variety."
+                                }
+                              },
+                              {
+                                "answer": "long context",
+                                "next": {
+                                  "leaf": "lost_in_middle",
+                                  "reason": "Put the strongest at both ends."
+                                }
+                              },
+                              {
+                                "answer": "neither",
+                                "next": {
+                                  "leaf": "cross_encoder",
+                                  "reason": "The accurate default. Needs the local extra; without it, skip reranking."
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
