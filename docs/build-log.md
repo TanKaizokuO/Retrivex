@@ -462,3 +462,48 @@ Implementation notes and deviations:
   - The short-text shrink still has no measured support for any method.
   - `multi_query` and `sub_query` rewrites are embedded through `embed_documents`, so they get no query instruction. `evaluation/metrics.py` answer relevance now embeds the question with it.
   - A second corpus is needed before any rule change can be judged out of sample.
+
+## R1 — Review section A: keyword search and benchmark validity — DONE
+- Features: F-RET-02, F-RET-03, F-RET-04, F-RRK-06, F-RRK-07, F-RRK-08, F-EVL-09, F-EVL-10, X-BEN-03, X-BEN-04.
+- Acceptance: `make check` and `make test-int` exit 0 in the normal `backend/.venv` (`logs/r1_check.log`, `logs/r1_int.log`). Every new fix test in `tests/unit/test_benchmark_validity.py` fails on 8206876 (the two cases that pass there, `3 1 2` and `**No**`, are controls); the parity and any-term integration tests describe behaviour the old query did not have (keyword MRR@10 0.260). Default sweep, calibration (hash, bge), contextual A/B (hash, bge) and backend parity regenerated at d13ea02. No new dependency, no migration, no model download.
+- Keyword and hybrid search, Postgres against in-memory (75 answerable questions, 66 chunks of recursive 512/50, top 10, alpha 0.7; MRR@10 / recall@10):
+
+  | search | in memory | Postgres before | Postgres after |
+  |---|---|---|---|
+  | keyword | 0.784 / 0.973 | 0.260 / 0.267 (52 questions with no result) | 0.753 / 0.987 |
+  | hybrid, hash | 0.671 / 0.873 | 0.615 / 0.780 | 0.646 / 0.853 |
+  | hybrid, bge | 0.869 / 0.987 | 0.842 / 0.980 | 0.845 / 0.987 |
+
+- Calibration, headline grid (48 cells per group), mean regret; best and top-3 are 0/4 for the recommender in every row (random cell: best 0.12/4, top-3 0.29-0.31/4):
+
+  | embedder | metric | exactly as recommended | nearest cell | random cell | fixed default |
+  |---|---|---|---|---|---|
+  | bge | MRR@10 | 0.115 | 0.128 | 0.104 | 0.044 |
+  | hash | MRR@10 | 0.095 | 0.108 | 0.134 | 0.162 |
+  | bge | MRR@2000c | 0.112 | 0.126 | 0.108 | 0.043 |
+  | hash | MRR@2000c | 0.097 | 0.110 | 0.148 | 0.173 |
+
+  With bge the recommender still does worse than a random cell and than the fixed default at MRR@10 (within 2,000 characters it is no better than random, 0.112 against 0.108, and still worse than the default). The MRR@10 figures equal the P22b ones to three decimals: the recommended cells (hybrid, BM25 rerank, plain chunks, in memory) are touched by none of the fixes.
+- Why it loses with bge: the reranker. BM25 rerank lowers MRR@10 for every retriever (semantic 0.857 -> 0.811, keyword 0.840 -> 0.794, hybrid 0.884 -> 0.811, MMR 0.831 -> 0.812). The nearest cell without its reranker has mean regret 0.045 against 0.128, level with the fixed default. Alpha is not the cause: without a reranker hybrid 0.7 (0.884) beats semantic (0.857) and keyword (0.840). With the hash the same rerank helps semantic (+0.10) and MMR (+0.13), so the recommender's win there does not carry to a real embedder. Now in the report (`bench.report._why_section`). A diagnostic from in-sample cells; no rule was changed.
+- MMR: in the whole-corpus sweep all 12 reranked MMR cells changed. In the calibration groups only one cell per embedder did: 22 of 24 group indexes have at most 20 chunks, so MMR still hands the reranker every chunk. The report says so per group.
+
+Decisions:
+1. **Postgres matches any term, and the query is plain text.** The lexemes of `to_tsvector('english', :q)` are OR-ed (bound parameter). Quotes, `-` and `or` are no longer operators, as in the in-memory BM25: a user can no longer force a phrase or exclude a word.
+2. **No second ranking change.** OR with the existing `ts_rank_cd` left a gap of 0.031 (keyword) and 0.025 (hybrid), under the 0.1 line, so IDF weighting was not added.
+3. **MMR candidates** are `max(fetch_k, 2 x returned)` in the sweep; cells without a reranker are unchanged (10 of 20).
+4. **Equal character budget**: the first 2,000 retrieved characters; the chunk crossing the limit is cut there. Rankings stay 10 deep, so a few queries (`quality.budget_short_queries`) read less.
+5. **Unanswerable top-1** is the raw score (reranker score, else cosine, else keyword score) with its scale in `score_scale`; null for rank-only scores (RRF, positional rerankers). Product evaluations record the same.
+6. **nDCG ideal** for `parent_document` / `sentence_window` cells is the number of relevant non-overlapping windows; anywhere, it is never below the hits ranked.
+7. **One set of results**: `calibration/` and `calibration_bge/` (pre-modifier rules) are removed (git history keeps them). `calibration_v2/` and `calibration_bge_v2/` keep their names, which carry the rules revision the recommend API reads. This supersedes P22b decision 5.
+8. **Parity is committed data** (`bench/results/parity{,_bge}/`, written by `retrivex bench parity` inside a rolled-back transaction). An integration test bounds the gap at 0.1 and checks the committed hash figures within 0.02. The "before" figures in the report are constants in `bench/report.py`.
+
+Existing tests changed:
+- `tests/integration/test_retrieval_pg.py::test_keyword_search_is_and_semantics_on_the_postgres_backend` asserted the bug (a two-document query returns nothing). Replaced by `test_keyword_search_matches_any_term_on_the_postgres_backend`. No other existing test was touched.
+
+Follow-ups (not changed here):
+- The recommender's reranker rule ignores the embedder. Review it on held-out data and calibrate the cross-encoder the product recommends with the `local` extra.
+- Product evaluation still takes the nDCG ideal from base chunks for window strategies (no longer 0 on a hit, but a perfect ranking can score below 1).
+- In the product, MMR equals semantic when `top_k >= fetch_k`, including as an ensemble child.
+- `ts_rank_cd` has no IDF; the 0.03 gap is for 66 chunks and may differ on a large corpus. An OR query also matches, and ranks, more rows than the old AND query.
+- The HyDE keyword leg still uses the user's query only.
+- Review sections B (uploads and jobs) and C (authentication) are open.
