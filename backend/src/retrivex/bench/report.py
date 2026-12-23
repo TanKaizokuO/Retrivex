@@ -663,6 +663,23 @@ def _verdict(document: Mapping[str, Any]) -> str:
     )
 
 
+def _also(document: Mapping[str, Any]) -> str:
+    """One line on another embedder's run of the same rules."""
+    view = document["headline"]
+    main = view["recommended_summary"] or view["summary"]
+    chance = view["summary"]["mean_regret_of_grid"]
+    default = view["default_summary"]
+    text = (
+        f"With `{_embedder(document)[0]}` the {RULE_LABELS[_revision(document)]} rules "
+        f"give a recommendation that {_against(main['mean_regret'], chance)} a random cell"
+    )
+    numbers = f"{main['mean_regret']:.3f} against {chance:.3f}"
+    if default:
+        text += f" and {_against(main['mean_regret'], default['mean_regret'])} the fixed default"
+        numbers += f" and {default['mean_regret']:.3f}"
+    return f"{text} ({numbers})."
+
+
 def _summary_of_runs(documents: Sequence[Mapping[str, Any]]) -> list[str]:
     lines = [
         "| embedder | rules | choice | best (ties count) | top-3 | mean regret | max regret |",
@@ -787,6 +804,12 @@ def render_benchmark_report(
             "",
             _verdict(main),
             "",
+            *[
+                line
+                for d in runs[1:]
+                if _revision(d) == _revision(main) and _embedder(d) != _embedder(main)
+                for line in (_also(d), "")
+            ],
             "Every calibration run over the headline grid (the grid without the stubbed LLM "
             f'reranker: {main["headline"]["cells"]} cells per group). Rules "original" and '
             '"corrected" differ only in the short-document modifier.',

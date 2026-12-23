@@ -1,0 +1,4524 @@
+{
+  "schema_version": 1,
+  "kind": "calibration",
+  "metric": "mrr@10",
+  "rules_revision": 2,
+  "environment": {
+    "generated_at": "2026-12-23T13:01:14+00:00",
+    "git_sha": "9000884",
+    "retrivex_version": "0.1.0",
+    "python": "3.12.12",
+    "embedding_providers": {
+      "retrivex-hash-384": "retrivex"
+    },
+    "llm_provider": "fake",
+    "llm_model": "fake",
+    "corpus": "corpus",
+    "golden": "acme.jsonl",
+    "label_source": "agent-curated (not human labels)"
+  },
+  "priority": "accuracy",
+  "budget": "moderate",
+  "spec": {
+    "name": "default",
+    "chunkers": [
+      {
+        "method": "fixed",
+        "chunk_size": 512,
+        "overlap": 50,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "recursive",
+        "chunk_size": 1024,
+        "overlap": 100,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "sentence",
+        "chunk_size": 512,
+        "overlap": 50,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "heading_based",
+        "chunk_size": 1024,
+        "overlap": 100,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "semantic",
+        "chunk_size": 512,
+        "overlap": 50,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      }
+    ],
+    "embedding_models": [
+      "retrivex-hash-384"
+    ],
+    "retrievers": [
+      {
+        "name": "semantic",
+        "params": {}
+      },
+      {
+        "name": "keyword",
+        "params": {}
+      },
+      {
+        "name": "hybrid",
+        "params": {
+          "alpha": 0.7
+        }
+      },
+      {
+        "name": "mmr",
+        "params": {
+          "mmr_lambda": 0.5
+        }
+      }
+    ],
+    "rerankers": [
+      {
+        "name": "none",
+        "model": null,
+        "parameters": {}
+      },
+      {
+        "name": "bm25",
+        "model": null,
+        "parameters": {}
+      },
+      {
+        "name": "llm_pointwise",
+        "model": null,
+        "parameters": {}
+      }
+    ],
+    "k_values": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "recall_ks": [],
+    "groups": null,
+    "documents": null,
+    "seed": 42,
+    "candidates": 20,
+    "fetch_k": 20
+  },
+  "summary": {
+    "groups": 4,
+    "top1": 0,
+    "top1_unique": 0,
+    "top3": 0,
+    "mean_regret": 0.12786184210526313,
+    "max_regret": 0.1958333333333333,
+    "expected_top1_by_chance": 0.1388888888888889,
+    "expected_top3_by_chance": 0.3055555555555556,
+    "mean_regret_of_grid": 0.13044242822768728
+  },
+  "default_summary": {
+    "groups": 4,
+    "top1": 0,
+    "top1_unique": 0,
+    "top3": 0,
+    "mean_regret": 0.18280073012392092,
+    "max_regret": 0.23084656084656097,
+    "expected_top1_by_chance": 0.1388888888888889,
+    "expected_top3_by_chance": 0.3055555555555556,
+    "mean_regret_of_grid": 0.13044242822768728
+  },
+  "whole_corpus_summary": {
+    "groups": 4,
+    "top1": 0,
+    "top1_unique": 0,
+    "top3": 0,
+    "mean_regret": 0.11926809210526318,
+    "max_regret": 0.16979166666666667,
+    "expected_top1_by_chance": 0.06944444444444445,
+    "expected_top3_by_chance": 0.2222222222222222,
+    "mean_regret_of_grid": 0.17323703271005447
+  },
+  "recommended_summary": {
+    "groups": 4,
+    "top1": 0,
+    "top1_unique": 0,
+    "top3": 0,
+    "mean_regret": 0.11493877923976606,
+    "max_regret": 0.15104166666666663,
+    "expected_top1_by_chance": 0.136986301369863,
+    "expected_top3_by_chance": 0.3013698630136986,
+    "mean_regret_of_grid": 0.13023004947442807
+  },
+  "groups": [
+    {
+      "group": "code",
+      "documents": [
+        "retry_utils.py",
+        "rate_limiter.ts"
+      ],
+      "chars": 4005,
+      "golden_counts": {
+        "total": 16,
+        "answerable": 15,
+        "unanswerable": 1,
+        "curated": 16,
+        "synthetic": 0
+      },
+      "doc_type": "code",
+      "corpus_size": "small",
+      "signals_fingerprint": "b0eab35aee8c2557",
+      "recommendation": {
+        "primaries": {
+          "chunking": {
+            "method": "code_aware",
+            "chunk_size": 400,
+            "overlap": 0
+          },
+          "retrieval": {
+            "strategy": "hybrid"
+          },
+          "reranking": {
+            "method": "flashrank"
+          },
+          "embedding": "retrivex-hash-384"
+        },
+        "augmentations_not_measured": {
+          "reranking": [
+            "lost_in_middle"
+          ]
+        },
+        "confidence": 0.65
+      },
+      "mapped": {
+        "config_id": "ffc9dfea",
+        "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+        "exact": false,
+        "mismatches": [
+          {
+            "stage": "chunking",
+            "recommended": "code_aware 400/0",
+            "measured": "recursive 512/50"
+          }
+        ]
+      },
+      "result": {
+        "mrr": 0.638888888888889,
+        "best_mrr": 0.788888888888889,
+        "regret": 0.15000000000000002,
+        "rank": 31,
+        "rank_worst_of_ties": 40,
+        "tied_with_recommended": 9,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.06944444444444445,
+        "mean_regret_of_grid": 0.16359347442680783
+      },
+      "recommended_cell": {
+        "id": "8990a9c2",
+        "label": "code_aware-400 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 flashrank",
+        "status": "ok",
+        "error": null,
+        "metrics": {
+          "mrr@10": 0.6633333333333333,
+          "ndcg@10": 0.7519304938705252,
+          "hit@5": 1.0
+        },
+        "chunks": 15,
+        "in_grid": false
+      },
+      "recommended_result": {
+        "mrr": 0.6633333333333333,
+        "best_mrr": 0.788888888888889,
+        "regret": 0.12555555555555564,
+        "rank": 22,
+        "rank_worst_of_ties": 23,
+        "tied_with_recommended": 1,
+        "cells": 73,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.0136986301369863,
+        "chance_top3": 0.0684931506849315,
+        "mean_regret_of_grid": 0.16307240704500986
+      },
+      "whole_corpus_result": {
+        "mrr": 0.5305555555555556,
+        "best_mrr": 0.6888888888888889,
+        "regret": 0.15833333333333333,
+        "rank": 19,
+        "rank_worst_of_ties": 19,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.041666666666666664,
+        "mean_regret_of_grid": 0.27431510875955323
+      },
+      "cells": [
+        {
+          "id": "170bf272",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.4801587301587302,
+            "ndcg@10": 0.6097327220359972,
+            "hit@5": 0.6666666666666666
+          },
+          "chunks": 9
+        },
+        {
+          "id": "06dc28dd",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5161111111111111,
+            "ndcg@10": 0.6293502598200598,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "983cf46e",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.653968253968254,
+            "ndcg@10": 0.7338130999561786,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "56a2ef78",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6355555555555555,
+            "ndcg@10": 0.6992946485343813,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "e24ab5a8",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5522222222222222,
+            "ndcg@10": 0.6328438911106111,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "6165bcc1",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6611111111111111,
+            "ndcg@10": 0.7237555867134274,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "63a1fd13",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5667460317460318,
+            "ndcg@10": 0.6623124489017242,
+            "hit@5": 0.8
+          },
+          "chunks": 9
+        },
+        {
+          "id": "d176a114",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5161111111111111,
+            "ndcg@10": 0.6293502598200598,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "9ab3341a",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.653968253968254,
+            "ndcg@10": 0.7284611525660577,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "d0e19512",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.4608201058201058,
+            "ndcg@10": 0.5751290437085593,
+            "hit@5": 0.7333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "02ebf58f",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5173015873015873,
+            "ndcg@10": 0.6305414902565668,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "0497e0ff",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6633333333333333,
+            "ndcg@10": 0.7304688084277766,
+            "hit@5": 1.0
+          },
+          "chunks": 9
+        },
+        {
+          "id": "5d16b8de",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.4627777777777778,
+            "ndcg@10": 0.5783079987946674,
+            "hit@5": 0.7333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ac8ac754",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7042734603259256,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "eaff61ea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6411111111111112,
+            "ndcg@10": 0.7048522990437017,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ffc259af",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7133333333333333,
+            "ndcg@10": 0.7377903815861675,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "cb59d4ee",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7055555555555556,
+            "ndcg@10": 0.7318649628698563,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "b02eda96",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7666666666666667,
+            "ndcg@10": 0.7762886859579506,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "78808a7c",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.558042328042328,
+            "ndcg@10": 0.64065642363831,
+            "hit@5": 0.8666666666666667
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ffc9dfea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7042734603259256,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "25748006",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6855555555555556,
+            "ndcg@10": 0.7330175688755056,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "b0e854f2",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.4417460317460317,
+            "ndcg@10": 0.553034441565405,
+            "hit@5": 0.6666666666666666
+          },
+          "chunks": 13
+        },
+        {
+          "id": "95a8a52b",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7160894127781955,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "d7431a47",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7166666666666667,
+            "ndcg@10": 0.7866714223170106,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "127c3156",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6022222222222222,
+            "ndcg@10": 0.6939581451361315,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 6
+        },
+        {
+          "id": "e3ce12ea",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "ed741551",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6888888888888889,
+            "ndcg@10": 0.7645613891089941,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "20966e6b",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7166666666666667,
+            "ndcg@10": 0.7637190426568911,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "c872e410",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.611111111111111,
+            "ndcg@10": 0.698204564771079,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "1feb779a",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7333333333333333,
+            "ndcg@10": 0.7799575238064734,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "7db5f023",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6044444444444445,
+            "ndcg@10": 0.6960011864778994,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "11a81eb6",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "11ecb4dc",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6555555555555556,
+            "ndcg@10": 0.7399567060137578,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "4edefa2f",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5722222222222223,
+            "ndcg@10": 0.6615353354745408,
+            "hit@5": 0.8666666666666667
+          },
+          "chunks": 6
+        },
+        {
+          "id": "9f6ec4d3",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "d38bab6b",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7388888888888889,
+            "ndcg@10": 0.8050423594898242,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "2d9d07bf",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.4311111111111111,
+            "ndcg@10": 0.5437213481811315,
+            "hit@5": 0.8
+          },
+          "chunks": 13
+        },
+        {
+          "id": "d1a28c83",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5622222222222223,
+            "ndcg@10": 0.6605614607288228,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ba18084e",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7143716061940402,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "93bb1630",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6555555555555556,
+            "ndcg@10": 0.723625649363612,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "dc380d7f",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6133333333333333,
+            "ndcg@10": 0.6858422390812378,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "8e5fdf80",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7333333333333333,
+            "ndcg@10": 0.7865173729438486,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "2beaaeff",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5594444444444444,
+            "ndcg@10": 0.6376516949595649,
+            "hit@5": 0.8
+          },
+          "chunks": 13
+        },
+        {
+          "id": "1a8b4908",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5622222222222223,
+            "ndcg@10": 0.6605614607288228,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "3369bbdb",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6888888888888889,
+            "ndcg@10": 0.7509554653916009,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "1a5be684",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.40515873015873016,
+            "ndcg@10": 0.5097668270692527,
+            "hit@5": 0.5333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "bec35228",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5622222222222223,
+            "ndcg@10": 0.6605614607288228,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ca7dfe0a",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6722222222222223,
+            "ndcg@10": 0.7414150941963663,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "5b2a0b05",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6022222222222222,
+            "ndcg@10": 0.6939581451361315,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 6
+        },
+        {
+          "id": "ad48a653",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "25395a57",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6888888888888889,
+            "ndcg@10": 0.7645613891089941,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "9ecd5da8",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7166666666666667,
+            "ndcg@10": 0.7637190426568911,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "47dc3da0",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.611111111111111,
+            "ndcg@10": 0.698204564771079,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "6fc0c692",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7333333333333333,
+            "ndcg@10": 0.7799575238064734,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "142d1433",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6044444444444445,
+            "ndcg@10": 0.6960011864778994,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "18a339d3",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "21a97371",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6555555555555556,
+            "ndcg@10": 0.7399567060137578,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "0c9236a4",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5722222222222223,
+            "ndcg@10": 0.6615353354745408,
+            "hit@5": 0.8666666666666667
+          },
+          "chunks": 6
+        },
+        {
+          "id": "db5015cc",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "b0e214cd",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7388888888888889,
+            "ndcg@10": 0.8050423594898242,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "9bf7f790",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5508994708994709,
+            "ndcg@10": 0.659883977339113,
+            "hit@5": 0.8
+          },
+          "chunks": 11
+        },
+        {
+          "id": "099ec052",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6188888888888889,
+            "ndcg@10": 0.7081548189925826,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "6f4a20af",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6855555555555556,
+            "ndcg@10": 0.7648118755443482,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "fa141387",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7388888888888889,
+            "ndcg@10": 0.8003364076719245,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "d8c7555b",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5911111111111111,
+            "ndcg@10": 0.6853380004384443,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "4849751c",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.788888888888889,
+            "ndcg@10": 0.8436432511904858,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "50d0a1d7",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6440476190476191,
+            "ndcg@10": 0.7291018077207745,
+            "hit@5": 0.8
+          },
+          "chunks": 11
+        },
+        {
+          "id": "197165a6",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6188888888888889,
+            "ndcg@10": 0.7081548189925826,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "e11cb537",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6855555555555556,
+            "ndcg@10": 0.7648118755443482,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "6d43e553",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5073015873015873,
+            "ndcg@10": 0.6101532462891729,
+            "hit@5": 0.7333333333333333
+          },
+          "chunks": 11
+        },
+        {
+          "id": "9bba51b8",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6188888888888889,
+            "ndcg@10": 0.7081548189925826,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "cd4600b3",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7222222222222222,
+            "ndcg@10": 0.7923381420288411,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        }
+      ],
+      "default_result": {
+        "mrr": 0.558042328042328,
+        "best_mrr": 0.788888888888889,
+        "regret": 0.23084656084656097,
+        "rank": 60,
+        "rank_worst_of_ties": 60,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.06944444444444445,
+        "mean_regret_of_grid": 0.16359347442680783
+      }
+    },
+    {
+      "group": "policy",
+      "documents": [
+        "data_retention_policy.txt",
+        "onboarding_handbook.docx"
+      ],
+      "chars": 5186,
+      "golden_counts": {
+        "total": 20,
+        "answerable": 19,
+        "unanswerable": 1,
+        "curated": 20,
+        "synthetic": 0
+      },
+      "doc_type": "general",
+      "corpus_size": "small",
+      "signals_fingerprint": "5ed13940b05b172a",
+      "recommendation": {
+        "primaries": {
+          "chunking": {
+            "method": "heading_based",
+            "chunk_size": 512,
+            "overlap": 50
+          },
+          "retrieval": {
+            "strategy": "hybrid"
+          },
+          "reranking": {
+            "method": "flashrank"
+          },
+          "embedding": "retrivex-hash-384"
+        },
+        "augmentations_not_measured": {
+          "chunking": [
+            "parent_child"
+          ],
+          "retrieval": [
+            "metadata_filter"
+          ],
+          "reranking": [
+            "lost_in_middle",
+            "diversity"
+          ]
+        },
+        "confidence": 0.63
+      },
+      "mapped": {
+        "config_id": "18a339d3",
+        "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+        "exact": false,
+        "mismatches": [
+          {
+            "stage": "chunking",
+            "recommended": "heading_based 512/50",
+            "measured": "heading_based 1024/100"
+          }
+        ]
+      },
+      "result": {
+        "mrr": 0.868421052631579,
+        "best_mrr": 0.9473684210526315,
+        "regret": 0.07894736842105254,
+        "rank": 38,
+        "rank_worst_of_ties": 46,
+        "tied_with_recommended": 8,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 6,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.08333333333333333,
+        "chance_top3": 0.08333333333333333,
+        "mean_regret_of_grid": 0.09346166341780372
+      },
+      "recommended_cell": {
+        "id": "5cefaeee",
+        "label": "heading_based-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 flashrank",
+        "status": "ok",
+        "error": null,
+        "metrics": {
+          "mrr@10": 0.8508771929824562,
+          "ndcg@10": 0.8871196654668133,
+          "hit@5": 0.9473684210526315
+        },
+        "chunks": 16,
+        "in_grid": false
+      },
+      "recommended_result": {
+        "mrr": 0.8508771929824562,
+        "best_mrr": 0.9473684210526315,
+        "regret": 0.0964912280701753,
+        "rank": 52,
+        "rank_worst_of_ties": 52,
+        "tied_with_recommended": 0,
+        "cells": 73,
+        "top1": false,
+        "top3": false,
+        "best_count": 6,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.0821917808219178,
+        "chance_top3": 0.0821917808219178,
+        "mean_regret_of_grid": 0.09350316430345265
+      },
+      "whole_corpus_result": {
+        "mrr": 0.8289473684210527,
+        "best_mrr": 0.9078947368421053,
+        "regret": 0.07894736842105265,
+        "rank": 35,
+        "rank_worst_of_ties": 39,
+        "tied_with_recommended": 4,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 2,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.027777777777777776,
+        "chance_top3": 0.06944444444444445,
+        "mean_regret_of_grid": 0.13663586048454474
+      },
+      "cells": [
+        {
+          "id": "170bf272",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6973684210526315,
+            "ndcg@10": 0.7698650086205621,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "06dc28dd",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9022556390977443,
+            "ndcg@10": 0.9285203025022459,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "983cf46e",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9078947368421053,
+            "ndcg@10": 0.9372016692936571,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "56a2ef78",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8759398496240601,
+            "ndcg@10": 0.9123848500610496,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "e24ab5a8",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8671679197994987,
+            "ndcg@10": 0.9022045130285617,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "6165bcc1",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8789473684210526,
+            "ndcg@10": 0.9196519847575505,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "63a1fd13",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7850877192982456,
+            "ndcg@10": 0.8420185043149482,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "d176a114",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9022556390977443,
+            "ndcg@10": 0.9285203025022459,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "9ab3341a",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9078947368421053,
+            "ndcg@10": 0.9372016692936571,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "d0e19512",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6859649122807018,
+            "ndcg@10": 0.7126203670991892,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "02ebf58f",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9022556390977443,
+            "ndcg@10": 0.9285203025022459,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "0497e0ff",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9078947368421053,
+            "ndcg@10": 0.9307393174693438,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "5d16b8de",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7399749373433584,
+            "ndcg@10": 0.7891687803383562,
+            "hit@5": 0.8421052631578947
+          },
+          "chunks": 15
+        },
+        {
+          "id": "ac8ac754",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8601503759398496,
+            "ndcg@10": 0.8971853218728008,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "eaff61ea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.903947980242477,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "ffc259af",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8280701754385964,
+            "ndcg@10": 0.8721308275750695,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "cb59d4ee",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8135964912280702,
+            "ndcg@10": 0.8632484797201405,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "b02eda96",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.903947980242477,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "78808a7c",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7631578947368421,
+            "ndcg@10": 0.8165464656538789,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "ffc9dfea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8601503759398496,
+            "ndcg@10": 0.8971853218728008,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "25748006",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.903947980242477,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "b0e854f2",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7426900584795322,
+            "ndcg@10": 0.7522424856554752,
+            "hit@5": 0.8947368421052632
+          },
+          "chunks": 15
+        },
+        {
+          "id": "95a8a52b",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8601503759398496,
+            "ndcg@10": 0.8971853218728008,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "d7431a47",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8947368421052632,
+            "ndcg@10": 0.9233727300545055,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "127c3156",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7662907268170427,
+            "ndcg@10": 0.8260301639057254,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 7
+        },
+        {
+          "id": "e3ce12ea",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9396048632807322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "ed741551",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9473684210526315,
+            "ndcg@10": 0.9602145761229955,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "20966e6b",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9473684210526315,
+            "ndcg@10": 0.9557403157219283,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "c872e410",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8947368421052632,
+            "ndcg@10": 0.9276946324633155,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "1feb779a",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9473684210526315,
+            "ndcg@10": 0.9602145761229955,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "7db5f023",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9035087719298246,
+            "ndcg@10": 0.9259156413016939,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 7
+        },
+        {
+          "id": "11a81eb6",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9396048632807322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "11ecb4dc",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9473684210526315,
+            "ndcg@10": 0.9602145761229955,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "4edefa2f",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7390977443609023,
+            "ndcg@10": 0.7817736963976811,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 7
+        },
+        {
+          "id": "9f6ec4d3",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9396048632807322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "d38bab6b",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9473684210526315,
+            "ndcg@10": 0.9602145761229955,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "2d9d07bf",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6763157894736842,
+            "ndcg@10": 0.7185954488943813,
+            "hit@5": 0.8421052631578947
+          },
+          "chunks": 13
+        },
+        {
+          "id": "d1a28c83",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.8830520965003213,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ba18084e",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9078947368421053,
+            "ndcg@10": 0.9135516978578488,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "93bb1630",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8145363408521303,
+            "ndcg@10": 0.8434644369168074,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "dc380d7f",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8320802005012532,
+            "ndcg@10": 0.8559981470671805,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "8e5fdf80",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9078947368421053,
+            "ndcg@10": 0.9135516978578488,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "2beaaeff",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8263157894736842,
+            "ndcg@10": 0.8491496565564708,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "1a8b4908",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.8830520965003213,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "3369bbdb",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9078947368421053,
+            "ndcg@10": 0.9135516978578488,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "1a5be684",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6359649122807017,
+            "ndcg@10": 0.6610502145895811,
+            "hit@5": 0.8421052631578947
+          },
+          "chunks": 13
+        },
+        {
+          "id": "bec35228",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.8830520965003213,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ca7dfe0a",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9078947368421053,
+            "ndcg@10": 0.9135516978578488,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "5b2a0b05",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6749999999999999,
+            "ndcg@10": 0.7549805865865623,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 11
+        },
+        {
+          "id": "ad48a653",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.9072177154809882,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "25395a57",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8859649122807017,
+            "ndcg@10": 0.9144740368372828,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "9ecd5da8",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8947368421052632,
+            "ndcg@10": 0.9224172436692373,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "47dc3da0",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8333333333333334,
+            "ndcg@10": 0.8841912233781364,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "6fc0c692",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.940789826310967,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "142d1433",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8789473684210526,
+            "ndcg@10": 0.9081038188647454,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "18a339d3",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.9072177154809882,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "21a97371",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.940789826310967,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "0c9236a4",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6407894736842106,
+            "ndcg@10": 0.6801650449735508,
+            "hit@5": 0.8421052631578947
+          },
+          "chunks": 11
+        },
+        {
+          "id": "db5015cc",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.9072177154809882,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "b0e214cd",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.881578947368421,
+            "ndcg@10": 0.9108254346306193,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "9bf7f790",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6785714285714285,
+            "ndcg@10": 0.7480858534337519,
+            "hit@5": 0.8947368421052632
+          },
+          "chunks": 14
+        },
+        {
+          "id": "099ec052",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9122807017543859,
+            "ndcg@10": 0.9354113421639016,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        },
+        {
+          "id": "6f4a20af",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8859649122807017,
+            "ndcg@10": 0.9075333771710067,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        },
+        {
+          "id": "fa141387",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9396365637876812,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        },
+        {
+          "id": "d8c7555b",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8070175438596492,
+            "ndcg@10": 0.8558873424812061,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        },
+        {
+          "id": "4849751c",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9413636856393028,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        },
+        {
+          "id": "50d0a1d7",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8552631578947368,
+            "ndcg@10": 0.8844600251523147,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        },
+        {
+          "id": "197165a6",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9122807017543859,
+            "ndcg@10": 0.9354113421639016,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        },
+        {
+          "id": "e11cb537",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9473684210526315,
+            "ndcg@10": 0.9532739164567194,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        },
+        {
+          "id": "6d43e553",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6548245614035088,
+            "ndcg@10": 0.7283441378732267,
+            "hit@5": 0.8947368421052632
+          },
+          "chunks": 14
+        },
+        {
+          "id": "9bba51b8",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9122807017543859,
+            "ndcg@10": 0.9354113421639016,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        },
+        {
+          "id": "cd4600b3",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9352633987396012,
+            "hit@5": 1.0
+          },
+          "chunks": 14
+        }
+      ],
+      "default_result": {
+        "mrr": 0.7631578947368421,
+        "best_mrr": 0.9473684210526315,
+        "regret": 0.18421052631578938,
+        "rank": 61,
+        "rank_worst_of_ties": 61,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 6,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.08333333333333333,
+        "chance_top3": 0.08333333333333333,
+        "mean_regret_of_grid": 0.09346166341780372
+      }
+    },
+    {
+      "group": "support",
+      "documents": [
+        "faq.txt",
+        "release_notes.md",
+        "incident_report.pdf"
+      ],
+      "chars": 5067,
+      "golden_counts": {
+        "total": 17,
+        "answerable": 16,
+        "unanswerable": 1,
+        "curated": 17,
+        "synthetic": 0
+      },
+      "doc_type": "support",
+      "corpus_size": "small",
+      "signals_fingerprint": "adf522685d74c183",
+      "recommendation": {
+        "primaries": {
+          "chunking": {
+            "method": "paragraph",
+            "chunk_size": 400,
+            "overlap": 50
+          },
+          "retrieval": {
+            "strategy": "hybrid"
+          },
+          "reranking": {
+            "method": "flashrank"
+          },
+          "embedding": "retrivex-hash-384"
+        },
+        "augmentations_not_measured": {
+          "chunking": [
+            "parent_child"
+          ],
+          "retrieval": [
+            "metadata_filter"
+          ],
+          "reranking": [
+            "lost_in_middle",
+            "diversity"
+          ]
+        },
+        "confidence": 0.69
+      },
+      "mapped": {
+        "config_id": "ffc9dfea",
+        "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+        "exact": false,
+        "mismatches": [
+          {
+            "stage": "chunking",
+            "recommended": "paragraph 400/50",
+            "measured": "recursive 512/50"
+          }
+        ]
+      },
+      "result": {
+        "mrr": 0.7729166666666667,
+        "best_mrr": 0.96875,
+        "regret": 0.1958333333333333,
+        "rank": 60,
+        "rank_worst_of_ties": 62,
+        "tied_with_recommended": 2,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.09722222222222222,
+        "mean_regret_of_grid": 0.13254416060405644
+      },
+      "recommended_cell": {
+        "id": "8897c671",
+        "label": "paragraph-400 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 flashrank",
+        "status": "ok",
+        "error": null,
+        "metrics": {
+          "mrr@10": 0.8177083333333334,
+          "ndcg@10": 0.8562925708828635,
+          "hit@5": 1.0
+        },
+        "chunks": 18,
+        "in_grid": false
+      },
+      "recommended_result": {
+        "mrr": 0.8177083333333334,
+        "best_mrr": 0.96875,
+        "regret": 0.15104166666666663,
+        "rank": 42,
+        "rank_worst_of_ties": 45,
+        "tied_with_recommended": 3,
+        "cells": 73,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.0136986301369863,
+        "chance_top3": 0.0958904109589041,
+        "mean_regret_of_grid": 0.1327975510980648
+      },
+      "whole_corpus_result": {
+        "mrr": 0.7833333333333333,
+        "best_mrr": 0.953125,
+        "regret": 0.16979166666666667,
+        "rank": 47,
+        "rank_worst_of_ties": 47,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.06944444444444445,
+        "mean_regret_of_grid": 0.15182498346560847
+      },
+      "cells": [
+        {
+          "id": "170bf272",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8072916666666666,
+            "ndcg@10": 0.8444517272174632,
+            "hit@5": 0.9375
+          },
+          "chunks": 12
+        },
+        {
+          "id": "06dc28dd",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.913266053397781,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "983cf46e",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.9307993287946483,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "56a2ef78",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.85625,
+            "ndcg@10": 0.8963836698746704,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "e24ab5a8",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.859375,
+            "ndcg@10": 0.8901991629959971,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "6165bcc1",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "63a1fd13",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.825,
+            "ndcg@10": 0.8617366960536513,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "d176a114",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.913266053397781,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "9ab3341a",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.9307993287946483,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "d0e19512",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.78125,
+            "ndcg@10": 0.8143993494965401,
+            "hit@5": 0.9375
+          },
+          "chunks": 12
+        },
+        {
+          "id": "02ebf58f",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.913266053397781,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "0497e0ff",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.9307993287946483,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "5d16b8de",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6974702380952381,
+            "ndcg@10": 0.7616239555701676,
+            "hit@5": 0.875
+          },
+          "chunks": 15
+        },
+        {
+          "id": "ac8ac754",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7729166666666667,
+            "ndcg@10": 0.8343927366815147,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "eaff61ea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.796875,
+            "ndcg@10": 0.8449054791486132,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "ffc259af",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7604166666666666,
+            "ndcg@10": 0.8102144362293557,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "cb59d4ee",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7916666666666666,
+            "ndcg@10": 0.8332813266311397,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "b02eda96",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8125,
+            "ndcg@10": 0.8464818869075941,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "78808a7c",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7526041666666666,
+            "ndcg@10": 0.816357533123759,
+            "hit@5": 0.875
+          },
+          "chunks": 15
+        },
+        {
+          "id": "ffc9dfea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7729166666666667,
+            "ndcg@10": 0.8343927366815147,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "25748006",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.796875,
+            "ndcg@10": 0.8466019235738906,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "b0e854f2",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6802083333333333,
+            "ndcg@10": 0.7574151271920291,
+            "hit@5": 0.8125
+          },
+          "chunks": 15
+        },
+        {
+          "id": "95a8a52b",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7729166666666667,
+            "ndcg@10": 0.8343927366815147,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "d7431a47",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8395833333333333,
+            "ndcg@10": 0.8688293274372223,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "127c3156",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.79375,
+            "ndcg@10": 0.8440574688428424,
+            "hit@5": 0.9375
+          },
+          "chunks": 7
+        },
+        {
+          "id": "e3ce12ea",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "ed741551",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.875,
+            "ndcg@10": 0.9077324383928644,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "20966e6b",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.9182835040760192,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "c872e410",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.921875,
+            "ndcg@10": 0.9413503944778031,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "1feb779a",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "7db5f023",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8385416666666666,
+            "ndcg@10": 0.8780464532702706,
+            "hit@5": 0.9375
+          },
+          "chunks": 7
+        },
+        {
+          "id": "11a81eb6",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "11ecb4dc",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.875,
+            "ndcg@10": 0.9077324383928644,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "4edefa2f",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7745535714285714,
+            "ndcg@10": 0.8290006182129204,
+            "hit@5": 0.9375
+          },
+          "chunks": 7
+        },
+        {
+          "id": "9f6ec4d3",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "d38bab6b",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.9307993287946483,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "2d9d07bf",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7104166666666667,
+            "ndcg@10": 0.7692016412667323,
+            "hit@5": 0.9375
+          },
+          "chunks": 13
+        },
+        {
+          "id": "d1a28c83",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8177083333333334,
+            "ndcg@10": 0.8652160621889651,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ba18084e",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.84375,
+            "ndcg@10": 0.8725763977650011,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "93bb1630",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7833333333333333,
+            "ndcg@10": 0.8262096270832986,
+            "hit@5": 0.9375
+          },
+          "chunks": 13
+        },
+        {
+          "id": "dc380d7f",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.796875,
+            "ndcg@10": 0.8339660621889651,
+            "hit@5": 0.9375
+          },
+          "chunks": 13
+        },
+        {
+          "id": "8e5fdf80",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8125,
+            "ndcg@10": 0.8448024862948882,
+            "hit@5": 0.9375
+          },
+          "chunks": 13
+        },
+        {
+          "id": "2beaaeff",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7625,
+            "ndcg@10": 0.8096464456670248,
+            "hit@5": 0.9375
+          },
+          "chunks": 13
+        },
+        {
+          "id": "1a8b4908",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8177083333333334,
+            "ndcg@10": 0.8652160621889651,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "3369bbdb",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8125,
+            "ndcg@10": 0.8584329986693188,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "1a5be684",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6912202380952381,
+            "ndcg@10": 0.7516168374093526,
+            "hit@5": 0.875
+          },
+          "chunks": 13
+        },
+        {
+          "id": "bec35228",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8177083333333334,
+            "ndcg@10": 0.8652160621889651,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ca7dfe0a",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8333333333333334,
+            "ndcg@10": 0.8650780377899859,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "5b2a0b05",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7208333333333333,
+            "ndcg@10": 0.7754199918294742,
+            "hit@5": 0.9375
+          },
+          "chunks": 18
+        },
+        {
+          "id": "ad48a653",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8541666666666666,
+            "ndcg@10": 0.8882005602764543,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "25395a57",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.84375,
+            "ndcg@10": 0.8821846386943036,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "9ecd5da8",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8333333333333334,
+            "ndcg@10": 0.859686267098456,
+            "hit@5": 0.9375
+          },
+          "chunks": 18
+        },
+        {
+          "id": "47dc3da0",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.828125,
+            "ndcg@10": 0.8520646759786851,
+            "hit@5": 0.9375
+          },
+          "chunks": 18
+        },
+        {
+          "id": "6fc0c692",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.875,
+            "ndcg@10": 0.890936267098456,
+            "hit@5": 0.9375
+          },
+          "chunks": 18
+        },
+        {
+          "id": "142d1433",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7916666666666666,
+            "ndcg@10": 0.8295509688196332,
+            "hit@5": 0.9375
+          },
+          "chunks": 18
+        },
+        {
+          "id": "18a339d3",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8541666666666666,
+            "ndcg@10": 0.8882005602764543,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "21a97371",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.875,
+            "ndcg@10": 0.9061280940479424,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "0c9236a4",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7881944444444444,
+            "ndcg@10": 0.8393755783751573,
+            "hit@5": 0.9375
+          },
+          "chunks": 18
+        },
+        {
+          "id": "db5015cc",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8541666666666666,
+            "ndcg@10": 0.8882005602764543,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "b0e214cd",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.875,
+            "ndcg@10": 0.9073024862948882,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "9bf7f790",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7239583333333334,
+            "ndcg@10": 0.7761133436720545,
+            "hit@5": 0.875
+          },
+          "chunks": 15
+        },
+        {
+          "id": "099ec052",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.859375,
+            "ndcg@10": 0.8952166136742353,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "6f4a20af",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9270833333333334,
+            "ndcg@10": 0.9456831095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "fa141387",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.91875,
+            "ndcg@10": 0.938611410050375,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "d8c7555b",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.9182835040760192,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "4849751c",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96875,
+            "ndcg@10": 0.9769331095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "50d0a1d7",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7864583333333334,
+            "ndcg@10": 0.8245335040760192,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "197165a6",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.859375,
+            "ndcg@10": 0.8952166136742353,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "e11cb537",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9270833333333334,
+            "ndcg@10": 0.9456831095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "6d43e553",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7256944444444444,
+            "ndcg@10": 0.7910773239232503,
+            "hit@5": 0.875
+          },
+          "chunks": 15
+        },
+        {
+          "id": "9bba51b8",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.859375,
+            "ndcg@10": 0.8952166136742353,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "cd4600b3",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        }
+      ],
+      "default_result": {
+        "mrr": 0.7526041666666666,
+        "best_mrr": 0.96875,
+        "regret": 0.21614583333333337,
+        "rank": 65,
+        "rank_worst_of_ties": 65,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.09722222222222222,
+        "mean_regret_of_grid": 0.13254416060405644
+      }
+    },
+    {
+      "group": "technical",
+      "documents": [
+        "acme_vector_store_guide.md",
+        "acme_api_reference.md"
+      ],
+      "chars": 7405,
+      "golden_counts": {
+        "total": 27,
+        "answerable": 25,
+        "unanswerable": 2,
+        "curated": 27,
+        "synthetic": 0
+      },
+      "doc_type": "general",
+      "corpus_size": "small",
+      "signals_fingerprint": "48bf9bf23dea19b9",
+      "recommendation": {
+        "primaries": {
+          "chunking": {
+            "method": "heading_based",
+            "chunk_size": 600,
+            "overlap": 75
+          },
+          "retrieval": {
+            "strategy": "hybrid"
+          },
+          "reranking": {
+            "method": "flashrank"
+          },
+          "embedding": "retrivex-hash-384"
+        },
+        "augmentations_not_measured": {
+          "chunking": [
+            "parent_child"
+          ],
+          "retrieval": [
+            "metadata_filter"
+          ],
+          "reranking": [
+            "lost_in_middle",
+            "diversity"
+          ]
+        },
+        "confidence": 0.72
+      },
+      "mapped": {
+        "config_id": "18a339d3",
+        "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+        "exact": false,
+        "mismatches": [
+          {
+            "stage": "chunking",
+            "recommended": "heading_based 600/75",
+            "measured": "heading_based 1024/100"
+          }
+        ]
+      },
+      "result": {
+        "mrr": 0.8933333333333333,
+        "best_mrr": 0.98,
+        "regret": 0.08666666666666667,
+        "rank": 13,
+        "rank_worst_of_ties": 20,
+        "tied_with_recommended": 7,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 2,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.027777777777777776,
+        "chance_top3": 0.05555555555555555,
+        "mean_regret_of_grid": 0.1321704144620811
+      },
+      "recommended_cell": {
+        "id": "39d737e9",
+        "label": "heading_based-600 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 flashrank",
+        "status": "ok",
+        "error": null,
+        "metrics": {
+          "mrr@10": 0.8933333333333333,
+          "ndcg@10": 0.9160373731849552,
+          "hit@5": 1.0
+        },
+        "chunks": 32,
+        "in_grid": false
+      },
+      "recommended_result": {
+        "mrr": 0.8933333333333333,
+        "best_mrr": 0.98,
+        "regret": 0.08666666666666667,
+        "rank": 13,
+        "rank_worst_of_ties": 21,
+        "tied_with_recommended": 8,
+        "cells": 73,
+        "top1": false,
+        "top3": false,
+        "best_count": 2,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.0273972602739726,
+        "chance_top3": 0.0547945205479452,
+        "mean_regret_of_grid": 0.13154707545118502
+      },
+      "whole_corpus_result": {
+        "mrr": 0.8366666666666667,
+        "best_mrr": 0.9066666666666667,
+        "regret": 0.07000000000000006,
+        "rank": 13,
+        "rank_worst_of_ties": 13,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.041666666666666664,
+        "mean_regret_of_grid": 0.13017217813051152
+      },
+      "cells": [
+        {
+          "id": "170bf272",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.793047619047619,
+            "ndcg@10": 0.8111902108812545,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "06dc28dd",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.82,
+            "ndcg@10": 0.8316003799458219,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "983cf46e",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8247619047619048,
+            "ndcg@10": 0.8429439427360359,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "56a2ef78",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8163809523809523,
+            "ndcg@10": 0.8507847220416678,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "e24ab5a8",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8440000000000001,
+            "ndcg@10": 0.8661010787592186,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "6165bcc1",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8440476190476189,
+            "ndcg@10": 0.873540943012787,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "63a1fd13",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.809047619047619,
+            "ndcg@10": 0.8226752979749118,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "d176a114",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.82,
+            "ndcg@10": 0.8316003799458219,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "9ab3341a",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.823047619047619,
+            "ndcg@10": 0.8439482377999553,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "d0e19512",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7556666666666666,
+            "ndcg@10": 0.7486188738221847,
+            "hit@5": 0.8
+          },
+          "chunks": 17
+        },
+        {
+          "id": "02ebf58f",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.82,
+            "ndcg@10": 0.8316003799458219,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "0497e0ff",
+          "label": "fixed-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8401587301587301,
+            "ndcg@10": 0.8528900703712939,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "5d16b8de",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7966666666666667,
+            "ndcg@10": 0.8224265412622824,
+            "hit@5": 0.96
+          },
+          "chunks": 23
+        },
+        {
+          "id": "ac8ac754",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8733333333333333,
+            "ndcg@10": 0.9034486265732657,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "eaff61ea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8657142857142857,
+            "ndcg@10": 0.9004387471165904,
+            "hit@5": 0.96
+          },
+          "chunks": 23
+        },
+        {
+          "id": "ffc259af",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.948,
+            "ndcg@10": 0.9548266276160526,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "cb59d4ee",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.82,
+            "ndcg@10": 0.8631399413619956,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "b02eda96",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9333333333333332,
+            "ndcg@10": 0.9464750769511339,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "78808a7c",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.88,
+            "ndcg@10": 0.8879745142838842,
+            "hit@5": 0.96
+          },
+          "chunks": 23
+        },
+        {
+          "id": "ffc9dfea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.87,
+            "ndcg@10": 0.9006756888962015,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "25748006",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9066666666666667,
+            "ndcg@10": 0.9308793209818614,
+            "hit@5": 0.96
+          },
+          "chunks": 23
+        },
+        {
+          "id": "b0e854f2",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7591111111111111,
+            "ndcg@10": 0.7938812981344132,
+            "hit@5": 0.88
+          },
+          "chunks": 23
+        },
+        {
+          "id": "95a8a52b",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8733333333333333,
+            "ndcg@10": 0.9034486265732657,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "d7431a47",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8866666666666667,
+            "ndcg@10": 0.9164705393982279,
+            "hit@5": 0.96
+          },
+          "chunks": 23
+        },
+        {
+          "id": "127c3156",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8013333333333335,
+            "ndcg@10": 0.8546343092912223,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "e3ce12ea",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9202374581391932,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "ed741551",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96,
+            "ndcg@10": 0.968062858901071,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "20966e6b",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.98,
+            "ndcg@10": 0.9820260217087857,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "c872e410",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9202374581391932,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "1feb779a",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.98,
+            "ndcg@10": 0.9771146343223077,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "7db5f023",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9133333333333333,
+            "ndcg@10": 0.9382114364304074,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "11a81eb6",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9202374581391932,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "11ecb4dc",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96,
+            "ndcg@10": 0.968062858901071,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "4edefa2f",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7573333333333333,
+            "ndcg@10": 0.7994474664260636,
+            "hit@5": 0.92
+          },
+          "chunks": 10
+        },
+        {
+          "id": "9f6ec4d3",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9202374581391932,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "d38bab6b",
+          "label": "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.92,
+            "ndcg@10": 0.9374624227946559,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "2d9d07bf",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7833333333333333,
+            "ndcg@10": 0.8157601683778769,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "d1a28c83",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.81,
+            "ndcg@10": 0.8487140209389966,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "ba18084e",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.819047619047619,
+            "ndcg@10": 0.855077607822347,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "93bb1630",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.89,
+            "ndcg@10": 0.910438766749678,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "dc380d7f",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8,
+            "ndcg@10": 0.8441770465506157,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "8e5fdf80",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8833333333333333,
+            "ndcg@10": 0.902989649500783,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "2beaaeff",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.885,
+            "ndcg@10": 0.8991966110462327,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "1a8b4908",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.81,
+            "ndcg@10": 0.8487140209389966,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "3369bbdb",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8813333333333334,
+            "ndcg@10": 0.8963567834831025,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "1a5be684",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7227619047619048,
+            "ndcg@10": 0.7650409995618896,
+            "hit@5": 0.84
+          },
+          "chunks": 18
+        },
+        {
+          "id": "bec35228",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.81,
+            "ndcg@10": 0.8487140209389966,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "ca7dfe0a",
+          "label": "sentence-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8383333333333333,
+            "ndcg@10": 0.868687439658736,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "5b2a0b05",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.84,
+            "ndcg@10": 0.8809487605714332,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "ad48a653",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9160373731849552,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "25395a57",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9160373731849552,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "9ecd5da8",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9333333333333332,
+            "ndcg@10": 0.9504743802857166,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "47dc3da0",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868,
+            "ndcg@10": 0.8967486756171951,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "6fc0c692",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9066666666666667,
+            "ndcg@10": 0.9255629928992386,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "142d1433",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8733333333333333,
+            "ndcg@10": 0.9061859507142915,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "18a339d3",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9160373731849552,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "21a97371",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9133333333333333,
+            "ndcg@10": 0.9308001830420969,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "0c9236a4",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7716666666666667,
+            "ndcg@10": 0.7993356635726098,
+            "hit@5": 0.88
+          },
+          "chunks": 32
+        },
+        {
+          "id": "db5015cc",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9160373731849552,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "b0e214cd",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.879047619047619,
+            "ndcg@10": 0.9041335163754302,
+            "hit@5": 0.96
+          },
+          "chunks": 32
+        },
+        {
+          "id": "9bf7f790",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7733333333333333,
+            "ndcg@10": 0.8182223110925756,
+            "hit@5": 0.92
+          },
+          "chunks": 18
+        },
+        {
+          "id": "099ec052",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7711111111111112,
+            "ndcg@10": 0.8168847556014751,
+            "hit@5": 0.92
+          },
+          "chunks": 18
+        },
+        {
+          "id": "6f4a20af",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8016666666666667,
+            "ndcg@10": 0.8402844331458833,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "fa141387",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8044444444444444,
+            "ndcg@10": 0.8529899603979925,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "d8c7555b",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7694444444444444,
+            "ndcg@10": 0.8184347602203043,
+            "hit@5": 0.92
+          },
+          "chunks": 18
+        },
+        {
+          "id": "4849751c",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8116666666666668,
+            "ndcg@10": 0.8523822089175757,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "50d0a1d7",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8466666666666667,
+            "ndcg@10": 0.8665141982158926,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "197165a6",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7711111111111112,
+            "ndcg@10": 0.8168847556014751,
+            "hit@5": 0.92
+          },
+          "chunks": 18
+        },
+        {
+          "id": "e11cb537",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.825,
+            "ndcg@10": 0.8583811822492764,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "6d43e553",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7363333333333334,
+            "ndcg@10": 0.7782121544820858,
+            "hit@5": 0.84
+          },
+          "chunks": 18
+        },
+        {
+          "id": "9bba51b8",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7711111111111112,
+            "ndcg@10": 0.8168847556014751,
+            "hit@5": 0.92
+          },
+          "chunks": 18
+        },
+        {
+          "id": "cd4600b3",
+          "label": "semantic-512 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8016666666666667,
+            "ndcg@10": 0.8415970457531158,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        }
+      ],
+      "default_result": {
+        "mrr": 0.88,
+        "best_mrr": 0.98,
+        "regret": 0.09999999999999998,
+        "rank": 26,
+        "rank_worst_of_ties": 26,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 2,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none",
+          "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.027777777777777776,
+        "chance_top3": 0.05555555555555555,
+        "mean_regret_of_grid": 0.1321704144620811
+      }
+    }
+  ],
+  "headline": {
+    "excluded_rerankers": [
+      "llm_pointwise"
+    ],
+    "cells": 48,
+    "summary": {
+      "groups": 4,
+      "top1": 0,
+      "top1_unique": 0,
+      "top3": 0,
+      "mean_regret": 0.10754934210526312,
+      "max_regret": 0.1645833333333333,
+      "expected_top1_by_chance": 0.125,
+      "expected_top3_by_chance": 0.2916666666666667,
+      "mean_regret_of_grid": 0.13413122079286757
+    },
+    "recommended_summary": {
+      "groups": 4,
+      "top1": 0,
+      "top1_unique": 0,
+      "top3": 0,
+      "mean_regret": 0.09462627923976605,
+      "max_regret": 0.11979166666666663,
+      "expected_top1_by_chance": 0.12244897959183673,
+      "expected_top3_by_chance": 0.2857142857142857,
+      "mean_regret_of_grid": 0.13332499749586552
+    },
+    "default_summary": {
+      "groups": 4,
+      "top1": 0,
+      "top1_unique": 0,
+      "top3": 0,
+      "mean_regret": 0.1624882301239209,
+      "max_regret": 0.18489583333333337,
+      "expected_top1_by_chance": 0.125,
+      "expected_top3_by_chance": 0.2916666666666667,
+      "mean_regret_of_grid": 0.13413122079286757
+    },
+    "groups": {
+      "code": {
+        "mapped": {
+          "config_id": "ffc9dfea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+        },
+        "result": {
+          "mrr": 0.638888888888889,
+          "best_mrr": 0.7388888888888889,
+          "regret": 0.09999999999999998,
+          "rank": 8,
+          "rank_worst_of_ties": 16,
+          "tied_with_recommended": 8,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.14868055555555557
+        },
+        "recommended_result": {
+          "mrr": 0.6633333333333333,
+          "best_mrr": 0.7388888888888889,
+          "regret": 0.0755555555555556,
+          "rank": 6,
+          "rank_worst_of_ties": 6,
+          "tied_with_recommended": 0,
+          "cells": 49,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none"
+          ],
+          "chance_top1": 0.02040816326530612,
+          "chance_top3": 0.061224489795918366,
+          "mean_regret_of_grid": 0.14718820861678006
+        },
+        "default_result": {
+          "mrr": 0.558042328042328,
+          "best_mrr": 0.7388888888888889,
+          "regret": 0.18084656084656092,
+          "rank": 36,
+          "rank_worst_of_ties": 36,
+          "tied_with_recommended": 0,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "semantic-512 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.14868055555555557
+        }
+      },
+      "policy": {
+        "mapped": {
+          "config_id": "18a339d3",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+        },
+        "result": {
+          "mrr": 0.868421052631579,
+          "best_mrr": 0.9473684210526315,
+          "regret": 0.07894736842105254,
+          "rank": 17,
+          "rank_worst_of_ties": 22,
+          "tied_with_recommended": 5,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.10416666666666667,
+          "mean_regret_of_grid": 0.12085769980506818
+        },
+        "recommended_result": {
+          "mrr": 0.8508771929824562,
+          "best_mrr": 0.9473684210526315,
+          "regret": 0.0964912280701753,
+          "rank": 28,
+          "rank_worst_of_ties": 28,
+          "tied_with_recommended": 0,
+          "cells": 49,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none"
+          ],
+          "chance_top1": 0.02040816326530612,
+          "chance_top3": 0.10204081632653061,
+          "mean_regret_of_grid": 0.12036042487170302
+        },
+        "default_result": {
+          "mrr": 0.7631578947368421,
+          "best_mrr": 0.9473684210526315,
+          "regret": 0.18421052631578938,
+          "rank": 37,
+          "rank_worst_of_ties": 37,
+          "tied_with_recommended": 0,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.10416666666666667,
+          "mean_regret_of_grid": 0.12085769980506818
+        }
+      },
+      "support": {
+        "mapped": {
+          "config_id": "ffc9dfea",
+          "label": "recursive-512/50 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+        },
+        "result": {
+          "mrr": 0.7729166666666667,
+          "best_mrr": 0.9375,
+          "regret": 0.1645833333333333,
+          "rank": 36,
+          "rank_worst_of_ties": 38,
+          "tied_with_recommended": 2,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 3,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25"
+          ],
+          "chance_top1": 0.0625,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.12125547701719579
+        },
+        "recommended_result": {
+          "mrr": 0.8177083333333334,
+          "best_mrr": 0.9375,
+          "regret": 0.11979166666666663,
+          "rank": 23,
+          "rank_worst_of_ties": 26,
+          "tied_with_recommended": 3,
+          "cells": 49,
+          "top1": false,
+          "top3": false,
+          "best_count": 3,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25"
+          ],
+          "chance_top1": 0.061224489795918366,
+          "chance_top3": 0.061224489795918366,
+          "mean_regret_of_grid": 0.12122560333657273
+        },
+        "default_result": {
+          "mrr": 0.7526041666666666,
+          "best_mrr": 0.9375,
+          "regret": 0.18489583333333337,
+          "rank": 41,
+          "rank_worst_of_ties": 41,
+          "tied_with_recommended": 0,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 3,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 semantic \u00b7 bm25"
+          ],
+          "chance_top1": 0.0625,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.12125547701719579
+        }
+      },
+      "technical": {
+        "mapped": {
+          "config_id": "18a339d3",
+          "label": "heading_based-1024 \u00b7 retrivex-hash-384 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+        },
+        "result": {
+          "mrr": 0.8933333333333333,
+          "best_mrr": 0.98,
+          "regret": 0.08666666666666667,
+          "rank": 5,
+          "rank_worst_of_ties": 11,
+          "tied_with_recommended": 6,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.14573115079365076
+        },
+        "recommended_result": {
+          "mrr": 0.8933333333333333,
+          "best_mrr": 0.98,
+          "regret": 0.08666666666666667,
+          "rank": 5,
+          "rank_worst_of_ties": 12,
+          "tied_with_recommended": 7,
+          "cells": 49,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none"
+          ],
+          "chance_top1": 0.02040816326530612,
+          "chance_top3": 0.061224489795918366,
+          "mean_regret_of_grid": 0.1445257531584062
+        },
+        "default_result": {
+          "mrr": 0.88,
+          "best_mrr": 0.98,
+          "regret": 0.09999999999999998,
+          "rank": 14,
+          "rank_worst_of_ties": 14,
+          "tied_with_recommended": 0,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 retrivex-hash-384 \u00b7 keyword \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.14573115079365076
+        }
+      }
+    }
+  }
+}

@@ -4,16 +4,26 @@ Generated from `bench/results/{calibration*,contextual_ab*}/results.json` by `re
 
 ## Result
 
-**With `BAAI/bge-small-en-v1.5` embeddings and the original rules, the recommender run exactly as recommended does worse than a random grid cell and does worse than the fixed default.** Mean regret in MRR@10: recommender 0.161, random 0.104, fixed default 0.044. It picks the best config in 0/4 groups (chance 0.12) and a top-3 config in 0/4 (chance 0.31). The grid cell nearest to each recommendation (mean regret 0.128) does worse than a random cell and does worse than the fixed default. A difference of 0.01 or less counts as no difference. With 4 groups and no significance test, this describes these numbers and nothing wider.
+**With `BAAI/bge-small-en-v1.5` embeddings and the corrected rules, the recommender run exactly as recommended does worse than a random grid cell and does worse than the fixed default.** Mean regret in MRR@10: recommender 0.115, random 0.104, fixed default 0.044. It picks the best config in 0/4 groups (chance 0.12) and a top-3 config in 0/4 (chance 0.31). The grid cell nearest to each recommendation (mean regret 0.128) does worse than a random cell and does worse than the fixed default. A difference of 0.01 or less counts as no difference. With 4 groups and no significance test, this describes these numbers and nothing wider.
+
+With `retrivex-hash-384` the corrected rules give a recommendation that beats a random cell and beats the fixed default (0.095 against 0.134 and 0.162).
 
 Every calibration run over the headline grid (the grid without the stubbed LLM reranker: 48 cells per group). Rules "original" and "corrected" differ only in the short-document modifier.
 
 | embedder | rules | choice | best (ties count) | top-3 | mean regret | max regret |
 |---|---|---|---|---|---|---|
+| `BAAI/bge-small-en-v1.5` | corrected | Recommender, exactly as recommended | 0/4 | 0/4 | 0.115 | 0.149 |
+| `BAAI/bge-small-en-v1.5` | corrected | Recommender, nearest grid cell | 0/4 | 0/4 | 0.128 | 0.165 |
+| `BAAI/bge-small-en-v1.5` | corrected | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 1/4 | 0.044 | 0.059 |
+| `BAAI/bge-small-en-v1.5` | corrected | Random grid cell (expected) | 0.12/4 | 0.31/4 | 0.104 | n/a |
 | `BAAI/bge-small-en-v1.5` | original | Recommender, exactly as recommended | 0/4 | 0/4 | 0.161 | 0.262 |
 | `BAAI/bge-small-en-v1.5` | original | Recommender, nearest grid cell | 0/4 | 0/4 | 0.128 | 0.165 |
 | `BAAI/bge-small-en-v1.5` | original | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 1/4 | 0.044 | 0.059 |
 | `BAAI/bge-small-en-v1.5` | original | Random grid cell (expected) | 0.12/4 | 0.31/4 | 0.104 | n/a |
+| `retrivex-hash-384` | corrected | Recommender, exactly as recommended | 0/4 | 0/4 | 0.095 | 0.120 |
+| `retrivex-hash-384` | corrected | Recommender, nearest grid cell | 0/4 | 0/4 | 0.108 | 0.165 |
+| `retrivex-hash-384` | corrected | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0.162 | 0.185 |
+| `retrivex-hash-384` | corrected | Random grid cell (expected) | 0.12/4 | 0.29/4 | 0.134 | n/a |
 | `retrivex-hash-384` | original | Recommender, exactly as recommended | 0/4 | 0/4 | 0.129 | 0.214 |
 | `retrivex-hash-384` | original | Recommender, nearest grid cell | 0/4 | 0/4 | 0.108 | 0.165 |
 | `retrivex-hash-384` | original | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0.162 | 0.185 |
@@ -33,42 +43,57 @@ Every calibration run over the headline grid (the grid without the stubbed LLM r
 
 For each group: analyse its documents as a project would be, take the rule engine's recommendation (priority accuracy, budget moderate), run the whole sweep grid on those documents and that group's questions, and see where the recommendation lands, both as the nearest grid cell and run exactly as recommended.
 
-### By group: `BAAI/bge-small-en-v1.5`, original rules
+### By group: `BAAI/bge-small-en-v1.5`, corrected rules
 
-Commit a80e198, 2026-12-23T12:59:53+00:00.
+Commit 9000884, 2026-12-23T13:01:36+00:00.
 
 | group | recommended (chunking, retriever, reranker) | exact: MRR@10 (rank) | nearest cell: MRR@10 (rank) | fixed default: MRR@10 (rank) | best MRR@10 | cells at best |
 |---|---|---|---|---|---|---|
-| code | code_aware 200/0, hybrid, flashrank | 0.479 (49/49) | 0.639 (16/48) | 0.682 (10/48) | 0.741 | 1 |
+| code | code_aware 400/0, hybrid, flashrank | 0.663 (13/49) | 0.639 (16/48) | 0.682 (10/48) | 0.741 | 1 |
 | policy | heading_based 512/50, hybrid, flashrank | 0.851 (42/49) | 0.868 (31/48) | 0.961 (8/48) | 1.000 | 1 |
 | support | paragraph 400/50, hybrid, flashrank | 0.818 (34/49) | 0.773 (44/48) | 0.882 (19/48) | 0.938 | 3 |
 | technical | heading_based 600/75, hybrid, flashrank | 0.888 (22/49) | 0.888 (22/48) | 0.980 (2/48) | 1.000 | 1 |
 
-### By group: `retrivex-hash-384`, original rules
+### By group: `retrivex-hash-384`, corrected rules
 
-Commit b4ab1ae, 2026-12-22T09:11:30+00:00.
+Commit 9000884, 2026-12-23T13:01:14+00:00.
 
 | group | recommended (chunking, retriever, reranker) | exact: MRR@10 (rank) | nearest cell: MRR@10 (rank) | fixed default: MRR@10 (rank) | best MRR@10 | cells at best |
 |---|---|---|---|---|---|---|
-| code | code_aware 200/0, hybrid, flashrank | 0.524 (39/49) | 0.639 (8/48) | 0.558 (36/48) | 0.739 | 1 |
+| code | code_aware 400/0, hybrid, flashrank | 0.663 (6/49) | 0.639 (8/48) | 0.558 (36/48) | 0.739 | 1 |
 | policy | heading_based 512/50, hybrid, flashrank | 0.851 (28/49) | 0.868 (17/48) | 0.763 (37/48) | 0.947 | 1 |
 | support | paragraph 400/50, hybrid, flashrank | 0.818 (23/49) | 0.773 (36/48) | 0.753 (41/48) | 0.938 | 3 |
 | technical | heading_based 600/75, hybrid, flashrank | 0.893 (5/49) | 0.893 (5/48) | 0.880 (14/48) | 0.980 | 1 |
+
+## The short-document modifier: before and after
+
+F-SUG-04 takes 200 characters off the chunk size when the text holds under 500 words. Corrected: a `code_aware` choice is no longer made smaller, because the chunker then splits definitions, the same harm that already protects it from a change of method. The input is still the word total of the whole corpus. The reasoning is in `docs/build-log.md` (P22b), written before these runs. The correction was prompted by the P22 result for the code group on this same corpus, so "after" is not an independent test of it.
+
+| embedder | group | recommended before | recommended after | exact before: MRR@10 (rank) | exact after: MRR@10 (rank) |
+|---|---|---|---|---|---|
+| `BAAI/bge-small-en-v1.5` | code | code_aware 200/0, hybrid, flashrank | code_aware 400/0, hybrid, flashrank | 0.479 (49/49) | 0.663 (13/49) |
+| `BAAI/bge-small-en-v1.5` | policy | heading_based 512/50, hybrid, flashrank | unchanged | 0.851 (42/49) | 0.851 (42/49) |
+| `BAAI/bge-small-en-v1.5` | support | paragraph 400/50, hybrid, flashrank | unchanged | 0.818 (34/49) | 0.818 (34/49) |
+| `BAAI/bge-small-en-v1.5` | technical | heading_based 600/75, hybrid, flashrank | unchanged | 0.888 (22/49) | 0.888 (22/49) |
+| `retrivex-hash-384` | code | code_aware 200/0, hybrid, flashrank | code_aware 400/0, hybrid, flashrank | 0.524 (39/49) | 0.663 (6/49) |
+| `retrivex-hash-384` | policy | heading_based 512/50, hybrid, flashrank | unchanged | 0.851 (28/49) | 0.851 (28/49) |
+| `retrivex-hash-384` | support | paragraph 400/50, hybrid, flashrank | unchanged | 0.818 (23/49) | 0.818 (23/49) |
+| `retrivex-hash-384` | technical | heading_based 600/75, hybrid, flashrank | unchanged | 0.893 (5/49) | 0.893 (5/49) |
 
 ## Secondary: the full grid, stubbed reranker included
 
 The `llm_pointwise` cells score with a stub, not a model. They are shown so the headline's exclusion can be checked.
 
-### Full grid: `BAAI/bge-small-en-v1.5`, original rules
+### Full grid: `BAAI/bge-small-en-v1.5`, corrected rules
 
-**The recommender picked the best config in 0/4 groups and a top-3 config in 0/4. Mean regret: 0.146 MRR@10 (largest 0.196).** These figures use the grid cell nearest to each recommendation; 4 of 4 recommendations had no exact cell in the grid. Run exactly as recommended, it is best in 0/4 and top-3 in 0/4, with mean regret 0.179. **Against a cell drawn at random from the grid (mean regret 0.103), the nearest cell is worse than chance (0.146) and the exact recommendation is worse than chance (0.179).** Each group has its own grid of 72 cells.
+**The recommender picked the best config in 0/4 groups and a top-3 config in 0/4. Mean regret: 0.146 MRR@10 (largest 0.196).** These figures use the grid cell nearest to each recommendation; 4 of 4 recommendations had no exact cell in the grid. Run exactly as recommended, it is best in 0/4 and top-3 in 0/4, with mean regret 0.133. **Against a cell drawn at random from the grid (mean regret 0.103), the nearest cell is worse than chance (0.146) and the exact recommendation is worse than chance (0.133).** Each group has its own grid of 72 cells.
 
 Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells share a rank; "best, untied" counts only groups where no other cell matches the recommended one.
 
 | choice | best (ties count) | best, untied | top-3 | mean regret | max regret |
 |---|---|---|---|---|---|
-| Recommender, nearest grid cell (headline) | 0/4 | 0/4 | 0/4 | 0.146 | 0.196 |
-| Recommender, exactly as recommended | 0/4 | 0/4 | 0/4 | 0.179 | 0.304 |
+| Recommender, nearest grid cell | 0/4 | 0/4 | 0/4 | 0.146 | 0.196 |
+| Recommender, exactly as recommended | 0/4 | 0/4 | 0/4 | 0.133 | 0.151 |
 | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 1/4 | 0.062 | 0.102 |
 | Recommender, whole-corpus index | 0/4 | 0/4 | 0/4 | 0.154 | 0.199 |
 
@@ -78,7 +103,7 @@ Chance baseline: a cell drawn at random from the grid would be expected to be be
 
 | group | questions | recommended (chunking, retriever, reranker) | measured cell | exact | MRR@10 | best MRR@10 | regret | rank | tied with it | cells at best |
 |---|---|---|---|---|---|---|---|---|---|---|
-| code | 15 | code_aware 200/0, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.639 | 0.783 | 0.144 | 40/72 | 8 | 1 |
+| code | 15 | code_aware 400/0, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.639 | 0.783 | 0.144 | 40/72 | 8 | 1 |
 | policy | 19 | heading_based 512/50, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.868 | 1.000 | 0.132 | 54/72 | 6 | 1 |
 | support | 16 | paragraph 400/50, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.773 | 0.969 | 0.196 | 68/72 | 2 | 6 |
 | technical | 25 | heading_based 600/75, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.888 | 1.000 | 0.112 | 41/72 | 2 | 1 |
@@ -89,7 +114,7 @@ Ranked among the grid cells plus itself. (`measured` in the recommend API ranks 
 
 | group | configuration | MRR@10 | best MRR@10 | regret | rank |
 |---|---|---|---|---|---|
-| code | code_aware-200, hybrid(a=0.7), flashrank | 0.479 | 0.783 | 0.304 | 73/73 |
+| code | code_aware-400, hybrid(a=0.7), flashrank | 0.663 | 0.783 | 0.120 | 36/73 |
 | policy | heading_based-512, hybrid(a=0.7), flashrank | 0.851 | 1.000 | 0.149 | 66/73 |
 | support | paragraph-400, hybrid(a=0.7), flashrank | 0.818 | 0.969 | 0.151 | 54/73 |
 | technical | heading_based-600, hybrid(a=0.7), flashrank | 0.888 | 1.000 | 0.112 | 41/73 |
@@ -103,7 +128,7 @@ Ranked among the grid cells plus itself. (`measured` in the recommend API ranks 
 
 ### Where the grid could not measure the recommendation exactly
 
-- **code**, chunking: recommended `code_aware 200/0`, measured `recursive 512/50`
+- **code**, chunking: recommended `code_aware 400/0`, measured `recursive 512/50`
 - **policy**, chunking: recommended `heading_based 512/50`, measured `heading_based 1024/100`
 - **support**, chunking: recommended `paragraph 400/50`, measured `recursive 512/50`
 - **technical**, chunking: recommended `heading_based 600/75`, measured `heading_based 1024/100`
@@ -115,16 +140,16 @@ Recommended augmentations are not part of the grid, so none of them was measured
 - **support**: chunking: parent_child; retrieval: metadata_filter; reranking: lost_in_middle, diversity
 - **technical**: chunking: parent_child; retrieval: metadata_filter; reranking: lost_in_middle, diversity
 
-### Full grid: `retrivex-hash-384`, original rules
+### Full grid: `retrivex-hash-384`, corrected rules
 
-**The recommender picked the best config in 0/4 groups and a top-3 config in 0/4. Mean regret: 0.128 MRR@10 (largest 0.196).** These figures use the grid cell nearest to each recommendation; 4 of 4 recommendations had no exact cell in the grid. Run exactly as recommended, it is best in 0/4 and top-3 in 0/4, with mean regret 0.150. **Against a cell drawn at random from the grid (mean regret 0.130), the nearest cell is no different from chance (0.128) and the exact recommendation is worse than chance (0.150).** Each group has its own grid of 72 cells.
+**The recommender picked the best config in 0/4 groups and a top-3 config in 0/4. Mean regret: 0.128 MRR@10 (largest 0.196).** These figures use the grid cell nearest to each recommendation; 4 of 4 recommendations had no exact cell in the grid. Run exactly as recommended, it is best in 0/4 and top-3 in 0/4, with mean regret 0.115. **Against a cell drawn at random from the grid (mean regret 0.130), the nearest cell is no different from chance (0.128) and the exact recommendation is better than chance (0.115).** Each group has its own grid of 72 cells.
 
 Rank is 1 + the number of cells with a strictly higher MRR@10, so tied cells share a rank; "best, untied" counts only groups where no other cell matches the recommended one.
 
 | choice | best (ties count) | best, untied | top-3 | mean regret | max regret |
 |---|---|---|---|---|---|
-| Recommender, nearest grid cell (headline) | 0/4 | 0/4 | 0/4 | 0.128 | 0.196 |
-| Recommender, exactly as recommended | 0/4 | 0/4 | 0/4 | 0.150 | 0.264 |
+| Recommender, nearest grid cell | 0/4 | 0/4 | 0/4 | 0.128 | 0.196 |
+| Recommender, exactly as recommended | 0/4 | 0/4 | 0/4 | 0.115 | 0.151 |
 | Fixed default: recursive 512/50, hybrid, no reranker | 0/4 | 0/4 | 0/4 | 0.183 | 0.231 |
 | Recommender, whole-corpus index | 0/4 | 0/4 | 0/4 | 0.119 | 0.170 |
 
@@ -134,7 +159,7 @@ Chance baseline: a cell drawn at random from the grid would be expected to be be
 
 | group | questions | recommended (chunking, retriever, reranker) | measured cell | exact | MRR@10 | best MRR@10 | regret | rank | tied with it | cells at best |
 |---|---|---|---|---|---|---|---|---|---|---|
-| code | 15 | code_aware 200/0, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.639 | 0.789 | 0.150 | 31/72 | 9 | 1 |
+| code | 15 | code_aware 400/0, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.639 | 0.789 | 0.150 | 31/72 | 9 | 1 |
 | policy | 19 | heading_based 512/50, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.868 | 0.947 | 0.079 | 38/72 | 8 | 6 |
 | support | 16 | paragraph 400/50, hybrid, flashrank | recursive-512/50, hybrid(a=0.7), bm25 | no | 0.773 | 0.969 | 0.196 | 60/72 | 2 | 1 |
 | technical | 25 | heading_based 600/75, hybrid, flashrank | heading_based-1024, hybrid(a=0.7), bm25 | no | 0.893 | 0.980 | 0.087 | 13/72 | 7 | 2 |
@@ -145,7 +170,7 @@ Ranked among the grid cells plus itself. (`measured` in the recommend API ranks 
 
 | group | configuration | MRR@10 | best MRR@10 | regret | rank |
 |---|---|---|---|---|---|
-| code | code_aware-200, hybrid(a=0.7), flashrank | 0.524 | 0.789 | 0.264 | 63/73 |
+| code | code_aware-400, hybrid(a=0.7), flashrank | 0.663 | 0.789 | 0.126 | 22/73 |
 | policy | heading_based-512, hybrid(a=0.7), flashrank | 0.851 | 0.947 | 0.096 | 52/73 |
 | support | paragraph-400, hybrid(a=0.7), flashrank | 0.818 | 0.969 | 0.151 | 42/73 |
 | technical | heading_based-600, hybrid(a=0.7), flashrank | 0.893 | 0.980 | 0.087 | 13/73 |
@@ -159,7 +184,7 @@ Ranked among the grid cells plus itself. (`measured` in the recommend API ranks 
 
 ### Where the grid could not measure the recommendation exactly
 
-- **code**, chunking: recommended `code_aware 200/0`, measured `recursive 512/50`
+- **code**, chunking: recommended `code_aware 400/0`, measured `recursive 512/50`
 - **policy**, chunking: recommended `heading_based 512/50`, measured `heading_based 1024/100`
 - **support**, chunking: recommended `paragraph 400/50`, measured `recursive 512/50`
 - **technical**, chunking: recommended `heading_based 600/75`, measured `heading_based 1024/100`

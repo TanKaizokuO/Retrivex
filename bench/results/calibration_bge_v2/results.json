@@ -1,0 +1,4522 @@
+{
+  "schema_version": 1,
+  "kind": "calibration",
+  "metric": "mrr@10",
+  "rules_revision": 2,
+  "environment": {
+    "generated_at": "2026-12-23T13:01:36+00:00",
+    "git_sha": "9000884",
+    "retrivex_version": "0.1.0",
+    "python": "3.12.12",
+    "embedding_providers": {
+      "BAAI/bge-small-en-v1.5": "local"
+    },
+    "llm_provider": "fake",
+    "llm_model": "fake",
+    "corpus": "corpus",
+    "golden": "acme.jsonl",
+    "label_source": "agent-curated (not human labels)"
+  },
+  "priority": "accuracy",
+  "budget": "moderate",
+  "spec": {
+    "name": "default",
+    "chunkers": [
+      {
+        "method": "fixed",
+        "chunk_size": 512,
+        "overlap": 50,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "recursive",
+        "chunk_size": 1024,
+        "overlap": 100,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "sentence",
+        "chunk_size": 512,
+        "overlap": 50,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "heading_based",
+        "chunk_size": 1024,
+        "overlap": 100,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      },
+      {
+        "method": "semantic",
+        "chunk_size": 512,
+        "overlap": 50,
+        "min_chunk_size": 100,
+        "threshold": 0.5,
+        "threshold_percentile": 90,
+        "window_size": 0,
+        "window_overlap": 0,
+        "base_method": "recursive"
+      }
+    ],
+    "embedding_models": [
+      "BAAI/bge-small-en-v1.5"
+    ],
+    "retrievers": [
+      {
+        "name": "semantic",
+        "params": {}
+      },
+      {
+        "name": "keyword",
+        "params": {}
+      },
+      {
+        "name": "hybrid",
+        "params": {
+          "alpha": 0.7
+        }
+      },
+      {
+        "name": "mmr",
+        "params": {
+          "mmr_lambda": 0.5
+        }
+      }
+    ],
+    "rerankers": [
+      {
+        "name": "none",
+        "model": null,
+        "parameters": {}
+      },
+      {
+        "name": "bm25",
+        "model": null,
+        "parameters": {}
+      },
+      {
+        "name": "llm_pointwise",
+        "model": null,
+        "parameters": {}
+      }
+    ],
+    "k_values": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "recall_ks": [],
+    "groups": null,
+    "documents": null,
+    "seed": 42,
+    "candidates": 20,
+    "fetch_k": 20
+  },
+  "summary": {
+    "groups": 4,
+    "top1": 0,
+    "top1_unique": 0,
+    "top3": 0,
+    "mean_regret": 0.14596418128654967,
+    "max_regret": 0.1958333333333333,
+    "expected_top1_by_chance": 0.125,
+    "expected_top3_by_chance": 0.3333333333333333,
+    "mean_regret_of_grid": 0.10328715536429808
+  },
+  "default_summary": {
+    "groups": 4,
+    "top1": 0,
+    "top1_unique": 0,
+    "top3": 1,
+    "mean_regret": 0.06196663533834587,
+    "max_regret": 0.10158730158730156,
+    "expected_top1_by_chance": 0.125,
+    "expected_top3_by_chance": 0.3333333333333333,
+    "mean_regret_of_grid": 0.10328715536429808
+  },
+  "whole_corpus_summary": {
+    "groups": 4,
+    "top1": 0,
+    "top1_unique": 0,
+    "top3": 0,
+    "mean_regret": 0.15436116332497907,
+    "max_regret": 0.19936507936507925,
+    "expected_top1_by_chance": 0.125,
+    "expected_top3_by_chance": 0.20833333333333331,
+    "mean_regret_of_grid": 0.11179301238242209
+  },
+  "recommended_summary": {
+    "groups": 4,
+    "top1": 0,
+    "top1_unique": 0,
+    "top3": 0,
+    "mean_regret": 0.1330411184210526,
+    "max_regret": 0.15104166666666663,
+    "expected_top1_by_chance": 0.1232876712328767,
+    "expected_top3_by_chance": 0.3287671232876712,
+    "mean_regret_of_grid": 0.10369474389932214
+  },
+  "groups": [
+    {
+      "group": "code",
+      "documents": [
+        "retry_utils.py",
+        "rate_limiter.ts"
+      ],
+      "chars": 4005,
+      "golden_counts": {
+        "total": 16,
+        "answerable": 15,
+        "unanswerable": 1,
+        "curated": 16,
+        "synthetic": 0
+      },
+      "doc_type": "code",
+      "corpus_size": "small",
+      "signals_fingerprint": "b0eab35aee8c2557",
+      "recommendation": {
+        "primaries": {
+          "chunking": {
+            "method": "code_aware",
+            "chunk_size": 400,
+            "overlap": 0
+          },
+          "retrieval": {
+            "strategy": "hybrid"
+          },
+          "reranking": {
+            "method": "flashrank"
+          },
+          "embedding": "BAAI/bge-small-en-v1.5"
+        },
+        "augmentations_not_measured": {
+          "reranking": [
+            "lost_in_middle"
+          ]
+        },
+        "confidence": 0.65
+      },
+      "mapped": {
+        "config_id": "7ccc8946",
+        "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+        "exact": false,
+        "mismatches": [
+          {
+            "stage": "chunking",
+            "recommended": "code_aware 400/0",
+            "measured": "recursive 512/50"
+          }
+        ]
+      },
+      "result": {
+        "mrr": 0.638888888888889,
+        "best_mrr": 0.7833333333333333,
+        "regret": 0.14444444444444438,
+        "rank": 40,
+        "rank_worst_of_ties": 48,
+        "tied_with_recommended": 8,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.041666666666666664,
+        "mean_regret_of_grid": 0.1252031893004115
+      },
+      "recommended_cell": {
+        "id": "a8d8205f",
+        "label": "code_aware-400 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 flashrank",
+        "status": "ok",
+        "error": null,
+        "metrics": {
+          "mrr@10": 0.6633333333333333,
+          "ndcg@10": 0.7519304938705252,
+          "hit@5": 1.0
+        },
+        "chunks": 15,
+        "in_grid": false
+      },
+      "recommended_result": {
+        "mrr": 0.6633333333333333,
+        "best_mrr": 0.7833333333333333,
+        "regret": 0.12,
+        "rank": 36,
+        "rank_worst_of_ties": 36,
+        "tied_with_recommended": 0,
+        "cells": 73,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.0136986301369863,
+        "chance_top3": 0.0410958904109589,
+        "mean_regret_of_grid": 0.12513191273465246
+      },
+      "whole_corpus_result": {
+        "mrr": 0.4768253968253969,
+        "best_mrr": 0.6761904761904761,
+        "regret": 0.19936507936507925,
+        "rank": 53,
+        "rank_worst_of_ties": 54,
+        "tied_with_recommended": 1,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.041666666666666664,
+        "mean_regret_of_grid": 0.12655129335684884
+      },
+      "cells": [
+        {
+          "id": "81e45794",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7305555555555556,
+            "ndcg@10": 0.7767316833153254,
+            "hit@5": 0.8666666666666667
+          },
+          "chunks": 9
+        },
+        {
+          "id": "ea4b054a",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5151851851851852,
+            "ndcg@10": 0.6283879344119433,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "41f12d17",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7796296296296297,
+            "ndcg@10": 0.8275524566685651,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "eb39a81e",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6355555555555555,
+            "ndcg@10": 0.6992946485343813,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "1d851399",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5522222222222222,
+            "ndcg@10": 0.6328438911106111,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "aae0bb1d",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6611111111111111,
+            "ndcg@10": 0.7237555867134274,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "908a894d",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7407407407407407,
+            "ndcg@10": 0.7751110489701365,
+            "hit@5": 0.8666666666666667
+          },
+          "chunks": 9
+        },
+        {
+          "id": "f7923b86",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5151851851851852,
+            "ndcg@10": 0.6283879344119433,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "25b64eb7",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7462962962962963,
+            "ndcg@10": 0.7947621279291989,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "672c4ebe",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6901851851851852,
+            "ndcg@10": 0.7375009981218336,
+            "hit@5": 0.8666666666666667
+          },
+          "chunks": 9
+        },
+        {
+          "id": "5b132328",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5151851851851852,
+            "ndcg@10": 0.6283879344119433,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "67f2ecb8",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.774074074074074,
+            "ndcg@10": 0.8200971956194487,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 9
+        },
+        {
+          "id": "4d23e166",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5944444444444444,
+            "ndcg@10": 0.6899608770916881,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "0546c69d",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7042734603259256,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "7799a1a4",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6777777777777777,
+            "ndcg@10": 0.7347686737818803,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "cf22586a",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7133333333333333,
+            "ndcg@10": 0.7377903815861675,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "c73cbbb5",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7055555555555556,
+            "ndcg@10": 0.7318649628698563,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "7d7064c5",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7666666666666667,
+            "ndcg@10": 0.7762886859579506,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "b63f78a4",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6817460317460318,
+            "ndcg@10": 0.7370325544049136,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "7ccc8946",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7042734603259256,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "beeee136",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7388888888888889,
+            "ndcg@10": 0.7680467257971841,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "81002dc6",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.4974603174603175,
+            "ndcg@10": 0.5807538565309923,
+            "hit@5": 0.8
+          },
+          "chunks": 13
+        },
+        {
+          "id": "75a438d7",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7042734603259256,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "88960d32",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6666666666666666,
+            "ndcg@10": 0.7182478019907842,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "ab1eefd3",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6055555555555556,
+            "ndcg@10": 0.7037896744264154,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "73d223ff",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "90fc1dff",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7333333333333333,
+            "ndcg@10": 0.7978947224423274,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "9fc8ff8a",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7166666666666667,
+            "ndcg@10": 0.7637190426568911,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "b58095ae",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.611111111111111,
+            "ndcg@10": 0.698204564771079,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "cfbb508e",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7333333333333333,
+            "ndcg@10": 0.7799575238064734,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "a0025893",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6722222222222223,
+            "ndcg@10": 0.754580308235943,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "9b71740f",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "e1831ba1",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7444444444444444,
+            "ndcg@10": 0.8066233726804246,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "19a78196",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5666666666666667,
+            "ndcg@10": 0.6582044489574616,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "75668e96",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "2891e966",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7555555555555556,
+            "ndcg@10": 0.8008756617249817,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "1fc83b51",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6544444444444444,
+            "ndcg@10": 0.7401608919222469,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "95bde373",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5622222222222223,
+            "ndcg@10": 0.6605614607288228,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "9068a69f",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6777777777777777,
+            "ndcg@10": 0.7590158851602956,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "bc787c0c",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6555555555555556,
+            "ndcg@10": 0.723625649363612,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "8b4a34ac",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6133333333333333,
+            "ndcg@10": 0.6858422390812378,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "64872301",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7333333333333333,
+            "ndcg@10": 0.7865173729438486,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "c896dcaf",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6555555555555556,
+            "ndcg@10": 0.7419744365850475,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 13
+        },
+        {
+          "id": "47a0b345",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5622222222222223,
+            "ndcg@10": 0.6605614607288228,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "78dbe7c4",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7166666666666667,
+            "ndcg@10": 0.7877276556985219,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "b0312dcd",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5962698412698413,
+            "ndcg@10": 0.6755958434528156,
+            "hit@5": 0.8
+          },
+          "chunks": 13
+        },
+        {
+          "id": "afeeb31e",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5622222222222223,
+            "ndcg@10": 0.6605614607288228,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "94ed991b",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7222222222222222,
+            "ndcg@10": 0.7854216011492631,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "64f46875",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6055555555555556,
+            "ndcg@10": 0.7037896744264154,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "1604155a",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "45d7554b",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7333333333333333,
+            "ndcg@10": 0.7978947224423274,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "3f2175a0",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7166666666666667,
+            "ndcg@10": 0.7637190426568911,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "38a9933f",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.611111111111111,
+            "ndcg@10": 0.698204564771079,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "07e36041",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7333333333333333,
+            "ndcg@10": 0.7799575238064734,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "ccf686d7",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6722222222222223,
+            "ndcg@10": 0.754580308235943,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "3aec6e20",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "244f2019",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7444444444444444,
+            "ndcg@10": 0.8066233726804246,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "6182c99e",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5666666666666667,
+            "ndcg@10": 0.6582044489574616,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "67975040",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.638888888888889,
+            "ndcg@10": 0.7210609890318552,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "7e33d371",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7555555555555556,
+            "ndcg@10": 0.8008756617249817,
+            "hit@5": 1.0
+          },
+          "chunks": 6
+        },
+        {
+          "id": "99c236e3",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.6377777777777778,
+            "ndcg@10": 0.7264612158505857,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "15f93d4f",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5133333333333333,
+            "ndcg@10": 0.6373132680833024,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 11
+        },
+        {
+          "id": "df4e530b",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7166666666666667,
+            "ndcg@10": 0.788231054585851,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "805a1c9f",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7,
+            "ndcg@10": 0.776462109171702,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "57b1cd00",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5544444444444444,
+            "ndcg@10": 0.6680680799632965,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "e682aa47",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7833333333333333,
+            "ndcg@10": 0.8390216883953787,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "8c89f5e8",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7055555555555556,
+            "ndcg@10": 0.7789879289956367,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "5c7d6f3d",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5133333333333333,
+            "ndcg@10": 0.6373132680833024,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 11
+        },
+        {
+          "id": "06095f2a",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.75,
+            "ndcg@10": 0.8128357376810872,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "8f38c17b",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.603968253968254,
+            "ndcg@10": 0.6922187996966959,
+            "hit@5": 0.7333333333333333
+          },
+          "chunks": 11
+        },
+        {
+          "id": "46e04dc2",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.5133333333333333,
+            "ndcg@10": 0.6373132680833024,
+            "hit@5": 0.9333333333333333
+          },
+          "chunks": 11
+        },
+        {
+          "id": "59284e73",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7555555555555556,
+            "ndcg@10": 0.8169428251240772,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        }
+      ],
+      "default_result": {
+        "mrr": 0.6817460317460318,
+        "best_mrr": 0.7833333333333333,
+        "regret": 0.10158730158730156,
+        "rank": 30,
+        "rank_worst_of_ties": 30,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.041666666666666664,
+        "mean_regret_of_grid": 0.1252031893004115
+      }
+    },
+    {
+      "group": "policy",
+      "documents": [
+        "data_retention_policy.txt",
+        "onboarding_handbook.docx"
+      ],
+      "chars": 5186,
+      "golden_counts": {
+        "total": 20,
+        "answerable": 19,
+        "unanswerable": 1,
+        "curated": 20,
+        "synthetic": 0
+      },
+      "doc_type": "general",
+      "corpus_size": "small",
+      "signals_fingerprint": "5ed13940b05b172a",
+      "recommendation": {
+        "primaries": {
+          "chunking": {
+            "method": "heading_based",
+            "chunk_size": 512,
+            "overlap": 50
+          },
+          "retrieval": {
+            "strategy": "hybrid"
+          },
+          "reranking": {
+            "method": "flashrank"
+          },
+          "embedding": "BAAI/bge-small-en-v1.5"
+        },
+        "augmentations_not_measured": {
+          "chunking": [
+            "parent_child"
+          ],
+          "retrieval": [
+            "metadata_filter"
+          ],
+          "reranking": [
+            "lost_in_middle",
+            "diversity"
+          ]
+        },
+        "confidence": 0.63
+      },
+      "mapped": {
+        "config_id": "3aec6e20",
+        "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+        "exact": false,
+        "mismatches": [
+          {
+            "stage": "chunking",
+            "recommended": "heading_based 512/50",
+            "measured": "heading_based 1024/100"
+          }
+        ]
+      },
+      "result": {
+        "mrr": 0.868421052631579,
+        "best_mrr": 1.0,
+        "regret": 0.13157894736842102,
+        "rank": 54,
+        "rank_worst_of_ties": 60,
+        "tied_with_recommended": 6,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.1527777777777778,
+        "mean_regret_of_grid": 0.08495196324143693
+      },
+      "recommended_cell": {
+        "id": "7149f5c1",
+        "label": "heading_based-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 flashrank",
+        "status": "ok",
+        "error": null,
+        "metrics": {
+          "mrr@10": 0.8508771929824562,
+          "ndcg@10": 0.8871196654668133,
+          "hit@5": 0.9473684210526315
+        },
+        "chunks": 16,
+        "in_grid": false
+      },
+      "recommended_result": {
+        "mrr": 0.8508771929824562,
+        "best_mrr": 1.0,
+        "regret": 0.14912280701754377,
+        "rank": 66,
+        "rank_worst_of_ties": 66,
+        "tied_with_recommended": 0,
+        "cells": 73,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+        ],
+        "chance_top1": 0.0136986301369863,
+        "chance_top3": 0.1506849315068493,
+        "mean_regret_of_grid": 0.08583101589590417
+      },
+      "whole_corpus_result": {
+        "mrr": 0.8394736842105263,
+        "best_mrr": 0.9736842105263158,
+        "regret": 0.13421052631578956,
+        "rank": 59,
+        "rank_worst_of_ties": 60,
+        "tied_with_recommended": 1,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 6,
+        "best_labels": [
+          "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.08333333333333333,
+        "chance_top3": 0.08333333333333333,
+        "mean_regret_of_grid": 0.0827105379188713
+      },
+      "cells": [
+        {
+          "id": "81e45794",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9398539020580197,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "ea4b054a",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9022556390977443,
+            "ndcg@10": 0.9285203025022459,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "41f12d17",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9605263157894737,
+            "ndcg@10": 0.9737508334390467,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "eb39a81e",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8759398496240601,
+            "ndcg@10": 0.9123848500610496,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "1d851399",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8671679197994987,
+            "ndcg@10": 0.9022045130285617,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "aae0bb1d",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8789473684210526,
+            "ndcg@10": 0.9196519847575505,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "908a894d",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9649122807017543,
+            "ndcg@10": 0.9633122987682414,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "f7923b86",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9022556390977443,
+            "ndcg@10": 0.9285203025022459,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "25b64eb7",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9605263157894737,
+            "ndcg@10": 0.969525611815267,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "672c4ebe",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9122807017543859,
+            "ndcg@10": 0.8985924995513833,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "5b132328",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9022556390977443,
+            "ndcg@10": 0.9285203025022459,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 12
+        },
+        {
+          "id": "67f2ecb8",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9605263157894737,
+            "ndcg@10": 0.9685366499231023,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "4d23e166",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.9582568720168038,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "0546c69d",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8601503759398496,
+            "ndcg@10": 0.8971853218728008,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "7799a1a4",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9605263157894737,
+            "ndcg@10": 0.972761871546882,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "cf22586a",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8280701754385964,
+            "ndcg@10": 0.8721308275750695,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "c73cbbb5",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8135964912280702,
+            "ndcg@10": 0.8632484797201405,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "7d7064c5",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.903947980242477,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "b63f78a4",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9605263157894737,
+            "ndcg@10": 0.969525611815267,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "7ccc8946",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8601503759398496,
+            "ndcg@10": 0.8971853218728008,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "beeee136",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9605263157894737,
+            "ndcg@10": 0.9737508334390467,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "81002dc6",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9548872180451128,
+            "ndcg@10": 0.9415202679907775,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "75a438d7",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8601503759398496,
+            "ndcg@10": 0.8971853218728008,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "88960d32",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9578947368421052,
+            "ndcg@10": 0.9713476394519716,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "ab1eefd3",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9385964912280701,
+            "ndcg@10": 0.9411686932791192,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "73d223ff",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9396048632807322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "90fc1dff",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.9838645475588037,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "9fc8ff8a",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9473684210526315,
+            "ndcg@10": 0.9557403157219283,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "b58095ae",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8947368421052632,
+            "ndcg@10": 0.9276946324633155,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "cfbb508e",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9473684210526315,
+            "ndcg@10": 0.9602145761229955,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "a0025893",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 1.0,
+            "ndcg@10": 0.9935376481756868,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "9b71740f",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9396048632807322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "e1831ba1",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.9838645475588037,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "19a78196",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9228070175438597,
+            "ndcg@10": 0.9162207326657522,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "75668e96",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.9396048632807322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "2891e966",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.9838645475588037,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "1fc83b51",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8859649122807017,
+            "ndcg@10": 0.9123035295494802,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "95bde373",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.8830520965003213,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "9068a69f",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9342105263157895,
+            "ndcg@10": 0.9437334159640083,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "bc787c0c",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8145363408521303,
+            "ndcg@10": 0.8434644369168074,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "8b4a34ac",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8320802005012532,
+            "ndcg@10": 0.8559981470671805,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "64872301",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9078947368421053,
+            "ndcg@10": 0.9135516978578488,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "c896dcaf",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9385964912280701,
+            "ndcg@10": 0.9476976680161635,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "47a0b345",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.8830520965003213,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "78dbe7c4",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9342105263157895,
+            "ndcg@10": 0.9437334159640083,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "b0312dcd",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8540100250626566,
+            "ndcg@10": 0.88754768218913,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "afeeb31e",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.8830520965003213,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 13
+        },
+        {
+          "id": "94ed991b",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9315789473684211,
+            "ndcg@10": 0.9423191838690981,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "64f46875",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.9763500285641918,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "1604155a",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.9072177154809882,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "45d7554b",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.9838645475588037,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "3f2175a0",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8947368421052632,
+            "ndcg@10": 0.9224172436692373,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "38a9933f",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8333333333333334,
+            "ndcg@10": 0.8841912233781364,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "07e36041",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9210526315789473,
+            "ndcg@10": 0.940789826310967,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "ccf686d7",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.9805752501879714,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "3aec6e20",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.9072177154809882,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "244f2019",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.9838645475588037,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "6182c99e",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9649122807017543,
+            "ndcg@10": 0.9465858623811315,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "67975040",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868421052631579,
+            "ndcg@10": 0.9072177154809882,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "7e33d371",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.9838645475588037,
+            "hit@5": 1.0
+          },
+          "chunks": 11
+        },
+        {
+          "id": "99c236e3",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9473684210526315,
+            "ndcg@10": 0.9501957677883215,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "15f93d4f",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9022556390977443,
+            "ndcg@10": 0.9211138161603012,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "df4e530b",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9605263157894737,
+            "ndcg@10": 0.972761871546882,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "805a1c9f",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.849624060150376,
+            "ndcg@10": 0.8906067271311361,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "57b1cd00",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7785087719298245,
+            "ndcg@10": 0.837984857416755,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "e682aa47",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8789473684210526,
+            "ndcg@10": 0.9130733900158859,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "8c89f5e8",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9736842105263158,
+            "ndcg@10": 0.979224223371195,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "5c7d6f3d",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9022556390977443,
+            "ndcg@10": 0.9211138161603012,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "06095f2a",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9605263157894737,
+            "ndcg@10": 0.972761871546882,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "8f38c17b",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9385964912280701,
+            "ndcg@10": 0.9450318499782874,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "46e04dc2",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9022556390977443,
+            "ndcg@10": 0.9211138161603012,
+            "hit@5": 0.9473684210526315
+          },
+          "chunks": 15
+        },
+        {
+          "id": "59284e73",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9605263157894737,
+            "ndcg@10": 0.972761871546882,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        }
+      ],
+      "default_result": {
+        "mrr": 0.9605263157894737,
+        "best_mrr": 1.0,
+        "regret": 0.03947368421052633,
+        "rank": 14,
+        "rank_worst_of_ties": 22,
+        "tied_with_recommended": 8,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.1527777777777778,
+        "mean_regret_of_grid": 0.08495196324143693
+      }
+    },
+    {
+      "group": "support",
+      "documents": [
+        "faq.txt",
+        "release_notes.md",
+        "incident_report.pdf"
+      ],
+      "chars": 5067,
+      "golden_counts": {
+        "total": 17,
+        "answerable": 16,
+        "unanswerable": 1,
+        "curated": 17,
+        "synthetic": 0
+      },
+      "doc_type": "support",
+      "corpus_size": "small",
+      "signals_fingerprint": "adf522685d74c183",
+      "recommendation": {
+        "primaries": {
+          "chunking": {
+            "method": "paragraph",
+            "chunk_size": 400,
+            "overlap": 50
+          },
+          "retrieval": {
+            "strategy": "hybrid"
+          },
+          "reranking": {
+            "method": "flashrank"
+          },
+          "embedding": "BAAI/bge-small-en-v1.5"
+        },
+        "augmentations_not_measured": {
+          "chunking": [
+            "parent_child"
+          ],
+          "retrieval": [
+            "metadata_filter"
+          ],
+          "reranking": [
+            "lost_in_middle",
+            "diversity"
+          ]
+        },
+        "confidence": 0.69
+      },
+      "mapped": {
+        "config_id": "7ccc8946",
+        "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+        "exact": false,
+        "mismatches": [
+          {
+            "stage": "chunking",
+            "recommended": "paragraph 400/50",
+            "measured": "recursive 512/50"
+          }
+        ]
+      },
+      "result": {
+        "mrr": 0.7729166666666667,
+        "best_mrr": 0.96875,
+        "regret": 0.1958333333333333,
+        "rank": 68,
+        "rank_worst_of_ties": 70,
+        "tied_with_recommended": 2,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 6,
+        "best_labels": [
+          "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.08333333333333333,
+        "chance_top3": 0.08333333333333333,
+        "mean_regret_of_grid": 0.09931313381834214
+      },
+      "recommended_cell": {
+        "id": "d4e09540",
+        "label": "paragraph-400 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 flashrank",
+        "status": "ok",
+        "error": null,
+        "metrics": {
+          "mrr@10": 0.8177083333333334,
+          "ndcg@10": 0.8562925708828635,
+          "hit@5": 1.0
+        },
+        "chunks": 18,
+        "in_grid": false
+      },
+      "recommended_result": {
+        "mrr": 0.8177083333333334,
+        "best_mrr": 0.96875,
+        "regret": 0.15104166666666663,
+        "rank": 54,
+        "rank_worst_of_ties": 58,
+        "tied_with_recommended": 4,
+        "cells": 73,
+        "top1": false,
+        "top3": false,
+        "best_count": 6,
+        "best_labels": [
+          "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.0821917808219178,
+        "chance_top3": 0.0821917808219178,
+        "mean_regret_of_grid": 0.10002174385736029
+      },
+      "whole_corpus_result": {
+        "mrr": 0.8020833333333334,
+        "best_mrr": 0.9583333333333334,
+        "regret": 0.15625,
+        "rank": 44,
+        "rank_worst_of_ties": 50,
+        "tied_with_recommended": 6,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.041666666666666664,
+        "mean_regret_of_grid": 0.12386326058201062
+      },
+      "cells": [
+        {
+          "id": "81e45794",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.9234954985160131,
+            "hit@5": 0.9375
+          },
+          "chunks": 12
+        },
+        {
+          "id": "ea4b054a",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.913266053397781,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "41f12d17",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96875,
+            "ndcg@10": 0.9769331095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "eb39a81e",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.85625,
+            "ndcg@10": 0.8963836698746704,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "1d851399",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.859375,
+            "ndcg@10": 0.8901991629959971,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "aae0bb1d",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "908a894d",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8854166666666666,
+            "ndcg@10": 0.9086117177124453,
+            "hit@5": 0.9375
+          },
+          "chunks": 12
+        },
+        {
+          "id": "f7923b86",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.913266053397781,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "25b64eb7",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96875,
+            "ndcg@10": 0.9769331095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "672c4ebe",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.8974056234027663,
+            "hit@5": 0.9375
+          },
+          "chunks": 12
+        },
+        {
+          "id": "5b132328",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.913266053397781,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "67f2ecb8",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96875,
+            "ndcg@10": 0.9769331095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 12
+        },
+        {
+          "id": "4d23e166",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.88125,
+            "ndcg@10": 0.9017587280499283,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "0546c69d",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7729166666666667,
+            "ndcg@10": 0.8343927366815147,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "7799a1a4",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.92578187811641,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "cf22586a",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7604166666666666,
+            "ndcg@10": 0.8102144362293557,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "c73cbbb5",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7916666666666666,
+            "ndcg@10": 0.8332813266311397,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "7d7064c5",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8125,
+            "ndcg@10": 0.8464818869075941,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "b63f78a4",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8819444444444444,
+            "ndcg@10": 0.910180593925431,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "7ccc8946",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7729166666666667,
+            "ndcg@10": 0.8343927366815147,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "beeee136",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.92578187811641,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "81002dc6",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8645833333333334,
+            "ndcg@10": 0.8738296661941383,
+            "hit@5": 0.9375
+          },
+          "chunks": 15
+        },
+        {
+          "id": "75a438d7",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7729166666666667,
+            "ndcg@10": 0.8343927366815147,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "88960d32",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8958333333333334,
+            "ndcg@10": 0.9175987685181939,
+            "hit@5": 1.0
+          },
+          "chunks": 15
+        },
+        {
+          "id": "ab1eefd3",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9270833333333334,
+            "ndcg@10": 0.9456831095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "73d223ff",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "90fc1dff",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96875,
+            "ndcg@10": 0.9769331095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "9fc8ff8a",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.9182835040760192,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "b58095ae",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.921875,
+            "ndcg@10": 0.9413503944778031,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "cfbb508e",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "a0025893",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9270833333333334,
+            "ndcg@10": 0.9456831095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "9b71740f",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "e1831ba1",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96875,
+            "ndcg@10": 0.9769331095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "19a78196",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9114583333333334,
+            "ndcg@10": 0.9331672848795871,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "75668e96",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9375,
+            "ndcg@10": 0.9538662191964322,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "2891e966",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96875,
+            "ndcg@10": 0.9769331095982161,
+            "hit@5": 1.0
+          },
+          "chunks": 7
+        },
+        {
+          "id": "1fc83b51",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8177083333333334,
+            "ndcg@10": 0.8562925708828635,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "95bde373",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8177083333333334,
+            "ndcg@10": 0.8652160621889651,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "9068a69f",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.859375,
+            "ndcg@10": 0.8875425708828635,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "bc787c0c",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7833333333333333,
+            "ndcg@10": 0.8262096270832986,
+            "hit@5": 0.9375
+          },
+          "chunks": 13
+        },
+        {
+          "id": "8b4a34ac",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.796875,
+            "ndcg@10": 0.8339660621889651,
+            "hit@5": 0.9375
+          },
+          "chunks": 13
+        },
+        {
+          "id": "64872301",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8125,
+            "ndcg@10": 0.8448024862948882,
+            "hit@5": 0.9375
+          },
+          "chunks": 13
+        },
+        {
+          "id": "c896dcaf",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.778125,
+            "ndcg@10": 0.8288105730463721,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "47a0b345",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8177083333333334,
+            "ndcg@10": 0.8652160621889651,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "78dbe7c4",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.796875,
+            "ndcg@10": 0.8503322813853972,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "b0312dcd",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7693452380952381,
+            "ndcg@10": 0.7971655979033936,
+            "hit@5": 0.875
+          },
+          "chunks": 13
+        },
+        {
+          "id": "afeeb31e",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8177083333333334,
+            "ndcg@10": 0.8652160621889651,
+            "hit@5": 1.0
+          },
+          "chunks": 13
+        },
+        {
+          "id": "94ed991b",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8125,
+            "ndcg@10": 0.8464818869075941,
+            "hit@5": 0.9375
+          },
+          "chunks": 13
+        },
+        {
+          "id": "64f46875",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.809375,
+            "ndcg@10": 0.8442525947229583,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "1604155a",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8541666666666666,
+            "ndcg@10": 0.8882005602764543,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "45d7554b",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8802083333333334,
+            "ndcg@10": 0.9145155019125106,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "3f2175a0",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8333333333333334,
+            "ndcg@10": 0.859686267098456,
+            "hit@5": 0.9375
+          },
+          "chunks": 18
+        },
+        {
+          "id": "38a9933f",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.828125,
+            "ndcg@10": 0.8520646759786851,
+            "hit@5": 0.9375
+          },
+          "chunks": 18
+        },
+        {
+          "id": "07e36041",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.875,
+            "ndcg@10": 0.890936267098456,
+            "hit@5": 0.9375
+          },
+          "chunks": 18
+        },
+        {
+          "id": "ccf686d7",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.84375,
+            "ndcg@10": 0.8721729533045828,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "3aec6e20",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8541666666666666,
+            "ndcg@10": 0.8882005602764543,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "244f2019",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8802083333333334,
+            "ndcg@10": 0.9145155019125106,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "6182c99e",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.7901785714285714,
+            "ndcg@10": 0.8216152114497434,
+            "hit@5": 0.875
+          },
+          "chunks": 18
+        },
+        {
+          "id": "67975040",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8541666666666666,
+            "ndcg@10": 0.8882005602764543,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "7e33d371",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.932048777309378,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "99c236e3",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8975694444444444,
+            "ndcg@10": 0.9207316596085859,
+            "hit@5": 0.9375
+          },
+          "chunks": 17
+        },
+        {
+          "id": "15f93d4f",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8854166666666666,
+            "ndcg@10": 0.9050796661941383,
+            "hit@5": 1.0
+          },
+          "chunks": 17
+        },
+        {
+          "id": "df4e530b",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.921875,
+            "ndcg@10": 0.9413503944778031,
+            "hit@5": 1.0
+          },
+          "chunks": 17
+        },
+        {
+          "id": "805a1c9f",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8333333333333334,
+            "ndcg@10": 0.8507627757923544,
+            "hit@5": 0.9375
+          },
+          "chunks": 17
+        },
+        {
+          "id": "57b1cd00",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8333333333333334,
+            "ndcg@10": 0.8507627757923544,
+            "hit@5": 0.9375
+          },
+          "chunks": 17
+        },
+        {
+          "id": "e682aa47",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.84375,
+            "ndcg@10": 0.8589458853905705,
+            "hit@5": 0.9375
+          },
+          "chunks": 17
+        },
+        {
+          "id": "8c89f5e8",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8697916666666666,
+            "ndcg@10": 0.9011133436720545,
+            "hit@5": 0.9375
+          },
+          "chunks": 17
+        },
+        {
+          "id": "5c7d6f3d",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8854166666666666,
+            "ndcg@10": 0.9050796661941383,
+            "hit@5": 1.0
+          },
+          "chunks": 17
+        },
+        {
+          "id": "06095f2a",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.890625,
+            "ndcg@10": 0.9182835040760192,
+            "hit@5": 1.0
+          },
+          "chunks": 17
+        },
+        {
+          "id": "8f38c17b",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.875,
+            "ndcg@10": 0.875,
+            "hit@5": 0.875
+          },
+          "chunks": 17
+        },
+        {
+          "id": "46e04dc2",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8854166666666666,
+            "ndcg@10": 0.9050796661941383,
+            "hit@5": 1.0
+          },
+          "chunks": 17
+        },
+        {
+          "id": "59284e73",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.90625,
+            "ndcg@10": 0.9144331095982161,
+            "hit@5": 0.9375
+          },
+          "chunks": 17
+        }
+      ],
+      "default_result": {
+        "mrr": 0.8819444444444444,
+        "best_mrr": 0.96875,
+        "regret": 0.08680555555555558,
+        "rank": 34,
+        "rank_worst_of_ties": 34,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 6,
+        "best_labels": [
+          "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise"
+        ],
+        "chance_top1": 0.08333333333333333,
+        "chance_top3": 0.08333333333333333,
+        "mean_regret_of_grid": 0.09931313381834214
+      }
+    },
+    {
+      "group": "technical",
+      "documents": [
+        "acme_vector_store_guide.md",
+        "acme_api_reference.md"
+      ],
+      "chars": 7405,
+      "golden_counts": {
+        "total": 27,
+        "answerable": 25,
+        "unanswerable": 2,
+        "curated": 27,
+        "synthetic": 0
+      },
+      "doc_type": "general",
+      "corpus_size": "small",
+      "signals_fingerprint": "48bf9bf23dea19b9",
+      "recommendation": {
+        "primaries": {
+          "chunking": {
+            "method": "heading_based",
+            "chunk_size": 600,
+            "overlap": 75
+          },
+          "retrieval": {
+            "strategy": "hybrid"
+          },
+          "reranking": {
+            "method": "flashrank"
+          },
+          "embedding": "BAAI/bge-small-en-v1.5"
+        },
+        "augmentations_not_measured": {
+          "chunking": [
+            "parent_child"
+          ],
+          "retrieval": [
+            "metadata_filter"
+          ],
+          "reranking": [
+            "lost_in_middle",
+            "diversity"
+          ]
+        },
+        "confidence": 0.72
+      },
+      "mapped": {
+        "config_id": "3aec6e20",
+        "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+        "exact": false,
+        "mismatches": [
+          {
+            "stage": "chunking",
+            "recommended": "heading_based 600/75",
+            "measured": "heading_based 1024/100"
+          }
+        ]
+      },
+      "result": {
+        "mrr": 0.888,
+        "best_mrr": 1.0,
+        "regret": 0.11199999999999999,
+        "rank": 41,
+        "rank_worst_of_ties": 43,
+        "tied_with_recommended": 2,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.05555555555555555,
+        "mean_regret_of_grid": 0.10368033509700178
+      },
+      "recommended_cell": {
+        "id": "371b2b98",
+        "label": "heading_based-600 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 flashrank",
+        "status": "ok",
+        "error": null,
+        "metrics": {
+          "mrr@10": 0.888,
+          "ndcg@10": 0.9115114854743368,
+          "hit@5": 1.0
+        },
+        "chunks": 32,
+        "in_grid": false
+      },
+      "recommended_result": {
+        "mrr": 0.888,
+        "best_mrr": 1.0,
+        "regret": 0.11199999999999999,
+        "rank": 41,
+        "rank_worst_of_ties": 44,
+        "tied_with_recommended": 3,
+        "cells": 73,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+        ],
+        "chance_top1": 0.0136986301369863,
+        "chance_top3": 0.0547945205479452,
+        "mean_regret_of_grid": 0.10379430310937163
+      },
+      "whole_corpus_result": {
+        "mrr": 0.8057142857142857,
+        "best_mrr": 0.9333333333333332,
+        "regret": 0.12761904761904752,
+        "rank": 39,
+        "rank_worst_of_ties": 39,
+        "tied_with_recommended": 0,
+        "cells": 72,
+        "top1": false,
+        "top3": false,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.041666666666666664,
+        "mean_regret_of_grid": 0.11404695767195758
+      },
+      "cells": [
+        {
+          "id": "81e45794",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8766666666666667,
+            "ndcg@10": 0.9077014426086524,
+            "hit@5": 1.0
+          },
+          "chunks": 17
+        },
+        {
+          "id": "ea4b054a",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.82,
+            "ndcg@10": 0.8316003799458219,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "41f12d17",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8633333333333333,
+            "ndcg@10": 0.891753486026224,
+            "hit@5": 1.0
+          },
+          "chunks": 17
+        },
+        {
+          "id": "eb39a81e",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8163809523809523,
+            "ndcg@10": 0.8507847220416678,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "1d851399",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8440000000000001,
+            "ndcg@10": 0.8661010787592186,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "aae0bb1d",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8440476190476189,
+            "ndcg@10": 0.873540943012787,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "908a894d",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8833333333333333,
+            "ndcg@10": 0.9129386327515107,
+            "hit@5": 1.0
+          },
+          "chunks": 17
+        },
+        {
+          "id": "f7923b86",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.82,
+            "ndcg@10": 0.8316003799458219,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "25b64eb7",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.86,
+            "ndcg@10": 0.8889805483491596,
+            "hit@5": 1.0
+          },
+          "chunks": 17
+        },
+        {
+          "id": "672c4ebe",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8596666666666667,
+            "ndcg@10": 0.877470589497062,
+            "hit@5": 0.96
+          },
+          "chunks": 17
+        },
+        {
+          "id": "5b132328",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.82,
+            "ndcg@10": 0.8316003799458219,
+            "hit@5": 0.92
+          },
+          "chunks": 17
+        },
+        {
+          "id": "67f2ecb8",
+          "label": "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8757142857142857,
+            "ndcg@10": 0.8981494102642934,
+            "hit@5": 0.96
+          },
+          "chunks": 17
+        },
+        {
+          "id": "4d23e166",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96,
+            "ndcg@10": 0.962351824465166,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "0546c69d",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.87,
+            "ndcg@10": 0.9006756888962015,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "7799a1a4",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9540996960933564,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "cf22586a",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.948,
+            "ndcg@10": 0.9548266276160526,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "c73cbbb5",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.82,
+            "ndcg@10": 0.8631399413619956,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "7d7064c5",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9333333333333332,
+            "ndcg@10": 0.9464750769511339,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "b63f78a4",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.98,
+            "ndcg@10": 0.9803258027563803,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "7ccc8946",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.87,
+            "ndcg@10": 0.9006756888962015,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "beeee136",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9540996960933564,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "81002dc6",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9533333333333333,
+            "ndcg@10": 0.9398983060880896,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "75a438d7",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.87,
+            "ndcg@10": 0.9006756888962015,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "88960d32",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9512740273351435,
+            "hit@5": 1.0
+          },
+          "chunks": 23
+        },
+        {
+          "id": "ab1eefd3",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8657142857142857,
+            "ndcg@10": 0.8913967282270743,
+            "hit@5": 0.96
+          },
+          "chunks": 10
+        },
+        {
+          "id": "73d223ff",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9202374581391932,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "90fc1dff",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96,
+            "ndcg@10": 0.968062858901071,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "9fc8ff8a",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.98,
+            "ndcg@10": 0.9820260217087857,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "b58095ae",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9202374581391932,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "cfbb508e",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.98,
+            "ndcg@10": 0.9771146343223077,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "a0025893",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 1.0,
+            "ndcg@10": 0.9967888315659275,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "9b71740f",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9202374581391932,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "e1831ba1",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96,
+            "ndcg@10": 0.968062858901071,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "19a78196",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8263333333333334,
+            "ndcg@10": 0.852923651512335,
+            "hit@5": 0.96
+          },
+          "chunks": 10
+        },
+        {
+          "id": "75668e96",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9202374581391932,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "2891e966",
+          "label": "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9533000490439294,
+            "hit@5": 1.0
+          },
+          "chunks": 10
+        },
+        {
+          "id": "1fc83b51",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9465141982158926,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "95bde373",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.81,
+            "ndcg@10": 0.8487140209389966,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "9068a69f",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9133333333333333,
+            "ndcg@10": 0.9240623682254417,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "bc787c0c",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.89,
+            "ndcg@10": 0.910438766749678,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "8b4a34ac",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8,
+            "ndcg@10": 0.8441770465506157,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "64872301",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8833333333333333,
+            "ndcg@10": 0.902989649500783,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "c896dcaf",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9492892335604298,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "47a0b345",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.81,
+            "ndcg@10": 0.8487140209389966,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "78dbe7c4",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9133333333333333,
+            "ndcg@10": 0.9258887956556188,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "b0312dcd",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9066666666666667,
+            "ndcg@10": 0.9117679837728191,
+            "hit@5": 0.96
+          },
+          "chunks": 18
+        },
+        {
+          "id": "afeeb31e",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.81,
+            "ndcg@10": 0.8487140209389966,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "94ed991b",
+          "label": "sentence-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9133333333333333,
+            "ndcg@10": 0.9219883105052743,
+            "hit@5": 1.0
+          },
+          "chunks": 18
+        },
+        {
+          "id": "64f46875",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9582114364304074,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "1604155a",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.888,
+            "ndcg@10": 0.9115114854743368,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "45d7554b",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9217484076208602,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "3f2175a0",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9333333333333332,
+            "ndcg@10": 0.9504743802857166,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "38a9933f",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.868,
+            "ndcg@10": 0.8967486756171951,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "07e36041",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9066666666666667,
+            "ndcg@10": 0.9255629928992386,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "ccf686d7",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.96,
+            "ndcg@10": 0.9729742462875491,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "3aec6e20",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.888,
+            "ndcg@10": 0.9115114854743368,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "244f2019",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9217484076208602,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "6182c99e",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9266666666666667,
+            "ndcg@10": 0.9369580725726323,
+            "hit@5": 0.96
+          },
+          "chunks": 32
+        },
+        {
+          "id": "67975040",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.888,
+            "ndcg@10": 0.9115114854743368,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "7e33d371",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8933333333333333,
+            "ndcg@10": 0.9217484076208602,
+            "hit@5": 1.0
+          },
+          "chunks": 32
+        },
+        {
+          "id": "99c236e3",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9079999999999999,
+            "ndcg@10": 0.9262742953314784,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        },
+        {
+          "id": "15f93d4f",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.86,
+            "ndcg@10": 0.8904914978308267,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        },
+        {
+          "id": "df4e530b",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9508001830420969,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        },
+        {
+          "id": "805a1c9f",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9333333333333332,
+            "ndcg@10": 0.9437365654690615,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        },
+        {
+          "id": "57b1cd00",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.835,
+            "ndcg@10": 0.8711202207221784,
+            "hit@5": 0.96
+          },
+          "chunks": 20
+        },
+        {
+          "id": "e682aa47",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 keyword \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.9333333333333332,
+            "ndcg@10": 0.9455629928992386,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        },
+        {
+          "id": "8c89f5e8",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9508001830420969,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        },
+        {
+          "id": "5c7d6f3d",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.86,
+            "ndcg@10": 0.8904914978308267,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        },
+        {
+          "id": "06095f2a",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9508001830420969,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        },
+        {
+          "id": "8f38c17b",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 none",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.8834920634920636,
+            "ndcg@10": 0.9028746671580601,
+            "hit@5": 0.92
+          },
+          "chunks": 20
+        },
+        {
+          "id": "46e04dc2",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.86,
+            "ndcg@10": 0.8904914978308267,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        },
+        {
+          "id": "59284e73",
+          "label": "semantic-512 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 llm_pointwise",
+          "status": "ok",
+          "error": null,
+          "metrics": {
+            "mrr@10": 0.94,
+            "ndcg@10": 0.9508001830420969,
+            "hit@5": 1.0
+          },
+          "chunks": 20
+        }
+      ],
+      "default_result": {
+        "mrr": 0.98,
+        "best_mrr": 1.0,
+        "regret": 0.020000000000000018,
+        "rank": 2,
+        "rank_worst_of_ties": 4,
+        "tied_with_recommended": 2,
+        "cells": 72,
+        "top1": false,
+        "top3": true,
+        "best_count": 1,
+        "best_labels": [
+          "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+        ],
+        "chance_top1": 0.013888888888888888,
+        "chance_top3": 0.05555555555555555,
+        "mean_regret_of_grid": 0.10368033509700178
+      }
+    }
+  ],
+  "headline": {
+    "excluded_rerankers": [
+      "llm_pointwise"
+    ],
+    "cells": 48,
+    "summary": {
+      "groups": 4,
+      "top1": 0,
+      "top1_unique": 0,
+      "top3": 0,
+      "mean_regret": 0.12750353313840151,
+      "max_regret": 0.1645833333333333,
+      "expected_top1_by_chance": 0.125,
+      "expected_top3_by_chance": 0.3125,
+      "mean_regret_of_grid": 0.10433651203384618
+    },
+    "recommended_summary": {
+      "groups": 4,
+      "top1": 0,
+      "top1_unique": 0,
+      "top3": 0,
+      "mean_regret": 0.11458047027290444,
+      "max_regret": 0.14912280701754377,
+      "expected_top1_by_chance": 0.12244897959183673,
+      "expected_top3_by_chance": 0.30612244897959184,
+      "mean_regret_of_grid": 0.10454557240607186
+    },
+    "default_summary": {
+      "groups": 4,
+      "top1": 0,
+      "top1_unique": 0,
+      "top3": 1,
+      "mean_regret": 0.043505987190197715,
+      "max_regret": 0.05899470899470893,
+      "expected_top1_by_chance": 0.125,
+      "expected_top3_by_chance": 0.3125,
+      "mean_regret_of_grid": 0.10433651203384618
+    },
+    "groups": {
+      "code": {
+        "mapped": {
+          "config_id": "7ccc8946",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+        },
+        "result": {
+          "mrr": 0.638888888888889,
+          "best_mrr": 0.7407407407407407,
+          "regret": 0.10185185185185175,
+          "rank": 16,
+          "rank_worst_of_ties": 24,
+          "tied_with_recommended": 8,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.08333333333333333,
+          "mean_regret_of_grid": 0.12021219135802463
+        },
+        "recommended_result": {
+          "mrr": 0.6633333333333333,
+          "best_mrr": 0.7407407407407407,
+          "regret": 0.07740740740740737,
+          "rank": 13,
+          "rank_worst_of_ties": 13,
+          "tied_with_recommended": 0,
+          "cells": 49,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+          ],
+          "chance_top1": 0.02040816326530612,
+          "chance_top3": 0.08163265306122448,
+          "mean_regret_of_grid": 0.11933862433862429
+        },
+        "default_result": {
+          "mrr": 0.6817460317460318,
+          "best_mrr": 0.7407407407407407,
+          "regret": 0.05899470899470893,
+          "rank": 10,
+          "rank_worst_of_ties": 10,
+          "tied_with_recommended": 0,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "fixed-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.08333333333333333,
+          "mean_regret_of_grid": 0.12021219135802463
+        }
+      },
+      "policy": {
+        "mapped": {
+          "config_id": "3aec6e20",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+        },
+        "result": {
+          "mrr": 0.868421052631579,
+          "best_mrr": 1.0,
+          "regret": 0.13157894736842102,
+          "rank": 31,
+          "rank_worst_of_ties": 36,
+          "tied_with_recommended": 5,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.10416666666666667,
+          "mean_regret_of_grid": 0.10007048872180453
+        },
+        "recommended_result": {
+          "mrr": 0.8508771929824562,
+          "best_mrr": 1.0,
+          "regret": 0.14912280701754377,
+          "rank": 42,
+          "rank_worst_of_ties": 42,
+          "tied_with_recommended": 0,
+          "cells": 49,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+          ],
+          "chance_top1": 0.02040816326530612,
+          "chance_top3": 0.10204081632653061,
+          "mean_regret_of_grid": 0.10107155644212575
+        },
+        "default_result": {
+          "mrr": 0.9605263157894737,
+          "best_mrr": 1.0,
+          "regret": 0.03947368421052633,
+          "rank": 8,
+          "rank_worst_of_ties": 8,
+          "tied_with_recommended": 0,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.10416666666666667,
+          "mean_regret_of_grid": 0.10007048872180453
+        }
+      },
+      "support": {
+        "mapped": {
+          "config_id": "7ccc8946",
+          "label": "recursive-512/50 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+        },
+        "result": {
+          "mrr": 0.7729166666666667,
+          "best_mrr": 0.9375,
+          "regret": 0.1645833333333333,
+          "rank": 44,
+          "rank_worst_of_ties": 46,
+          "tied_with_recommended": 2,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 3,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+          ],
+          "chance_top1": 0.0625,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.0832144923941799
+        },
+        "recommended_result": {
+          "mrr": 0.8177083333333334,
+          "best_mrr": 0.9375,
+          "regret": 0.11979166666666663,
+          "rank": 34,
+          "rank_worst_of_ties": 38,
+          "tied_with_recommended": 4,
+          "cells": 49,
+          "top1": false,
+          "top3": false,
+          "best_count": 3,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+          ],
+          "chance_top1": 0.061224489795918366,
+          "chance_top3": 0.061224489795918366,
+          "mean_regret_of_grid": 0.08396096533851635
+        },
+        "default_result": {
+          "mrr": 0.8819444444444444,
+          "best_mrr": 0.9375,
+          "regret": 0.05555555555555558,
+          "rank": 19,
+          "rank_worst_of_ties": 19,
+          "tied_with_recommended": 0,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 3,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 semantic \u00b7 bm25",
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 mmr(lambda=0.5) \u00b7 bm25",
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+          ],
+          "chance_top1": 0.0625,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.0832144923941799
+        }
+      },
+      "technical": {
+        "mapped": {
+          "config_id": "3aec6e20",
+          "label": "heading_based-1024 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 bm25"
+        },
+        "result": {
+          "mrr": 0.888,
+          "best_mrr": 1.0,
+          "regret": 0.11199999999999999,
+          "rank": 22,
+          "rank_worst_of_ties": 24,
+          "tied_with_recommended": 2,
+          "cells": 48,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.11384887566137568
+        },
+        "recommended_result": {
+          "mrr": 0.888,
+          "best_mrr": 1.0,
+          "regret": 0.11199999999999999,
+          "rank": 22,
+          "rank_worst_of_ties": 25,
+          "tied_with_recommended": 3,
+          "cells": 49,
+          "top1": false,
+          "top3": false,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+          ],
+          "chance_top1": 0.02040816326530612,
+          "chance_top3": 0.061224489795918366,
+          "mean_regret_of_grid": 0.11381114350502107
+        },
+        "default_result": {
+          "mrr": 0.98,
+          "best_mrr": 1.0,
+          "regret": 0.020000000000000018,
+          "rank": 2,
+          "rank_worst_of_ties": 3,
+          "tied_with_recommended": 1,
+          "cells": 48,
+          "top1": false,
+          "top3": true,
+          "best_count": 1,
+          "best_labels": [
+            "recursive-1024/100 \u00b7 BAAI/bge-small-en-v1.5 \u00b7 hybrid(a=0.7) \u00b7 none"
+          ],
+          "chance_top1": 0.020833333333333332,
+          "chance_top3": 0.0625,
+          "mean_regret_of_grid": 0.11384887566137568
+        }
+      }
+    }
+  }
+}
