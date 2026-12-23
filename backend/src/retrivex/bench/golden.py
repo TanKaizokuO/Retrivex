@@ -215,7 +215,7 @@ def parse_jsonl(content: str, *, default_source: Source = "curated") -> list[Gol
             continue
         try:
             data = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, RecursionError) as exc:
             raise GoldenError(f"line {number}: not valid JSON") from exc
         if not isinstance(data, dict):
             raise GoldenError(f"line {number}: expected a JSON object")

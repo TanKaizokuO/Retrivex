@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     zip_max_total_mb: int = Field(default=500, gt=0)
     zip_max_entries: int = Field(default=1000, gt=0)
     max_json_body_mb: int = Field(default=8, gt=0)  # every route that is not an upload
+    # Caps on extracting one file in its child process (`ingest.isolated`).
+    extraction_timeout_seconds: float = Field(default=120.0, gt=0)
+    extraction_max_memory_mb: int = Field(default=1024, gt=0)  # on top of the interpreter
+    extraction_max_output_mb: int = Field(default=20, gt=0)
+    extraction_max_concurrency: int = Field(default=4, gt=0)  # children per server process
+    # Caps on one /analyze request, over all its files.
+    extraction_request_timeout_seconds: float = Field(default=300.0, gt=0)
+    analyze_max_text_mb: int = Field(default=100, gt=0)
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
     rate_limit_per_minute: int = Field(default=100, gt=0)
     allow_registration: bool = True

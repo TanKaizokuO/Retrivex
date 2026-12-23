@@ -10,7 +10,7 @@ import logging
 import os
 import socket
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
@@ -53,6 +53,22 @@ class JobContext:
     async def raise_if_cancelled(self) -> None:
         if await self.is_cancelled():
             raise JobCancelledError(str(self.job_id))
+
+    async def abort_on_cancel[T](self, work: Coroutine[Any, Any, T]) -> T:
+        """Await `work`, cancelling it (and raising `JobCancelledError`) once the job is
+        cancelled. For long steps that cannot call `raise_if_cancelled` themselves."""
+        task = asyncio.create_task(work)
+        poll = self.settings.job_poll_interval_seconds
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=poll)
+                if done:
+                    return task.result()
+                await self.raise_if_cancelled()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.wait({task})
 
 
 Handler = Callable[[JobContext], Awaitable[dict[str, Any] | None]]

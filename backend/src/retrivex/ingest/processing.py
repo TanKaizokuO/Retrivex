@@ -1,7 +1,8 @@
 """Background document processing (F-DOC-08): the `document.process` job.
 
-Moves a document pending -> processing -> ready or failed. Extraction runs in a worker thread.
-A deterministic failure (corrupt file, no text layer, missing stored file) marks the document
+Moves a document pending -> processing -> ready or failed. Extraction runs in a capped child
+process that dies with the job. A deterministic failure (corrupt file, no text layer, missing
+stored file, a resource cap) marks the document
 `failed` with a user-facing `error` and completes the job; an unexpected exception marks it
 `failed` and is re-raised so the queue retries. No model is called, so there is no `provider`;
 the extractor is recorded as `metadata.extractor`. Starting (re)processing deletes the document's
@@ -15,10 +16,12 @@ from typing import Any
 
 import anyio
 
+from retrivex.config import Settings
 from retrivex.db.models.document import Document
 from retrivex.ingest import storage
-from retrivex.ingest.extraction import Extraction, ExtractionError, extract_file
-from retrivex.jobs.worker import JobContext, register
+from retrivex.ingest.extraction import Extraction, ExtractionError
+from retrivex.ingest.isolated import Limits, extract_isolated
+from retrivex.jobs.worker import JobCancelledError, JobContext, register
 from retrivex.services import chunking_service, project_stats
 
 logger = logging.getLogger(__name__)
@@ -46,12 +49,12 @@ async def _fail(ctx: JobContext, document_id: uuid.UUID, message: str) -> dict[s
     return {"document_id": str(document_id), "status": "failed", "error": message}
 
 
-async def _extract(upload_dir: str, document: Document) -> Extraction:
-    path = storage.resolve(upload_dir, document.file_path)
+async def _extract(settings: Settings, document: Document) -> Extraction:
+    path = storage.resolve(settings.upload_dir, document.file_path)
     if not await anyio.Path(path).is_file():
         raise FileNotFoundError(document.file_path)
-    return await anyio.to_thread.run_sync(
-        extract_file, path, document.file_type, document.original_filename
+    return await extract_isolated(
+        path, document.file_type, document.original_filename, Limits.from_settings(settings)
     )
 
 
@@ -62,7 +65,6 @@ async def process_document(ctx: JobContext) -> dict[str, Any] | None:
         document_id = uuid.UUID(str(ctx.payload["document_id"]))
     except (KeyError, ValueError) as exc:
         raise ValueError("document.process needs a valid document_id") from exc
-    upload_dir = ctx.settings.upload_dir
     await ctx.raise_if_cancelled()
     async with ctx.sessionmaker() as session:
         document = await session.get(Document, document_id)
@@ -81,13 +83,15 @@ async def process_document(ctx: JobContext) -> dict[str, Any] | None:
     await ctx.set_progress(10, "Extracting text")
     try:
         try:
-            extraction = await _extract(upload_dir, document)
+            extraction = await ctx.abort_on_cancel(_extract(ctx.settings, document))
         except FileNotFoundError:
             return await _fail(ctx, document_id, MISSING_FILE_MESSAGE)
         except ExtractionError as exc:
             return await _fail(ctx, document_id, str(exc))
         except ValueError:  # storage.resolve refused the key
             return await _fail(ctx, document_id, MISSING_FILE_MESSAGE)
+    except JobCancelledError:
+        raise
     except Exception:
         await _fail(ctx, document_id, UNEXPECTED_MESSAGE)
         raise

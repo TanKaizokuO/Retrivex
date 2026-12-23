@@ -9,7 +9,6 @@ job, in the caller's transaction. No FastAPI imports: routers translate `UploadR
 import logging
 import uuid
 import zipfile
-import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -255,7 +254,7 @@ async def _extract_members(
         for member in plan.members:
             try:
                 stream = await anyio.to_thread.run_sync(archive.open_member, zf, member)
-            except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError) as exc:
+            except archive.CORRUPT_ENTRY_ERRORS as exc:
                 result.failed.append(_corrupt(member, exc))
                 continue
             try:
@@ -270,7 +269,7 @@ async def _extract_members(
                 )
             except UploadRejected as exc:
                 result.failed.append(Failure(member.path, exc.reason, exc.message))
-            except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, OSError) as exc:
+            except archive.CORRUPT_ENTRY_ERRORS as exc:
                 result.failed.append(_corrupt(member, exc))
             else:
                 result.documents.append(document)

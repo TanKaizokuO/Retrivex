@@ -38,9 +38,10 @@ class Source:
     name: str
     text: str = ""
     error: str | None = None
+    limited: bool = False  # the error is a resource cap, not the file's content
 
     def renamed(self, name: str) -> "Source":
-        return Source(name, self.text, self.error)
+        return Source(name, self.text, self.error, self.limited)
 
 
 def structure_of(signals: Mapping[str, float]) -> dict[str, Any]:

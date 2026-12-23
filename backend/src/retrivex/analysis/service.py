@@ -1,14 +1,16 @@
 """Analysis orchestration: uploads, corpora and projects (F-ANL-05, PQ-11, PQ-12).
 
 Uploaded files are streamed to a private, short-lived file (same validator and size cap as
-ingestion), extracted in a worker thread, analysed and deleted. A ZIP is expanded and each entry is
-analysed on its own; when every file fails the result has ``status: "failed"``. Heavy text work
-always runs through ``anyio.to_thread``. A project analysis is stored on the project.
+ingestion), extracted in a capped child process, analysed and deleted. A ZIP is expanded and each
+entry is analysed on its own; when every file fails the result has ``status: "failed"``. One
+`RequestBudget` covers all files of a request. Heavy text work always runs through
+``anyio.to_thread``. A project analysis is stored on the project.
 """
 
 import logging
 import uuid
 import zipfile
+from dataclasses import dataclass
 from typing import Any
 
 import anyio
@@ -23,7 +25,14 @@ from retrivex.db.models.project import Project
 from retrivex.db.models.user import User, utcnow
 from retrivex.errors import AppError, ErrorCode
 from retrivex.ingest import archive, storage
-from retrivex.ingest.extraction import ExtractionError, extract_file
+from retrivex.ingest.extraction import ExtractionError
+from retrivex.ingest.isolated import (
+    ExtractionCrashedError,
+    ExtractionLimitError,
+    Limits,
+    TimeBudget,
+    extract_isolated,
+)
 from retrivex.ingest.validation import (
     UploadRejected,
     UploadValidator,
@@ -46,12 +55,39 @@ MB = 1024 * 1024
 # -- uploads --------------------------------------------------------------------------------------
 
 
+@dataclass
+class RequestBudget:
+    """What one request may spend over all its files and archives."""
+
+    zip_bytes: archive.ByteBudget  # uncompressed ZIP entries
+    time: TimeBudget  # extraction
+    max_text_chars: int  # extracted text held in memory
+    text_chars: int = 0
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "RequestBudget":
+        return cls(
+            zip_bytes=archive.ByteBudget(settings.zip_max_total_mb * MB),
+            time=TimeBudget(settings.extraction_request_timeout_seconds),
+            max_text_chars=settings.analyze_max_text_mb * MB,
+        )
+
+    def over_text_limit(self, name: str) -> report.Source:
+        limit_mb = self.max_text_chars / MB
+        return report.Source(
+            name,
+            error=f"The request's files hold more than {limit_mb:g} MB of text",
+            limited=True,
+        )
+
+
 async def _extract_stored(
     settings: Settings,
     user: User,
     name: str,
     file_type: str,
     reader: storage.ChunkReader,
+    budget: RequestBudget,
     *,
     strict: bool = False,
 ) -> report.Source:
@@ -59,6 +95,8 @@ async def _extract_stored(
 
     Extraction failures become the source's error. A rejected upload (legacy .doc, too large, bad
     content) is raised as `UploadRejected` when `strict`, otherwise it becomes the error too."""
+    if budget.text_chars >= budget.max_text_chars:
+        return budget.over_text_limit(name)
     try:
         check_not_legacy_doc(file_type)
         stored = await storage.store_stream(
@@ -75,11 +113,16 @@ async def _extract_stored(
         return report.Source(name, error=exc.message)
     try:
         path = storage.resolve(settings.upload_dir, stored.key)
-        extraction = await anyio.to_thread.run_sync(extract_file, path, file_type, name)
+        extraction = await extract_isolated(
+            path, file_type, name, Limits.from_settings(settings), budget=budget.time
+        )
+        if budget.text_chars + len(extraction.text) > budget.max_text_chars:
+            return budget.over_text_limit(name)
+        budget.text_chars += len(extraction.text)
         return report.Source(name, text=extraction.text)
     except ExtractionError as exc:
-        return report.Source(name, error=str(exc))
-    except (OSError, ValueError):
+        return report.Source(name, error=str(exc), limited=isinstance(exc, ExtractionLimitError))
+    except (OSError, ValueError, ExtractionCrashedError):
         logger.warning("analysis extraction failed", extra={"file_type": file_type})
         return report.Source(name, error="The file could not be read")
     finally:
@@ -87,7 +130,11 @@ async def _extract_stored(
 
 
 async def _expand_zip(
-    settings: Settings, user: User, zip_name: str, reader: storage.ChunkReader
+    settings: Settings,
+    user: User,
+    zip_name: str,
+    reader: storage.ChunkReader,
+    budget: RequestBudget,
 ) -> list[report.Source]:
     """One source per ZIP entry (PQ-11); unreadable entries are failed sources."""
     stored = await storage.store_stream(
@@ -113,16 +160,17 @@ async def _expand_zip(
                 max_entries=settings.zip_max_entries,
                 max_total_bytes=settings.zip_max_total_mb * MB,
             )
+            # Refuse before extracting what earlier archives of this request leave no room for.
+            budget.zip_bytes.check(plan.declared_bytes)
             sources.extend(
                 report.Source(f"{zip_name}/{s.path}", error=f"Skipped: {s.message}")
                 for s in plan.skipped
             )
-            budget = archive.ByteBudget(settings.zip_max_total_mb * MB)
             for member in plan.members:
                 label = f"{zip_name}/{member.path}"
                 try:
                     stream = await anyio.to_thread.run_sync(archive.open_member, zf, member)
-                except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError):
+                except archive.CORRUPT_ENTRY_ERRORS:
                     sources.append(report.Source(label, error="Entry is corrupt or cannot be read"))
                     continue
                 try:
@@ -133,11 +181,12 @@ async def _expand_zip(
                                 user,
                                 member.name,
                                 detect_file_type(member.name),
-                                archive.MemberReader(stream, budget),
+                                archive.MemberReader(stream, budget.zip_bytes),
+                                budget,
                             )
                         ).renamed(label)
                     )
-                except (zipfile.BadZipFile, EOFError, RuntimeError, OSError):
+                except (*archive.CORRUPT_ENTRY_ERRORS, RecursionError):
                     sources.append(report.Source(label, error="Entry is corrupt or cannot be read"))
                 finally:
                     await anyio.to_thread.run_sync(stream.close)
@@ -147,7 +196,11 @@ async def _expand_zip(
 
 
 async def sources_from_upload(
-    settings: Settings, user: User, filename: str | None, reader: storage.ChunkReader
+    settings: Settings,
+    user: User,
+    filename: str | None,
+    reader: storage.ChunkReader,
+    budget: RequestBudget,
 ) -> list[report.Source]:
     """Sources for one uploaded file (a ZIP gives one per entry). Raises `UploadRejected` for an
     unusable name; other per-file problems become failed sources."""
@@ -155,10 +208,9 @@ async def sources_from_upload(
     if name is None:
         raise UploadRejected(400, "missing_filename", "Filename is required")
     if file_extension(name) == ".zip":
-        return await _expand_zip(settings, user, name, reader)
-    return [
-        await _extract_stored(settings, user, name, detect_file_type(name), reader, strict=True)
-    ]
+        return await _expand_zip(settings, user, name, reader, budget)
+    file_type = detect_file_type(name)
+    return [await _extract_stored(settings, user, name, file_type, reader, budget, strict=True)]
 
 
 # -- results --------------------------------------------------------------------------------------

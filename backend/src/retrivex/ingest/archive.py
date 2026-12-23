@@ -6,8 +6,10 @@ only be reported, never followed. Uncompressed bytes are counted as they are rea
 header cannot exceed the limit. Every skipped or failed member is reported with a reason.
 """
 
+import lzma
 import posixpath
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from typing import IO
 
@@ -28,6 +30,16 @@ REASON_ENTRY_LIMIT = "entry_limit"
 REASON_ENCRYPTED = "encrypted"
 REASON_CORRUPT = "corrupt_entry"
 REASON_TOO_LARGE = "zip_too_large"
+
+# Everything a damaged or unsupported member can raise while it is opened or read.
+CORRUPT_ENTRY_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    RuntimeError,  # includes NotImplementedError (unknown compression)
+    OSError,  # includes a damaged bzip2 stream
+)
 
 
 class ArchiveRejected(Exception):
@@ -127,13 +139,17 @@ class ByteBudget:
         self.limit = limit
         self.used = 0
 
-    def consume(self, size: int) -> None:
-        self.used += size
-        if self.used > self.limit:
+    def check(self, size: int) -> None:
+        """Raise if `size` more bytes would not fit."""
+        if self.used + size > self.limit:
             raise ArchiveRejected(
                 REASON_TOO_LARGE,
                 f"Archive expands to more than {self.limit / (1024 * 1024):g} MB",
             )
+
+    def consume(self, size: int) -> None:
+        self.check(size)
+        self.used += size
 
 
 class MemberReader:
@@ -154,5 +170,5 @@ class MemberReader:
 
 
 def open_member(archive: zipfile.ZipFile, member: Member) -> IO[bytes]:
-    """Open one member for reading (raises `zipfile.BadZipFile`, `RuntimeError`, `OSError`)."""
+    """Open one member for reading (raises one of `CORRUPT_ENTRY_ERRORS`)."""
     return archive.open(member.info)

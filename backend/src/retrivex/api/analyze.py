@@ -56,12 +56,14 @@ def _archive_rejection(exc: ArchiveRejected) -> AppError:
 async def analyze_file(
     request: Request,
     user: CurrentUser,
+    session: DbSession,
     file: Annotated[UploadFile, File()],
     priority: PriorityQuery = "accuracy",
     budget: BudgetQuery = "moderate",
 ) -> FileAnalysis:
     """Analyse one uploaded file. Nothing is stored. A ZIP is 400 (use `/analyze/corpus`, which
     analyses every entry); a file without text is 422."""
+    await session.close()  # nothing is stored: give the connection back before extracting
     settings = _settings(request)
     name = (file.filename or "").lower()
     if name.endswith(".zip"):
@@ -71,7 +73,9 @@ async def analyze_file(
             details={"reason": "zip_not_supported"},
         )
     try:
-        sources = await service.sources_from_upload(settings, user, file.filename, file)
+        sources = await service.sources_from_upload(
+            settings, user, file.filename, file, service.RequestBudget.from_settings(settings)
+        )
     except UploadRejected as exc:
         raise _rejection(exc) from exc
     source: Source = sources[0]
@@ -80,7 +84,10 @@ async def analyze_file(
         raise AppError(
             ErrorCode.VALIDATION_ERROR,
             str(result["error"]),
-            details={"reason": "no_text", "filename": source.name},
+            details={
+                "reason": "extraction_limit" if source.limited else "no_text",
+                "filename": source.name,
+            },
         )
     return FileAnalysis.model_validate(result)
 
@@ -89,12 +96,14 @@ async def analyze_file(
 async def analyze_corpus(
     request: Request,
     user: CurrentUser,
+    session: DbSession,
     files: Annotated[list[UploadFile], File()],
     priority: PriorityQuery = "accuracy",
     budget: BudgetQuery = "moderate",
 ) -> CorpusAnalysis:
     """Analyse several files together (ZIPs are expanded, one analysis per entry). Each file's
     problems are reported on it; when no file could be analysed the result has `status: failed`."""
+    await session.close()  # nothing is stored: give the connection back before extracting
     settings = _settings(request)
     if len(files) > settings.zip_max_entries:
         raise AppError(
@@ -103,10 +112,11 @@ async def analyze_corpus(
             details={"reason": "too_many_files"},
         )
     sources: list[Source] = []
+    spending = service.RequestBudget.from_settings(settings)
     for upload in files:
         try:
             sources.extend(
-                await service.sources_from_upload(settings, user, upload.filename, upload)
+                await service.sources_from_upload(settings, user, upload.filename, upload, spending)
             )
         except UploadRejected as exc:
             sources.append(Source(upload.filename or "(unnamed)", error=exc.message))

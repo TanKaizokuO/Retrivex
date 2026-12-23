@@ -72,11 +72,12 @@ def json_to_text(source: str) -> str:
     """Parsed and re-serialised with indent 2; invalid JSON is an error (position only)."""
     try:
         value = json.loads(source)
+        # Indented output uses the pure-Python encoder, which recurses further than the parser.
+        return json.dumps(value, indent=2, ensure_ascii=False)
     except json.JSONDecodeError as exc:
         raise ExtractionError(f"Invalid JSON at line {exc.lineno} column {exc.colno}") from exc
     except RecursionError as exc:
         raise ExtractionError("Invalid JSON: nesting is too deep") from exc
-    return json.dumps(value, indent=2, ensure_ascii=False)
 
 
 def extract_plain(path: Path, file_type: str, original_filename: str) -> Extraction:
