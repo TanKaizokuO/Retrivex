@@ -538,3 +538,32 @@ Follow-ups (not changed here):
 - A `dataset.synthesize`, chunking or AI-analysis job that is abandoned has no settle hook (none of them was found to leave a status behind).
 - A legitimate very large PDF can now hit the 120 s or 1024 MB caps; raise the settings if so.
 - Review section C (authentication) is open.
+
+## R3 — Review section C: authentication, model spending, private values — DONE
+- Features: X-AUTH-01, X-RL-01, F-EVL-07, F-EVL-09, F-RRK-03.
+- Acceptance: `make check` (1272 backend unit tests, 2 frontend) and `make test-int` (335 passed, none skipped) exit 0 (`logs/r3_check.log`, `logs/r3_int.log`). Tests use an injected clock for the throttle and the daily cap; the duplicate-registration race and the cap (including concurrent charges and a restart) run on real Postgres. The window nDCG test was seen failing on the old code; the other new tests exercise behaviour or modules that did not exist at 988ade3. No migration, no new dependency. One existing test changed: `test_ai_analyze_completes_with_the_fallback_when_the_model_replies_badly` now lists its model `m` in `allowed_llm_models` (it named a model the server did not configure, which is now refused); its assertions are unchanged.
+- What happens now:
+  1. Login and register are throttled before any hashing (429 `RATE_LIMIT_EXCEEDED` with `Retry-After`); Argon2 runs in its own threads and no pooled connection is held meanwhile.
+  2. The minute limit counts the estimated paid model calls of a request; one that can never fit is 400 `request_too_large_for_limit`. A per-user daily cap is charged before every paid request, in requests and jobs alike. Only configured LLM and hosted embedding models can be named (422 `model_not_allowed`).
+  3. `hide_parameters=True`; log records, `jobs.error` and evaluation errors that involve a database error keep types, SQLSTATE and stack frames, never messages. Simultaneous duplicate registration is 409.
+  4. Cross-encoders are limited to the three known models.
+  5. Production refuses a secret containing `change-me` (or shorter than 16) and `*` as a CORS origin; open registration with a paid provider logs a warning at startup.
+  6. Evaluations score parent and sentence-window nDCG with the sweep's ideal (`bench.sweep.relevant_result_counts`).
+- New settings (defaults): `daily_model_call_cap` 2000, `login_rate_limit_per_ip` 20/min, `login_rate_limit_per_email` 10/min, `register_rate_limit_per_ip_per_hour` 10, `password_hash_concurrency` 2, `trusted_proxy` false, `allowed_llm_models` and `allowed_embedding_models` empty. `rate_limit_per_minute` stays 100.
+
+Decisions:
+1. **Email throttle: 10 attempts in a 60 s window.** A stranger can block an owner's login only while still sending, and for under a minute after. Limiters keep at most 10,000 keys each, least recently used dropped first; IPv6 clients are grouped by /64.
+2. **`X-Forwarded-For` is read only with `RETRIVEX_TRUSTED_PROXY=true`** (last entry). uvicorn itself trusts it from 127.0.0.1 unless started with `--no-proxy-headers`; `make dev-api` now passes that, and a deployment should too.
+3. **Offline providers (fake, hash, local) are free**: they cost one request against the minute, as before, and nothing against the day.
+4. **The daily count lives in `jobs`** (one finished `usage.model_calls` row per user and UTC day, fixed id, atomic upsert), so there is no migration and 0008/0009 stay reserved. The job list hides these rows.
+5. **The daily cap is exact, the estimates are not.** Every paid request is charged as it is made. Estimates only refuse work early and weigh the minute limit; claim metrics assume about one claim per sentence.
+6. **Background jobs are not weighted against the minute limit** (a normal evaluation would never fit); they are bounded by the daily cap and the two worker loops.
+7. **A configured LLM means `llm_model` plus `allowed_llm_models`.** A local OpenAI-compatible server (Ollama, vLLM) counts as paid.
+8. **Registration still says when an email is taken** (review C.4). Accepted: there is no email service to answer out of band; the throttle limits probing.
+
+Behaviour changes: with a real provider, a full 50-item evaluation batch is over 100 estimated calls and is refused (split it or raise the limit); hosted embedding models other than the default must be listed, although the catalogue still shows them as available; other cross-encoder names are 400.
+
+Follow-ups (not changed here):
+- The cap is per account: with registration open, more accounts mean more spend (10 per hour per address). Turn registration off for a public demo.
+- Throttle and minute limit are per API process. A distributed flood can still queue hash requests.
+- Logout does not revoke a copied Bearer token (P02 decision).
