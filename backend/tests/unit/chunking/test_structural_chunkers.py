@@ -5,6 +5,7 @@ covers: F-CHK-07, F-CHK-08, F-CHK-09, F-CHK-10, F-CHK-11
 
 import anyio
 import pytest
+from pydantic import ValidationError
 
 from retrivex.chunking import (
     ChunkConfig,
@@ -182,16 +183,16 @@ def test_sentence_window_zero_means_three() -> None:
 
 
 def test_sentence_window_overlap_slides() -> None:
-    chunks = chunk_text(SIX, cfg("sentence_window", window_size=3, window_overlap=2))
-    assert [c.metadata["first_sentence"] for c in chunks] == [0, 1, 2, 3]
+    chunks = chunk_text(SIX, cfg("sentence_window", window_size=4, window_overlap=2))
+    assert [c.metadata["first_sentence"] for c in chunks] == [0, 2]
     assert chunks[-1].text.endswith("Six is here.")
 
 
-def test_sentence_window_overlap_must_be_below_window() -> None:
-    with pytest.raises(ChunkingError, match="window_overlap"):
-        chunk_text(SIX, cfg("sentence_window", window_size=2, window_overlap=2))
-    with pytest.raises(ChunkingError, match="window_overlap"):
-        chunk_text(SIX, cfg("sentence_window", window_overlap=3))  # default window is 3
+def test_sentence_window_overlap_must_be_at_most_half_the_window() -> None:
+    with pytest.raises(ValidationError, match="window_overlap"):
+        cfg("sentence_window", window_size=2, window_overlap=2)
+    with pytest.raises(ValidationError, match="window_overlap"):
+        cfg("sentence_window", window_overlap=3)  # default window is 3
 
 
 def test_sentence_window_short_tail_window() -> None:

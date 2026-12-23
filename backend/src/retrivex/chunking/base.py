@@ -15,6 +15,7 @@ DEFAULT_OVERLAP = 50
 MIN_CHUNK_SIZE = 32
 MAX_CHUNK_SIZE = 8192
 DEFAULT_METHOD = "recursive"
+DEFAULT_WINDOW = 3  # sentences per window of sentence_window
 
 
 class ChunkingError(Exception):
@@ -49,6 +50,15 @@ class Chunk:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+def check_overlap(chunk_size: int, overlap: int) -> None:
+    """The overlap rule, shared with the cost estimator. Raises ``ValueError``."""
+    if overlap > chunk_size // 2:
+        raise ValueError(
+            f"overlap ({overlap}) must be at most half of chunk_size ({chunk_size}): "
+            f"{chunk_size // 2} or less"
+        )
+
+
 class ChunkConfig(BaseModel):
     """Common chunking parameters (spec F-CHK-01), validated once for every caller."""
 
@@ -62,15 +72,23 @@ class ChunkConfig(BaseModel):
     threshold_percentile: int = Field(default=90, ge=0, le=100)
     # Sentences per window. 0 means the method default (sentence_window 3, semantic 1).
     window_size: int = Field(default=0, ge=0, le=1000)
-    # sentence_window only: sentences shared by consecutive windows (< the window).
+    # sentence_window only: sentences shared by consecutive windows (at most half the window).
     window_overlap: int = Field(default=0, ge=0, le=1000)
     # contextual only: the strategy whose chunks receive a context preamble.
     base_method: str = DEFAULT_METHOD
 
     @model_validator(mode="after")
-    def _overlap_below_size(self) -> Self:
-        if self.overlap >= self.chunk_size:
-            raise ValueError("overlap must be smaller than chunk_size")
+    def _overlap_at_most_half(self) -> Self:
+        # An overlap close to the size advances a few characters per chunk, so the output is many
+        # times the input. At most half keeps it within a small multiple.
+        check_overlap(self.chunk_size, self.overlap)
+        method = self.base_method if self.method == "contextual" else self.method
+        window = self.window_size or DEFAULT_WINDOW
+        if method == "sentence_window" and self.window_overlap > window // 2:
+            raise ValueError(
+                f"window_overlap ({self.window_overlap}) must be at most half of the window "
+                f"({window} sentences): {window // 2} or less"
+            )
         return self
 
 

@@ -15,7 +15,7 @@ Copied into `docs/decisions.md` in P00. Each decision resolves a spec open quest
 | D4 | Server-side pipeline execution only; topological runner, per-node errors, independent branches continue, checkpoint and resume. The browser never orchestrates. | PQ-03 |
 | D5 | One node vocabulary of 7 types: `source, chunker, embedder, vector_store, retriever, reranker, generator`. | PQ-04 |
 | D6 | No evaluator node. Evaluation lives in the Benchmarks and Evaluations features. Comparison is via benchmark tables (pipeline side-by-side view → L5). | PQ-05 |
-| D7 | Chunk size and overlap in **characters** everywhere; default 512/50; overlap < size enforced. | PQ-06, PQ-19, 8.0 #4 |
+| D7 | Chunk size and overlap in **characters** everywhere; default 512/50; overlap at most half the size enforced (window overlap: half the window). | PQ-06, PQ-19, 8.0 #4 |
 | D8 | Keep `fixed`; drop `agentic`. One registry of 9 chunkers. | PQ-07, 8.0 #5 |
 | D9 | Strategy guide has 18 retrieval entries (17 registry keys + `keyword`); unavailable ones are flagged. | 6769, PQ-08 |
 | D10 | Query method names = registry keys (`semantic`, `keyword`, `hybrid`, `mmr`, ...); augmentation names `multi_query`, `hyde`, `expansion`. | PQ-09 |

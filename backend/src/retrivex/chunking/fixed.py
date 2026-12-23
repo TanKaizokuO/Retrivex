@@ -8,8 +8,8 @@ def chunk_fixed(
 ) -> list[Chunk]:
     """Windows of ``chunk_size`` characters advancing by ``chunk_size - overlap`` (always >= 1).
 
-    ``ChunkConfig`` guarantees ``overlap < chunk_size``; the step is still clamped so a hand-built
-    config can never stall.
+    ``ChunkConfig`` guarantees ``overlap <= chunk_size // 2``; the step is still clamped so a
+    hand-built config can never stall.
     """
     n = len(text)
     size = config.chunk_size

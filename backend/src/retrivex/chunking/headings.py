@@ -13,9 +13,10 @@ from typing import Any
 from retrivex.chunking.text_utils import Span
 
 _LINE = re.compile(r"[^\n]*\n|[^\n]+")
-_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*([^\n]*?)[ \t]*$")
-_ATX = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*$")
-_ATX_CLOSE = re.compile(r"[ \t]+#+$")
+# These two match greedily to the end of the line and are trimmed with string methods: a lazy
+# group followed by `[ \t]*$` retries at every blank, which is quadratic on a long run of spaces.
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)$")
+_ATX = re.compile(r"^ {0,3}(#{1,6})[ \t]+([^\n]*)$")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
 _NOT_SETEXT_TEXT = re.compile(r"^\s*(?:[-*+]\s|>|\||\d+[.)]\s|#)")
 MAX_TITLE_CHARS = 200
@@ -62,7 +63,7 @@ def find_fenced_blocks(text: str) -> list[FencedBlock]:
             m = _FENCE_OPEN.match(content)
             if m is not None and not (m.group(1)[0] == "`" and "`" in m.group(2)):
                 open_start, marker = start, m.group(1)
-                language = (m.group(2).split() or [None])[0]
+                language = (m.group(2).strip(" \t").split() or [None])[0]
             continue
         if re.match(rf"^ {{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*$", content):
             blocks.append(FencedBlock(open_start, end, language, closed=True))
@@ -76,6 +77,15 @@ def find_fenced_blocks(text: str) -> list[FencedBlock]:
 def _in_blocks(pos: int, starts: Sequence[int], blocks: Sequence[FencedBlock]) -> bool:
     i = bisect_right(starts, pos) - 1
     return i >= 0 and pos <= blocks[i].end
+
+
+def _atx_title(body: str) -> str:
+    """The title of an ATX heading, without a closing `#` run that follows a blank."""
+    title = body.rstrip(" \t")
+    head = title.rstrip("#")
+    if head != title and head.endswith((" ", "\t")):
+        title = head
+    return title.strip()
 
 
 def find_headings(text: str, given: Sequence[dict[str, Any]] | None = None) -> list[Heading]:
@@ -99,7 +109,7 @@ def find_headings(text: str, given: Sequence[dict[str, Any]] | None = None) -> l
             continue
         atx = _ATX.match(content)
         if atx is not None:
-            title = _ATX_CLOSE.sub("", atx.group(2)).strip()
+            title = _atx_title(atx.group(2))
             out.append(Heading(start, end, len(atx.group(1)), title[:MAX_TITLE_CHARS]))
             prev = None
             continue

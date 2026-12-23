@@ -42,7 +42,7 @@ FIXTURE_TEXTS: dict[str, str] = {
     "leading_trailing_ws": "   \n\n  hello world. Goodbye.  \n\n  ",
 }
 
-CONFIGS: list[tuple[int, int]] = [(32, 0), (32, 31), (64, 10), (100, 20), (512, 50), (8192, 0)]
+CONFIGS: list[tuple[int, int]] = [(32, 0), (32, 16), (64, 10), (100, 20), (512, 50), (8192, 0)]
 
 
 def _config(method: str, size: int, overlap: int) -> ChunkConfig:
@@ -101,7 +101,7 @@ _alphabet = st.sampled_from(list("abcXYZ019 \n\t.!?,;:-()'\"é日😀")) | st.sa
 )
 def test_property_invariants(method: str, parts: list[str], size: int, overlap_frac: float) -> None:
     source = "".join(parts)
-    overlap = min(size - 1, int(size * overlap_frac))
+    overlap = int(size // 2 * overlap_frac)
     config = _config(method, size, overlap)
     chunks = chunk_text(source, config)
     check_invariants(source, chunks, config)

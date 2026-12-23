@@ -16,6 +16,7 @@ from typing import Any
 
 import anyio
 from anyio import from_thread
+from pydantic import ValidationError
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -153,7 +154,24 @@ def resolve_config(project: Project, requested: ChunkConfig | None) -> ChunkConf
     if requested is not None:
         return requested
     stored = project.corpus_config.get("chunking")
-    return ChunkConfig.model_validate(stored) if stored else ChunkConfig()
+    return stored_config(stored) if stored else ChunkConfig()
+
+
+def stored_config(data: object) -> ChunkConfig:
+    """A config read back from the database. One saved under older rules is reported as a
+    validation error rather than a 500."""
+    try:
+        return ChunkConfig.model_validate(data)
+    except ValidationError as exc:
+        reasons = "; ".join(
+            ": ".join([*map(str, e["loc"]), e["msg"].removeprefix("Value error, ")])
+            for e in exc.errors()
+        )
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            f"The stored chunking settings are not valid ({reasons}). "
+            "Send a new config to replace them.",
+        ) from exc
 
 
 def resolve_embedding_model(project: Project, requested: str | None, settings: Settings) -> str:
@@ -287,7 +305,7 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
     `{document_id, filename, chunks, status[, error]}`.
     """
     project_id = uuid.UUID(str(ctx.payload["project_id"]))
-    config = ChunkConfig.model_validate(ctx.payload["config"])
+    config = stored_config(ctx.payload["config"])
     force = bool(ctx.payload.get("force", False))
     embedder = get_embedder(str(ctx.payload["embedding_model"]), ctx.settings)
     spec = get_spec(config.method)

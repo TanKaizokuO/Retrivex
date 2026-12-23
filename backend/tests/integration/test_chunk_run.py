@@ -404,6 +404,29 @@ async def test_run_validation(client: httpx.AsyncClient, signup, corpus) -> None
     assert extra.status_code == 422
 
 
+async def test_a_stored_config_that_breaks_a_rule_is_reported_not_a_500(
+    client: httpx.AsyncClient, app: FastAPI, corpus
+) -> None:  # type: ignore[no-untyped-def]
+    # covers: F-CHK-02. A run saved before the overlap rule left its config on the project.
+    pid, h, _ = corpus
+    stored = {"chunking": {"method": "recursive", "chunk_size": 512, "overlap": 511}}
+    async with app.state.sessionmaker() as session:
+        await session.execute(
+            text("UPDATE projects SET corpus_config = CAST(:c AS jsonb) WHERE id = :id"),
+            {"c": json.dumps(stored), "id": pid},
+        )
+        await session.commit()
+    run = await client.post(f"{P}/{pid}/chunk", json={}, headers=h)
+    assert run.status_code == 422, run.text
+    error = run.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert "at most half of chunk_size" in error["message"]
+    project = await client.get(f"{P}/{pid}", headers=h)
+    assert project.status_code == 200 and project.json()["corpus_config"] == stored
+    replaced = await client.post(f"{P}/{pid}/chunk", json={"config": CONFIG}, headers=h)
+    assert replaced.status_code == 202, replaced.text
+
+
 async def test_a_second_run_while_one_is_queued_is_a_409(
     client: httpx.AsyncClient, corpus, worker: Worker
 ) -> None:  # type: ignore[no-untyped-def]

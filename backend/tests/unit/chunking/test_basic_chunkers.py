@@ -37,7 +37,7 @@ def test_defaults() -> None:
 
 @pytest.mark.parametrize("size", [32, 64, 512])
 def test_overlap_equal_to_size_is_rejected(size: int) -> None:
-    with pytest.raises(ValidationError, match="overlap must be smaller"):
+    with pytest.raises(ValidationError, match="at most half of chunk_size"):
         ChunkConfig(method="fixed", chunk_size=size, overlap=size)
     with pytest.raises(ValidationError):
         ChunkConfig(method="fixed", chunk_size=size, overlap=size + 5)
@@ -45,9 +45,9 @@ def test_overlap_equal_to_size_is_rejected(size: int) -> None:
 
 @pytest.mark.parametrize("method", ["fixed", "sentence", "paragraph", "recursive"])
 @pytest.mark.parametrize("size", [32, 100])
-def test_overlap_just_below_size_terminates(method: str, size: int) -> None:
+def test_largest_allowed_overlap_terminates(method: str, size: int) -> None:
     source = "word " * 400 + "A sentence. " * 50 + "\n\n" + "y" * 500
-    chunks = chunk_text(source, cfg(method, size, size - 1))
+    chunks = chunk_text(source, cfg(method, size, size // 2))
     assert chunks
     assert all(len(c.text) <= size for c in chunks)
     assert chunks[-1].end_char == len(source.rstrip())

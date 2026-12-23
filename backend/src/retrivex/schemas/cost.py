@@ -4,6 +4,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from retrivex.chunking.base import check_overlap
 from retrivex.cost.estimate import (
     DEFAULT_AVG_CHUNK_TOKENS,
     DEFAULT_CHUNK_SIZE,
@@ -22,11 +23,6 @@ class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-def _check_overlap(chunk_size: int, overlap: int) -> None:
-    if overlap >= chunk_size:
-        raise ValueError("overlap must be smaller than chunk_size")
-
-
 class IngestionRequest(_Request):
     doc_char_count: int = Field(ge=1)
     chunk_size: int = Field(default=DEFAULT_CHUNK_SIZE, ge=64, le=8192)
@@ -37,7 +33,7 @@ class IngestionRequest(_Request):
 
     @model_validator(mode="after")
     def _overlap(self) -> Self:
-        _check_overlap(self.chunk_size, self.overlap)
+        check_overlap(self.chunk_size, self.overlap)
         return self
 
 
@@ -66,7 +62,7 @@ class CompareConfig(_Request):
 
     @model_validator(mode="after")
     def _overlap(self) -> Self:
-        _check_overlap(self.chunk_size, self.overlap)
+        check_overlap(self.chunk_size, self.overlap)
         return self
 
 

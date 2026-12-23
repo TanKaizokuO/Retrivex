@@ -71,7 +71,7 @@ async def test_invalid_inputs(client: httpx.AsyncClient, signup) -> None:  # typ
         },
         headers=h,
     )
-    assert bad_window.status_code == 400
+    assert bad_window.status_code == 422 and "window_overlap" in bad_window.text
     empty = await client.post(URL, json={"text": ""}, headers=h)
     assert empty.status_code == 200 and empty.json()["metrics"]["count"] == 0
 

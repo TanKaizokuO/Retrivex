@@ -55,10 +55,10 @@ async def preview_chunking(
 ) -> ChunkingPreviewResponse:
     """The chunks a project run would produce (same code path), without storing anything.
 
-    Invalid configs are 422 (overlap >= size, out-of-range numbers) or 400 (unknown or unavailable
-    method). Strategies that call a model (semantic embeddings, contextual LLM) count against the
-    per-user model-call rate limit; offline defaults (`retrivex-hash-384`, `fake`) are labelled in
-    the response and in each chunk.
+    Invalid configs are 422 (overlap over half the size, out-of-range numbers) or 400 (unknown or
+    unavailable method). Strategies that call a model (semantic embeddings, contextual LLM) count
+    against the per-user model-call rate limit; offline defaults (`retrivex-hash-384`, `fake`) are
+    labelled in the response and in each chunk.
     """
     settings: Settings = request.app.state.settings
     config = body.config
