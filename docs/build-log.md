@@ -668,3 +668,75 @@ Behaviour changes (no response field added; OpenAPI unchanged):
 2. **An upload holding more than 10 x `zip_max_entries` entries is 400 `too_many_entries`**, counted before `zipfile` parses the directory and shared by all archives of an analysis request. Folders and ignored files (`node_modules`) count. A directory over 512 bytes per permitted entry is refused the same way.
 3. **At most 1,000 skipped entries are named per request**; each archive with more gets one `more_skipped` item with the count.
 4. A child ended by SIGTERM, SIGINT or SIGKILL is retried up to `max_attempts`; the message names both possible causes.
+
+## R4: reasoning, written before the change
+
+No recommender rule has changed yet. With `BAAI/bge-small-en-v1.5` the recommender's mean regret in MRR@10 is 0.115, against 0.104 for a random grid cell and 0.044 for the fixed default (recursive 512/50, hybrid, no reranker). With the hash it is 0.095, against 0.134 and 0.167: there the recommender already beats the default. R4 starts from the default and leaves it only where the in-sample evidence supports that.
+
+Evidence: `bench/results/r4_evidence.json`, written by `scripts/r4_evidence.py` (measurement revision 2), and the committed `calibration*_v2` runs. All rows hybrid (a=0.7), MRR@10 per group. **Bold**: the chunker today's rules pick there.
+
+| `bge-small-en-v1.5` | code (15) | policy (19) | support (16) | technical (25) |
+|---|---|---|---|---|
+| recursive 512/50, no reranker (default) | .682 | .961 | .882 | .980 |
+| the same, BM25 rerank | .639 | .860 | .773 | .870 |
+| the same, cross-encoder `bge-reranker-base` | .883 | .947 | .891 | .948 |
+| code_aware 400/0 | **.750** | .930 | .797 | .847 |
+| paragraph 400/50 | .761 | .947 | **.812** | .960 |
+| heading_based 512/50 | .682 | **.934** | .839 | .980 |
+| heading_based 600/75 | .686 | .974 | .841 | **.980** |
+| heading_based 700/100 | .752 | .974 | .841 | .980 |
+| recursive 1024/100 | .672 | 1.000 | .927 | 1.000 |
+
+| hash, BM25 rerank (what its rules use) | code | policy | support | technical |
+|---|---|---|---|---|
+| recursive 512/50 | .639 | .860 | .773 | .870 |
+| code_aware 400/0 | **.663** | .763 | .815 | .808 |
+| paragraph 400/50 | .634 | .850 | **.818** | .865 |
+| heading_based 512/50 | .639 | **.851** | .799 | .893 |
+| heading_based 600/75 | .578 | .868 | .812 | **.893** |
+| heading_based 700/100 | .600 | .860 | .818 | .893 |
+| recursive 1024/100 | .639 | .921 | .938 | .893 |
+
+Rules that fire on the four groups: `code_heavy` (code), the complex-structure modifier (policy), `support_qa` (support), `headings` (technical); retrieval is `default_hybrid` and reranking `priority_accuracy` in all four. `hierarchical_headings`, `questions`, `long_sentences`, `short_text`, `tables`, `small_diverse` (highest vocabulary diversity .567, threshold .7) and the repetition modifier never fire.
+
+Decisions, and how well the evidence carries each:
+
+| decision | evidence | verdict |
+|---|---|---|
+| Real embedder: no BM25 / flashrank rerank | hybrid .885 to .811 (per-group indexes, weighted by questions); worse in 19 of 24 cell pairs; at the default worse in all 4 groups (-.043, -.100, -.109, -.110) | **Supported**, the best-supported change |
+| Hash: keep today's reranking rules | hybrid .789 to .809 (better in 17 of 24), semantic +.102; better in all 4 groups at the default | **Supported** |
+| Real embedder: cross-encoder is the first alternative, not the pick | +.202, -.013, +.009, -.032: a gain in one group; median .7 to 1.7 s a query (20 candidates, 4 CPU threads, one run) | **Supported**, with a caveat below. One model tested |
+| LLM rerankers and cascade: alternative only | only a stub LLM was ever run; a cascade starts with BM25 | **Untested**, nothing measured |
+| Drop the complex-structure modifier | -.026 on policy (hash -.009) | **Weakly supported**: .026 is one question of 19 moving from rank 1 to 2 |
+| Drop `headings` | technical .000 with bge (it was -.020 at the old candidate pool); hash **+.023** | **Weakened**: no harm shown, only no gain with bge; the hash favours the rule |
+| Drop `hierarchical_headings` | never fires; its 700/100 size scores .000 and +.013 on the two heading-rich groups (technical, policy) | **Not tested** as a rule |
+| Drop `support_qa` | -.069 with bge; hash **+.045** | **Supported for bge, contradicted by the hash** |
+| Keep `code_heavy` | +.068 bge, +.024 hash | **Supported, weakly**: one group of 15 questions, and paragraph 400/50 does as well with bge (.761) |
+| Never-fired rules are not picked | with bge the nearest grid cells are no better than the default (mean regret: sentence-512 .091, semantic-512 .047, default .044). With the hash and no reranker both beat it (.143, .118, .167); with BM25, semantic-512 is .111 and sentence-512 .136 against .115 | **Weak**: absence of support for bge, not evidence against. The rules' own sizes and overlaps were not measured |
+| Drop `small_diverse`: always hybrid with content signals | hybrid beats semantic in 17 of 24 pairs with bge (4 worse, 3 equal), 24 of 24 with the hash | **Supported** in general; the rule's own trigger never occurs here |
+| Do not adopt 1024/100 | mean regret .020 against .044 (within 2,000 characters .019 against .043) | **Stands**: best of 48 cells on 4 groups, and with 6 to 10 chunks per index the top 10 is nearly everything |
+| Do not adopt keyword-only for the hash | keyword beats hybrid in 22 of 24 pairs | **A judgement** against the evidence: the hash is a stand-in |
+
+So the rules become: (1) recursive 512/50, or code_aware 400/0 above 30% code; (2) hybrid; (3) no reranker with a real embedder, today's rules with the hash.
+
+`headings` is dropped on the principle above, not on evidence against it: a tie with bge is no support for leaving the default. Keeping it would leave bge's expected regret unchanged and lower the hash's from .109 to about .104. Texts that report a dropped rule must say it did not beat the default with bge, never that it hurt, and must not claim "no support" where the hash favours it (`headings`, `support_qa`).
+
+Expected in-sample mean regret in MRR@10:
+
+| | new rules | today's recommender | fixed default | random cell |
+|---|---|---|---|---|
+| bge, as the calibration headline counts it | .029 | .115 | .044 | .104 |
+| bge, all against one best per group | .029 | | .046 | .106 |
+| bge, within 2,000 characters (headline) | .031 | .112 | .043 | .108 |
+| hash | .109 | .095 | .167 | .134 |
+| hash, within 2,000 characters | .111 | .097 | .179 | .148 |
+
+The headline counts a recommended cell that is outside the grid (code_aware 400/0) in the best for the recommender only, so it shows the default .002 closer than it is. The hash gets worse (.095 to .109); accepted, since the change is for real embedders.
+
+What the evidence cannot support:
+- **That the new rules beat the default.** With bge they are the default in 3 of 4 groups; the whole difference is the code group, seen before `code_heavy` was kept.
+- **Anything out of sample.** The rules were chosen on the same numbers that will now flatter them. .029 is not an estimate of performance on another corpus.
+- **Fine differences.** One question moving from rank 1 to 2 changes a group's MRR@10 by .020 to .033. Most chunker differences above are that small.
+- Other embedders (one neural model was measured, though the reranking rule applies to all), other cross-encoders, long documents, large indexes, augmentations, stated-requirement rules.
+
+Caveat on the cross-encoder: by the standard that keeps `code_heavy` (a gain in the code group) it has the stronger case there (+.202 against +.068), and its unweighted mean over the four groups is +.041. It is not the pick because of its cost per query and because one model was tested. That is a judgement, not a measurement; code_aware with a cross-encoder was not measured.

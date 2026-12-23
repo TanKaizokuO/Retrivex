@@ -10,6 +10,7 @@ The committed file is reproduced, from `backend/` with the `local` extra install
 retrieval, each chunker with no reranker and with the lexical one. `derived` holds the figures the
 R4 reasoning quotes, computed from `measured` and from the committed revision 2 calibration runs.
 Metrics are deterministic; the timestamp, commit and cross-encoder latency are not.
+`--derive-only` recomputes `derived` from the cells already measured, without a model.
 
 Every figure is in-sample: four groups of 15 to 25 agent-written questions.
 """
@@ -66,6 +67,26 @@ def chunker_key(method: str, size: int, overlap: int) -> str:
 def mean(values: Iterable[float]) -> float:
     items = list(values)
     return sum(items) / len(items)
+
+
+def load_grid(embedder: str) -> Grid:
+    path = ROOT / "bench/results" / CALIBRATIONS[embedder] / report.RESULTS_JSON
+    return Grid(json.loads(path.read_text(encoding="utf-8")))
+
+
+def summarise(embedder: str, measured: dict[str, Any]) -> dict[str, Any]:
+    grid = load_grid(embedder)
+    return {
+        "calibration": CALIBRATIONS[embedder],
+        "cells_equal_to_calibration": check_against_grid(measured, grid),
+        "measured": measured,
+        "derived": derive(measured, grid, embedder != HASH),
+    }
+
+
+def write(path: Path, document: dict[str, Any]) -> None:
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {path}", file=sys.stderr)
 
 
 # -- this script's own sweeps --------------------------------------------------------------------
@@ -150,21 +171,28 @@ class Grid:
         return list(next(iter(self.groups.values())))
 
     def pairs(self, left: dict[str, str], right: dict[str, str]) -> dict[str, Any]:
-        """Cells that differ only as `left` and `right` say, compared by MRR@10."""
+        """Cells that differ only as `left` and `right` say, compared by MRR@10. The means are
+        weighted by each group's questions, as in the benchmark report."""
         names = ("chunker", "retriever", "reranker")
         out: list[tuple[float, float]] = []
-        for cells in self.groups.values():
+        weights: list[int] = []
+        for group, cells in self.groups.items():
             for key, cell in cells.items():
                 axes = dict(zip(names, key, strict=True))
                 if any(axes[k] != v for k, v in left.items()):
                     continue
                 other = tuple({**axes, **right}[n] for n in names)
                 out.append((cell["metrics"][MRR], cells[other]["metrics"][MRR]))  # type: ignore[index]
+                weights.append(self.info[group]["golden_counts"]["answerable"])
+
+        def weighted(values: Iterable[float]) -> float:
+            return sum(v * w for v, w in zip(values, weights, strict=True)) / sum(weights)
+
         deltas = [b - a for a, b in out]
         return {
             "pairs": len(out),
-            "mean_left": mean(a for a, _ in out),
-            "mean_right": mean(b for _, b in out),
+            "mean_left": weighted(a for a, _ in out),
+            "mean_right": weighted(b for _, b in out),
             "right_better": sum(d > TOLERANCE for d in deltas),
             "right_worse": sum(d < -TOLERANCE for d in deltas),
             "equal": sum(abs(d) <= TOLERANCE for d in deltas),
@@ -220,12 +248,18 @@ def derive(measured: dict[str, Any], grid: Grid, real_embedder: bool) -> dict[st
     for group, cells in grid.groups.items():
         chunker = CODE if today[group] == CODE else DEFAULT
         pick = scores[group][chunker, reranker]
+        fixed = scores[group][DEFAULT, "none"]
         row: dict[str, Any] = {"chunker": chunker, "reranker": reranker}
         for name, metric in (("", MRR), ("_2000c", BUDGET_MRR)):
             # An off-grid pick counts towards the best, as in the calibration headline.
             best = max(pick[metric], *(c["metrics"][metric] for c in cells.values()))
+            grid_best = max(c["metrics"][metric] for c in cells.values())
             row |= {f"score{name}": pick[metric], f"best{name}": best}
             row[f"regret{name}"] = best - pick[metric]
+            # The default and a random cell against the same best as the new rules.
+            row[f"default_regret{name}"] = best - fixed[metric]
+            row[f"random_regret{name}"] = mean(best - c["metrics"][metric] for c in cells.values())
+            row[f"best_off_grid_gain{name}"] = best - grid_best
         expected[group] = row
 
     def views(view: Callable[[dict[str, Any]], Any]) -> dict[str, Any]:
@@ -253,8 +287,11 @@ def derive(measured: dict[str, Any], grid: Grid, real_embedder: bool) -> dict[st
         },
         "expected_new_rules": {
             "groups": expected,
-            "mean_regret": mean(r["regret"] for r in expected.values()),
-            f"mean_regret_{BUDGET_MRR}": mean(r["regret_2000c"] for r in expected.values()),
+            **{
+                f"mean_{key}": mean(r[key] for r in expected.values())
+                for name in ("", "_2000c")
+                for key in (f"regret{name}", f"default_regret{name}", f"random_regret{name}")
+            },
         },
         "todays_mean_regret": views(lambda h: h["recommended_summary"]["mean_regret"]),
         "default_mean_regret": views(lambda h: h["default_summary"]["mean_regret"]),
@@ -272,21 +309,22 @@ async def main(argv: list[str]) -> None:
     parser.add_argument("--cross-encoder", action="store_true", help="add bge-reranker-base")
     parser.add_argument("--embedder", action="append", choices=[HASH, BGE], help="default: both")
     parser.add_argument("--out", type=Path, default=ROOT / OUTPUT)
+    parser.add_argument("--derive-only", action="store_true", help="recompute `derived` of --out")
     args = parser.parse_args(argv)
+
+    if args.derive_only:
+        document = json.loads(args.out.read_text(encoding="utf-8"))
+        for embedder, entry in document["embedders"].items():
+            document["embedders"][embedder] = summarise(embedder, entry["measured"])
+        write(args.out, document)
+        return
 
     base = load_sweep(ROOT / DEFAULT_SWEEP)
     cache = EmbeddingCache(ROOT / "bench/results/.cache")
     embedders: dict[str, Any] = {}
     for embedder in args.embedder or [HASH, BGE]:
         measured = await measure(base, embedder, args.cross_encoder, cache)
-        path = ROOT / "bench/results" / CALIBRATIONS[embedder] / report.RESULTS_JSON
-        grid = Grid(json.loads(path.read_text(encoding="utf-8")))
-        embedders[embedder] = {
-            "calibration": CALIBRATIONS[embedder],
-            "cells_equal_to_calibration": check_against_grid(measured, grid),
-            "measured": measured,
-            "derived": derive(measured, grid, embedder != HASH),
-        }
+        embedders[embedder] = summarise(embedder, measured)
         print(f"{embedder}: done", file=sys.stderr)
 
     calibration_env = json.loads(
@@ -306,8 +344,7 @@ async def main(argv: list[str]) -> None:
         },
         "embedders": embedders,
     }
-    args.out.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
-    print(f"wrote {args.out}", file=sys.stderr)
+    write(args.out, document)
 
 
 if __name__ == "__main__":
