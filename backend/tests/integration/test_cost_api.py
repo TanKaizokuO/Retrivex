@@ -5,6 +5,7 @@ covers: F-CST-01, F-CST-02, F-CST-03, F-CST-04
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 C = "/api/v1/cost"
 
@@ -41,9 +42,9 @@ async def test_estimate_ingestion(client: httpx.AsyncClient, headers: dict[str, 
     assert res.status_code == 200
     body = res.json()
     assert body["estimated_chunks"] == 22
-    assert body["embedding_cost"] == pytest.approx(0.00005)
-    assert body["contextual_chunking_cost"] == pytest.approx(0.00231)
-    assert body["total_ingestion_cost"] == pytest.approx(0.00236)
+    assert body["embedding_cost"] == pytest.approx(0.000099)  # contexts are embedded too
+    assert body["contextual_chunking_cost"] == pytest.approx(0.010487)
+    assert body["total_ingestion_cost"] == pytest.approx(0.010587)
     assert body["prices_as_of"] == "2026-12-01" and body["prices_verified"] is False
 
 
@@ -132,3 +133,47 @@ async def test_request_validation(client: httpx.AsyncClient, headers: dict[str, 
         assert res.status_code == 422, body
     res = await client.post(f"{C}/estimate-query", headers=headers, json={"top_k": 0})
     assert res.status_code == 422
+
+
+async def test_huge_numbers_are_refused(client: httpx.AsyncClient, headers: dict[str, str]) -> None:
+    huge = 10**400  # would overflow the float arithmetic
+    for path, body in (
+        ("estimate-ingestion", {"doc_char_count": huge}),
+        ("estimate-query", {"avg_chunk_tokens": huge}),
+        ("compare", {"doc_char_count": huge, "configs": [{}]}),
+        ("compare", {"doc_char_count": 10, "configs": [{"avg_chunk_tokens": huge}]}),
+    ):
+        res = await client.post(f"{C}/{path}", headers=headers, json=body)
+        assert res.status_code == 422, (path, res.status_code)
+        assert res.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+async def test_contexts_and_augmentations_use_the_servers_model(
+    database_url: str, app: FastAPI, client: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    app.state.settings = app.state.settings.model_copy(
+        update={"llm_model": "gpt-4o", "contextual_max_doc_chars": 2_000}
+    )
+    res = await client.post(
+        f"{C}/estimate-ingestion",
+        headers=headers,
+        json={"doc_char_count": 10_000, "contextual_chunking": True},
+    )
+    assert res.json()["llm_model"] == "gpt-4o"
+    # 22 chunks of (2,000 document + 512 chunk + 600 prompt) / 4 tokens
+    assert res.json()["breakdown"]["contextual_input_tokens"] == 22 * 778
+    res = await client.post(
+        f"{C}/compare",
+        headers=headers,
+        json={
+            "doc_char_count": 10_000,
+            "configs": [
+                {"contextual_chunking": True, "llm_model": "fake", "augmentation": ["hyde"]}
+            ],
+        },
+    )
+    [result] = res.json()["results"]
+    assert result["ingestion"]["llm_model"] == "gpt-4o"
+    assert result["ingestion"]["contextual_chunking_cost"] > 0
+    assert result["query"]["breakdown"]["augmentation_llm"] > 0
+    assert result["query"]["breakdown"]["generation"] == 0.0

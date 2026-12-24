@@ -103,7 +103,8 @@ def pricing_catalogue() -> dict[str, Any]:
         "rerank": {
             "price_per_query": RERANK_PRICE_PER_QUERY,
             "price_per_1000_searches": RERANK_PRICE_PER_QUERY * 1000,
-            "note": "One flat rate for every reranker type (a Cohere rate); local rerankers "
-            "are over-estimated.",
+            "note": "A Cohere rate, used for hosted rerank APIs and when an estimate only says "
+            "that there is a reranker. Pipeline and recommendation estimates price by method: "
+            "offline rerankers cost 0 and LLM rerankers their model's tokens.",
         },
     }

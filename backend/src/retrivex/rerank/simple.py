@@ -11,6 +11,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from retrivex.chunking.context_text import one_line
+from retrivex.cost.pricing import CHARS_PER_TOKEN
 from retrivex.providers.embeddings.base import Embedder
 from retrivex.providers.errors import ProviderError
 from retrivex.providers.metering import is_paid
@@ -19,6 +20,7 @@ from retrivex.rerank.base import (
     RerankerFailed,
     RerankerInvalid,
     RerankResult,
+    RerankUsage,
     check_top_k,
     finish,
     model_calls,
@@ -190,7 +192,17 @@ class DiversityReranker:
             score_kind="relevance",
             provider=self._embedder.provider,
             model=self._embedder.model_id,
+            usage=self._usage(query, [it.ranking_text for it in items]),
         )
+
+    def _usage(self, query: str, documents: Sequence[str]) -> RerankUsage:
+        """The two embedding requests of a paid model. The embedder reports no usage, so tokens
+        are estimated (4 characters each); a local model costs nothing."""
+        if not is_paid(self._embedder.provider):
+            return RerankUsage()
+        tokens = sum(math.ceil(len(t) / CHARS_PER_TOKEN) for t in [query, *documents])
+        cost = tokens * self._embedder.price_per_million_tokens / 1_000_000
+        return RerankUsage(calls=2, prompt_tokens=tokens, cost_usd=cost)
 
 
 def context_prefix(chunk: RetrievedChunk, keys: Sequence[str]) -> str:

@@ -26,6 +26,7 @@ from retrivex.providers.embeddings import catalogue
 from retrivex.providers.embeddings.base import Embedder, get_embedder
 from retrivex.providers.errors import ProviderError
 from retrivex.providers.llm.base import LLM, get_llm
+from retrivex.providers.metering import is_paid
 from retrivex.rerank import registry as rerank_registry
 from retrivex.rerank.base import RerankResult
 from retrivex.retrieval import registry
@@ -145,12 +146,16 @@ def plan_method(
     return info.name, augmentation, info.name
 
 
-def _embed_function(embedder: Embedder) -> Any:
+def _embed_function(embedder: Embedder, sent: list[str]) -> Any:
+    """The embedder retrieval strategies call; `sent` collects what was embedded, to price it."""
+
     async def embed(texts: Sequence[str]) -> list[list[float]]:
         try:
-            return await embedder.embed_documents(list(texts))
+            vectors = await embedder.embed_documents(list(texts))
         except ProviderError as exc:
             raise EmbedFailure(exc.reason) from exc
+        sent.extend(texts)
+        return vectors
 
     return embed
 
@@ -228,6 +233,7 @@ async def run_query(
         else:
             trace.skipped("augment", "no augmentation requested")
 
+        retrieval_texts: list[str] = []
         request = RetrievalRequest(
             query=params.query,
             query_vector=vector,
@@ -242,7 +248,7 @@ async def run_query(
             children=params.children,
             rrf_k=params.rrf_k,
             base_method=base_name,
-            embed=_embed_function(embedder),
+            embed=_embed_function(embedder, retrieval_texts),
             augmenter=augmenter,
         )
         backend = PgSearchBackend(session, project.id, model_id, dim)
@@ -259,6 +265,17 @@ async def run_query(
             )
             if result.status == "degraded":
                 stage.status = "degraded"
+            # Sentences or query variants embedded by the strategy: left out, the total would
+            # be a partial sum.
+            if retrieval_texts and is_paid(embedder.provider):
+                tokens = _tokens(retrieval_texts)
+                stage.model_call(
+                    provider=embedder.provider,
+                    model=embedder.model_id,
+                    tokens=tokens,
+                    cost_usd=tokens * embedder.price_per_million_tokens / 1e6,
+                )
+                stage.detail["tokens_estimated"] = True
 
         if reranker is not None and params.rerank is not None:
             with trace.stage(

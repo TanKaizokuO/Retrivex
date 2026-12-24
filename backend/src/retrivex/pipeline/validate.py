@@ -17,12 +17,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
-from retrivex.chunking.base import DEFAULT_CHUNK_SIZE
 from retrivex.config import Settings
 from retrivex.cost.estimate import Volume, pipeline_graph_cost
-from retrivex.cost.pricing import CHARS_PER_TOKEN, CURRENCY, PRICES_AS_OF, PRICES_VERIFIED
+from retrivex.cost.pricing import CURRENCY, PRICES_AS_OF, PRICES_VERIFIED
 from retrivex.errors import AppError
 from retrivex.pipeline.schema import (
     INVALID,
@@ -53,7 +52,7 @@ from retrivex.recommend.vocabulary import NODE_TYPES, Stage, Vocabulary
 from retrivex.rerank import registry as rerank_registry
 from retrivex.rerank.base import RerankerInvalid, RerankerUnavailable
 from retrivex.retrieval.augment import AUGMENTED_STRATEGIES
-from retrivex.retrieval.base import DEFAULT_TOP_K, RetrievalError, RetrievalRequest
+from retrivex.retrieval.base import RetrievalError, RetrievalRequest
 from retrivex.retrieval.ensemble import resolve_children
 
 # Dimensions with an ANN index (D16); the database model's constant, which a test compares.
@@ -572,20 +571,17 @@ def _check_nodes(
 # --- cost --------------------------------------------------------------------------------------
 
 
-def _passage_tokens(chunker: ChunkerNode | None, generator: GeneratorNode | None) -> int:
-    chars = chunker.config.chunk_size if chunker else DEFAULT_CHUNK_SIZE
-    if generator is not None:
-        chars = min(chars, generator.config.context_chars)
-    return max(1, chars // CHARS_PER_TOKEN)
+def _utility_model(settings: Settings) -> str:
+    """What writes contexts and augmentations in a run on this server (`fake` costs nothing)."""
+    return settings.llm_model if real_llm_configured(settings) else "fake"
 
 
 def cost_view(graph: PipelineGraph, settings: Settings) -> dict[str, Any]:
     """The graph as `pipeline_graph_cost` reads it: the chunker and the first embedder, retriever
     and generator, with the reranker that retriever feeds.
 
-    That function ignores what it does not recognise, so techniques are spelled its way here
-    (`contextual`, `augmentation`). Its retriever `top_k` and `avg_chunk_tokens` only price the
-    generation input, so they are the passages that reach the prompt and the size each is cut to.
+    The node configs are passed as they are, so that function alone decides what they cost; only
+    what depends on the server (the models a config leaves unset) is filled in here.
     """
     chunker = next((n for n in graph.nodes if isinstance(n, ChunkerNode)), None)
     embedder = next((n for n in graph.nodes if isinstance(n, EmbedderNode)), None)
@@ -599,41 +595,21 @@ def cost_view(graph: PipelineGraph, settings: Settings) -> dict[str, Any]:
     def add(node: NodeBase, kind: str, config: dict[str, Any]) -> None:
         nodes.append({"id": node.id, "type": kind, "config": config})
 
+    def dump(config: BaseModel) -> dict[str, Any]:
+        return config.model_dump(mode="json", exclude_none=True, exclude={"techniques"})
+
     if chunker is not None:
-        add(
-            chunker,
-            "chunker",
-            {
-                "chunk_size": chunker.config.chunk_size,
-                "overlap": chunker.config.overlap,
-                "contextual": chunker.config.primary == "contextual",
-            },
-        )
+        add(chunker, "chunker", dump(chunker.config))
     if embedder is not None:
         model = embedder.config.model or settings.default_embedding_model
         add(embedder, "embedder", {"model": canonical(model)})
     if retriever is not None:
-        config = retriever.config
-        top_k = config.top_k or (reranker.config.top_n if reranker else DEFAULT_TOP_K)
-        if reranker is not None:
-            top_k = min(top_k, reranker.config.top_k)
-        if generator is not None:
-            top_k = min(top_k, generator.config.context_chunks)
-        augmentation = config.augmentation or AUGMENTED_STRATEGIES.get(config.primary)
-        add(
-            retriever,
-            "retriever",
-            {
-                "top_k": top_k,
-                "avg_chunk_tokens": _passage_tokens(chunker, generator),
-                "augmentation": [augmentation] if augmentation else [],
-            },
-        )
+        add(retriever, "retriever", dump(retriever.config))
     if reranker is not None:
-        add(reranker, "reranker", {})
+        add(reranker, "reranker", dump(reranker.config))
     if generator is not None:
-        fallback = settings.llm_model if real_llm_configured(settings) else "fake"
-        add(generator, "generator", {"model": generator.config.model or fallback})
+        model = generator.config.model or _utility_model(settings)
+        add(generator, "generator", {**dump(generator.config), "model": model})
     return {"nodes": nodes}
 
 
@@ -656,7 +632,13 @@ def _estimate(
     }
     if graph is None:
         return out
-    cost = pipeline_graph_cost(cost_view(graph, settings), volume)
+    cost = pipeline_graph_cost(
+        cost_view(graph, settings),
+        volume,
+        utility_model=_utility_model(settings),
+        max_doc_chars=settings.contextual_max_doc_chars,
+        default_embedding_model=canonical(settings.default_embedding_model),
+    )
     notes = list(cost.notes)
     counts = Counter(node.type for node in graph.nodes)
     if any(counts[kind] > 1 for kind in ("embedder", "retriever", "generator")):
@@ -664,8 +646,11 @@ def _estimate(
     out["notes"] = notes
     for error in cost.errors:
         if error["code"] != "NO_EMBEDDER":  # a missing node is already an error
-            message = "there is no price for this model, so the cost is unknown"
-            report.warning("cost_unpriced", message, node_id=error["node_id"], field="model")
+            technique = error["code"] == "UNKNOWN_TECHNIQUE"
+            what = "technique" if technique else "model"
+            message = f"there is no price for this {what}, so the cost is unknown"
+            field = "primary" if technique else "model"
+            report.warning("cost_unpriced", message, node_id=error["node_id"], field=field)
     if cost.status == "ok" and cost.ingestion is not None and cost.query is not None:
         out.update(
             status="ok",

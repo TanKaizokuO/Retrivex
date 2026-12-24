@@ -35,6 +35,7 @@ from retrivex.providers.llm.prompts import (
     build_hyde_messages,
     build_multi_query_messages,
 )
+from retrivex.providers.metering import is_paid
 from retrivex.retrieval.base import (
     DEFAULT_VARIANTS,
     MAX_VARIANTS,
@@ -83,6 +84,7 @@ class CachedReply:
     model: str
     prompt_tokens: int
     completion_tokens: int
+    cost_usd: float | None = 0.0  # None when the provider reported no usage or has no price
 
 
 class TTLCache:
@@ -184,6 +186,7 @@ class Augmenter:
         *,
         calls: int,
         latency_ms: float,
+        cost_usd: float | None,
         metadata: dict[str, Any] | None = None,
     ) -> AugmentationResult:
         return AugmentationResult(
@@ -194,7 +197,7 @@ class Augmenter:
             source=_source(self.llm.provider),  # type: ignore[arg-type]
             provider=self.llm.provider,
             model=self.model or self.llm.default_model,
-            cost_usd=0.0,
+            cost_usd=cost_usd,
             calls=calls,
             latency_ms=latency_ms,
             metadata={"original_query": query, **(metadata or {})},
@@ -250,6 +253,8 @@ class Augmenter:
                     f"{exc.reason}: {exc.message}",
                     calls=1,
                     latency_ms=(time.perf_counter() - started) * 1000.0,
+                    # no reply, so no usage: a paid call may still have been billed
+                    cost_usd=None if is_paid(provider) else 0.0,
                 )
             calls = 1
             reply = CachedReply(
@@ -258,8 +263,10 @@ class Augmenter:
                 result.model,
                 result.usage.prompt_tokens,
                 result.usage.completion_tokens,
+                result.cost_usd,
             )
         latency = (time.perf_counter() - started) * 1000.0
+        spent = 0.0 if cached else reply.cost_usd
         meta: dict[str, Any] = {"original_query": query}
         if kind == "multi_query":
             queries = parse_variants(reply.text, query, n)
@@ -269,6 +276,7 @@ class Augmenter:
                     query,
                     "the reply had no usable query variants",
                     calls=calls,
+                    cost_usd=spent,
                     latency_ms=latency,
                 )
             meta["augmented_queries"] = queries
@@ -276,7 +284,12 @@ class Augmenter:
             text = " ".join(_strip_fence(reply.text).split())
             if not text:
                 return self._failed(
-                    kind, query, "the reply was empty", calls=calls, latency_ms=latency
+                    kind,
+                    query,
+                    "the reply was empty",
+                    calls=calls,
+                    latency_ms=latency,
+                    cost_usd=spent,
                 )
             queries = [text]
             meta["hyde_document"] = text[:HYDE_PREVIEW_CHARS]
@@ -284,7 +297,12 @@ class Augmenter:
             text = " ".join(_strip_fence(reply.text).split())
             if not text:
                 return self._failed(
-                    kind, query, "the reply was empty", calls=calls, latency_ms=latency
+                    kind,
+                    query,
+                    "the reply was empty",
+                    calls=calls,
+                    latency_ms=latency,
+                    cost_usd=spent,
                 )
             if query.strip().lower() not in text.lower():
                 text = f"{query.strip()} {text}"
@@ -301,18 +319,12 @@ class Augmenter:
             model=reply.model,
             prompt_tokens=0 if cached else reply.prompt_tokens,
             completion_tokens=0 if cached else reply.completion_tokens,
-            cost_usd=0.0 if cached else _cost(reply),
+            cost_usd=spent,
             cached=cached,
             latency_ms=latency,
             calls=calls,
             metadata=meta,
         )
-
-
-def _cost(reply: CachedReply) -> float | None:
-    from retrivex.providers.llm.base import Usage, estimate_cost
-
-    return estimate_cost(reply.model, Usage(reply.prompt_tokens, reply.completion_tokens))
 
 
 # --- retrieval over augmented queries ------------------------------------------------------------
