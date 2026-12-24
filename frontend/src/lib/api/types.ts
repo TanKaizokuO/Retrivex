@@ -75,3 +75,9 @@ export type BenchParity = Schemas["BenchParityOut"];
 export type BenchHoldoutComparison = Schemas["BenchHoldoutComparisonOut"];
 export type SweepSpec = Schemas["SweepSpec"];
 export type GoldenItem = Schemas["GoldenItem"];
+
+export type ProjectPage = Schemas["Page_ProjectOut_"];
+export type ProjectStats = Schemas["ProjectStatsOut"];
+export type ProjectTemplate = Schemas["ProjectTemplateOut"];
+export type TemplateId = ProjectTemplate["id"];
+export type IngestIssue = Schemas["IngestIssue"];

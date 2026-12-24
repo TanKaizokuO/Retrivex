@@ -1,0 +1,63 @@
+{
+  "builtin_key": "balanced-qa",
+  "version": 1,
+  "name": "General Purpose QA",
+  "category": "qa",
+  "description": "A starting point for question answering over mixed documents: recursive chunks, hybrid search and a cited answer.",
+  "use_cases": [
+    "General question answering",
+    "Internal knowledge bases",
+    "First pipeline on a new corpus"
+  ],
+  "document_types": [
+    "pdf",
+    "docx",
+    "txt",
+    "markdown"
+  ],
+  "tags": [
+    "general",
+    "qa",
+    "starter"
+  ],
+  "configuration": {
+    "chunker": {
+      "primary": "recursive",
+      "chunk_size": 1000,
+      "overlap": 200
+    },
+    "embedder": {
+      "model": null
+    },
+    "retriever": {
+      "primary": "hybrid",
+      "alpha": 0.7,
+      "top_k": 5
+    },
+    "reranker": null,
+    "generator": {
+      "model": null,
+      "temperature": 0.7,
+      "max_tokens": 800,
+      "context_chunks": 5,
+      "context_chars": 1000
+    }
+  },
+  "recommended": {
+    "embedding_model": "text-embedding-3-small",
+    "reranker": null,
+    "llm_model": "gpt-4o-mini"
+  },
+  "limitations": [
+    "Hybrid search (alpha 0.7) replaces the spec's vector similarity search: it scored higher than semantic-only search in the sample-corpus benchmark.",
+    "The spec's gpt-3.5-turbo is not used: the generator uses the server's language model."
+  ],
+  "expected_metrics": {
+    "accuracy_min": 0.82,
+    "accuracy_max": 0.9,
+    "latency_ms": 1000,
+    "cost_per_1000_queries_usd": 0.04,
+    "measured": false,
+    "source": "Product spec estimate for hosted models; not measured"
+  }
+}

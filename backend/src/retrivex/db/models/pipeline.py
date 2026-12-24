@@ -43,7 +43,9 @@ class Pipeline(Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    preset_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)  # FK: migration 0009
+    preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("presets.id", ondelete="SET NULL"), nullable=True
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(

@@ -1,0 +1,69 @@
+{
+  "builtin_key": "code-documentation",
+  "version": 1,
+  "name": "Code Documentation Search",
+  "category": "search",
+  "description": "Code-aware chunks and hybrid search weighted towards exact words, for source files and technical references.",
+  "use_cases": [
+    "API reference lookup",
+    "Searching code and its documentation"
+  ],
+  "document_types": [
+    "py",
+    "ts",
+    "js",
+    "markdown"
+  ],
+  "tags": [
+    "code",
+    "documentation",
+    "hybrid"
+  ],
+  "configuration": {
+    "chunker": {
+      "primary": "code_aware",
+      "chunk_size": 1500,
+      "overlap": 0
+    },
+    "embedder": {
+      "model": null
+    },
+    "retriever": {
+      "primary": "hybrid",
+      "alpha": 0.4,
+      "top_k": 8
+    },
+    "reranker": null,
+    "generator": {
+      "model": null,
+      "temperature": 0.2,
+      "max_tokens": 2000,
+      "context_chunks": 8,
+      "context_chars": 1500
+    }
+  },
+  "recommended": {
+    "embedding_model": "text-embedding-3-small",
+    "reranker": {
+      "primary": "cross_encoder",
+      "top_n": 20,
+      "top_k": 5
+    },
+    "llm_model": "gpt-4o"
+  },
+  "limitations": [
+    "The spec's voyage-code-2 embedder has no client here; the recommended embedder is a general one.",
+    "No reranker by default, although the spec lists Cohere rerank, which is not built.",
+    "The recommended cross-encoder stands in for Cohere rerank. It needs the `local` extra, and its effect was not measured in this repository.",
+    "1500 character chunks and alpha 0.4 were not measured: the sample-corpus benchmark's code result used code_aware 400/0 and alpha 0.7.",
+    "With the recommended reranker 5 passages reach the prompt, not 8."
+  ],
+  "expected_metrics": {
+    "accuracy_min": 0.88,
+    "accuracy_max": 0.95,
+    "latency_ms": 1200,
+    "cost_per_1000_queries_usd": 0.12,
+    "measured": false,
+    "source": "Product spec estimate for hosted models; not measured"
+  }
+}

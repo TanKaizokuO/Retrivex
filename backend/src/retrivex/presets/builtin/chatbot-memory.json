@@ -1,0 +1,64 @@
+{
+  "builtin_key": "chatbot-memory",
+  "version": 1,
+  "name": "Chatbot with Memory",
+  "category": "chatbot",
+  "description": "Conversational answers over windows of neighbouring sentences. Despite its name it keeps no chat history.",
+  "use_cases": [
+    "Conversational assistants",
+    "Question answering over short documents"
+  ],
+  "document_types": [
+    "txt",
+    "markdown",
+    "docx",
+    "pdf"
+  ],
+  "tags": [
+    "chatbot",
+    "sentence-window"
+  ],
+  "configuration": {
+    "chunker": {
+      "primary": "sentence_window",
+      "chunk_size": 512,
+      "overlap": 50,
+      "window_size": 3,
+      "window_overlap": 1
+    },
+    "embedder": {
+      "model": null
+    },
+    "retriever": {
+      "primary": "hybrid",
+      "alpha": 0.7,
+      "top_k": 4
+    },
+    "reranker": null,
+    "generator": {
+      "model": null,
+      "temperature": 0.8,
+      "max_tokens": 500,
+      "context_chunks": 4,
+      "context_chars": 1000
+    }
+  },
+  "recommended": {
+    "embedding_model": "text-embedding-3-small",
+    "reranker": null,
+    "llm_model": "gpt-4o-mini"
+  },
+  "limitations": [
+    "No memory: chat history and summary memory are not built, so each question is answered on its own.",
+    "The prompt keeps at most 1000 characters of a passage, so a window of very long sentences is cut.",
+    "Hybrid search (alpha 0.7) replaces the spec's vector similarity search: it scored higher than semantic-only search in the sample-corpus benchmark."
+  ],
+  "expected_metrics": {
+    "accuracy_min": 0.85,
+    "accuracy_max": 0.92,
+    "latency_ms": 800,
+    "cost_per_1000_queries_usd": 0.05,
+    "measured": false,
+    "source": "Product spec estimate for hosted models; not measured"
+  }
+}

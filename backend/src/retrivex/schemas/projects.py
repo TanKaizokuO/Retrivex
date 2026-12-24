@@ -10,12 +10,39 @@ from retrivex.schemas.analysis import RecommendedConfig
 from retrivex.schemas.common import Budget, Priority
 from retrivex.schemas.recommend import PipelineChoices, RecommendationFailed, RecommendationOut
 
+# The ids of `services.project_templates.TEMPLATES`.
+TemplateId = Literal["legal", "code", "academic", "financial", "support", "blank"]
+
 
 class ProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None
+    template: TemplateId = "blank"
+
+
+class TemplateChunkingOut(BaseModel):
+    method: str
+    chunk_size: int
+    overlap: int
+
+
+class ProjectTemplateOut(BaseModel):
+    id: TemplateId
+    name: str
+    description: str
+    chunking: TemplateChunkingOut | None
+
+
+class ProjectStatsOut(BaseModel):
+    """Totals over the caller's projects of one status."""
+
+    status: Literal["active", "archived"]
+    projects: int
+    files: int
+    chunks: int
+    document_types: int  # distinct `dominant_doc_type` values
 
 
 class ProjectUpdate(BaseModel):

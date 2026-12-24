@@ -1085,7 +1085,6 @@ Deviations/decisions:
 Follow-ups:
 - P25b: `project_jobs.cancel_project_jobs` cancels any job whose payload has the project id, so deleting a project cancels its pipeline run (the plan expects the next node to fail with `project_missing`).
 
-
 ## R6b — Fix round: evaluation and judges (review A4) — DONE
 
 Features: F-EVL-01, F-EVL-02, F-EVL-03, F-EVL-04, F-EVL-09 (fixes). Findings A4-1 to A4-11 are fixed, each with a
@@ -1142,7 +1141,6 @@ Deviations/decisions:
 
 Follow-ups:
 - A queued analysis job's `result` is the raw dict: the same files as the inline answer, plus the corpus `profile_metrics`. `JobOut.result` is untyped, so the UI has to cast it.
-
 
 ## R6c — retrieval, benchmark and error items — DONE
 
@@ -1362,3 +1360,87 @@ Follow-ups:
 - Price only paid rerankers in the sweep's cost model, then regenerate the results in a round of its own.
 - Another user's write between the fresh read and the `PATCH` is still lost (no version on a dataset).
 - The nav has no link to `/datasets`; it is reached from `/benchmarks`.
+
+## P29 — dashboard, projects list and upload zone — DONE
+
+Features: F-UI-06, F-UI-07, F-UI-08, F-UI-09, F-UI-24. Commits: P29a templates and totals, P29b pages, a
+small P29b fix, P29c upload. No migration, no new dependency; API contract regenerated in P29a.
+
+- P29a: `services/project_templates.py`; `ProjectCreate.template` (default `blank`) stores the recommender's chunking
+  row in `corpus_config`; `GET /projects/templates`; `GET /projects/stats?status=active|archived`.
+- P29b: `components/dashboard/dashboard-view.tsx`, `components/projects/` (`ProjectsView`, `ProjectCard`,
+  `CreateProjectDialog`, `useProjectActions`, `useRefreshProjects`), `formatRecent`.
+- P29c: `lib/{upload-selection,read-entries,zip-listing}.ts`, `components/upload/` (`UploadZone`, `useUpload`,
+  `UploadStatus`).
+
+Acceptance: `test_projects.py`, `test_project_templates.py` and `test_openapi_cli.py` pass (integration on
+`rtx_p28_1`); `make check` green (1941 backend unit, 303 frontend); `pnpm build` green. Checked by hand on the
+production build in headless Chrome against the real API with the stub model, light and dark, 360 and 1280 px:
+empty dashboard, create from a template, upload with two files refused in the browser and one by the server,
+folder drop, ZIP with an entry left out, a drop beside the zone, archive, delete, a blocked stats request. No
+page scrolled sideways. The console showed the 401 of the signed-out session check and 404s for pages not built yet.
+The upload components are on no page yet, so they were checked on a temporary page that was not committed.
+
+Fixed after looking: a very long project name filled its card (now three lines); "Not available" wrapped in the
+recent-projects table; a zone that takes one file still offered and accepted folders.
+
+Deviations and decisions:
+- `useUpload` and `UploadStatus` are beyond the plan: progress, cancel, retry and per-file errors need an owner.
+  `UploadZone.onSubmit` returns nothing and the selection clears on submit; `retry` resends it.
+- A new pick replaces the earlier one. `multiple`, `folders` and `zip` default to true; `zip={false}` refuses archives.
+- A folder drop leaves out what the server leaves out of a ZIP (also `node_modules`, `__pycache__`, `.git`, `.pyc`),
+  not only the four names of the plan. A ZIP's listing omits what the server would skip and shows the count.
+- The dashboard's "Create a project" opens the dialog instead of linking; recent projects are a table.
+- `ProjectCard` takes `now`. `CreateProjectDialog`'s `onCreated` replaces the default move to the project.
+- No frozen file changed; `lib/api/types.ts` was appended to.
+
+Not verified: the whole `make test-int` (left to the orchestrator); a screen reader; browsers other than Chrome;
+a folder chosen with the folder picker or dragged by a person (the drop was driven over DevTools); cancel of a
+large upload in a real browser (unit tests only); "Load more" past 24 projects in a real browser.
+
+Follow-ups:
+- `/projects/{id}` is built in P30: until then opening or creating a project lands on "not found".
+- Mount `UploadZone`, `useUpload` and `UploadStatus` on the pages of P30, P31 and P35.
+
+## P26 — presets — DONE
+
+Features: F-PRE-01, F-PRE-02, F-PRE-03, F-PRE-04, F-PRE-05. Migration 0010 (revises 0009), no new dependency;
+API contract regenerated. New setting `RETRIVEX_SEED_PRESETS` (default true); new command `retrivex seed-presets`.
+Routes (signed in): `GET /presets` (`category`, `page`, `per_page`), `GET /presets/{id}`,
+`POST /presets/{id}/apply` (201); admin only: `POST /presets/initialize`, `PATCH /presets/{id}`.
+`{id}` is a UUID or `default` (General Purpose QA).
+
+- `presets/builtin/*.json`: ten presets (qa 3, search 2, analysis 3, chatbot 2), each with its configuration,
+  recommended hosted models, limitations and the spec's metrics marked `measured: false`.
+- `presets/service.py`: upsert by `builtin_key` at startup, on the command and on `initialize`; visibility, admin
+  edit and apply. `presets/graph.py` turns a configuration into the usual linear graph.
+- `pipelines.preset_id` is now a foreign key (`ON DELETE SET NULL`); 0010 first nulls ids that name no preset.
+
+Acceptance: `tests/unit/test_presets.py` and `tests/integration/test_presets_api.py` (new; every preset runs on the
+sample corpus, offline, to `completed` with a non-empty answer) and the pipeline, project, retrieval and CLI
+integration files pass; `retrivex seed-presets` twice on a fresh database gave 10 inserted, then 10 unchanged;
+`make check` green.
+
+Deviations and decisions:
+- A newer file replaces a row only if its `version` is higher and no admin changed the row (`edited`). An older
+  process never downgrades it, and `is_public` is never taken from the file on update.
+- Startup gives seeding 15 s; a database error, a missing table or a timeout is logged (error type only) and the API
+  starts. The command exits 1 on a database error or a preset file that does not load.
+- An override or admin edit needs chunker, embedder, retriever and generator. An unknown technique, model id or
+  parameter is 422; a known but unavailable one is saved and reported by validation, so `use_recommended` on a
+  keyless server makes a draft with errors.
+- `PATCH` by a non-admin is 403 whatever the id; on a visible preset that is not builtin it is 400.
+- The detail adds `is_public` and `edited`. The recommended LLM is shown and never applied.
+- The spec's features that do not exist (chat memory, map-reduce, score thresholds, Cohere rerank, voyage
+  embeddings, HyDE with multi-query) are listed in each preset's `limitations`.
+- `docs/benchmark-report.md` supports the settings as planned: hybrid scores above semantic for both embedders, and
+  BM25 reranking lowers MRR for bge (it helps hybrid with the hash embedder), so no preset reranks by default.
+
+Not verified: the whole `make test-int` (left to the orchestrator); any real paid provider or the cross-encoder
+(stubs only, the `local` extra is not installed); whether the recommended models, chunk sizes of 1500 and more,
+alpha 0.4/0.5/0.6, MMR or the query augmentations improve anything: the benchmark measured none of them, and the
+held-out report says nothing about cross-encoders.
+
+Follow-ups:
+- Bump `version` in a preset file whenever its content changes, or existing databases keep the old row.
+- There is no way to return an edited builtin to the file's content, or to create or delete user presets.

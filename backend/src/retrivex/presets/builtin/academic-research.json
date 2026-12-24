@@ -1,0 +1,68 @@
+{
+  "builtin_key": "academic-research",
+  "version": 1,
+  "name": "Academic Research Analysis",
+  "category": "analysis",
+  "description": "Matches paragraphs, then widens each hit with its neighbouring text before answering.",
+  "use_cases": [
+    "Questions over research papers",
+    "Comparing findings across papers"
+  ],
+  "document_types": [
+    "pdf",
+    "docx",
+    "markdown"
+  ],
+  "tags": [
+    "research",
+    "parent-document"
+  ],
+  "configuration": {
+    "chunker": {
+      "primary": "paragraph",
+      "chunk_size": 800,
+      "overlap": 100
+    },
+    "embedder": {
+      "model": null
+    },
+    "retriever": {
+      "primary": "parent_document",
+      "parent_size": 2000,
+      "top_k": 6
+    },
+    "reranker": null,
+    "generator": {
+      "model": null,
+      "temperature": 0.3,
+      "max_tokens": 2000,
+      "context_chunks": 6,
+      "context_chars": 2000
+    }
+  },
+  "recommended": {
+    "embedding_model": "embed-english-v3.0",
+    "reranker": {
+      "primary": "cross_encoder",
+      "top_n": 20,
+      "top_k": 6
+    },
+    "llm_model": "gpt-4o"
+  },
+  "limitations": [
+    "No map-reduce: one prompt over the retrieved passages.",
+    "The spec's parent 2000 / child 400 split is approximated: a paragraph chunk of up to 800 characters is matched and widened with its neighbours up to 2000 characters.",
+    "The prompt keeps at most 2000 characters of a passage, so merged neighbours can be cut.",
+    "Overlap applies only inside a paragraph longer than the chunk size.",
+    "No reranker by default, although the spec lists Cohere rerank, which is not built.",
+    "The recommended cross-encoder stands in for Cohere rerank. It needs the `local` extra, and its effect was not measured in this repository."
+  ],
+  "expected_metrics": {
+    "accuracy_min": 0.85,
+    "accuracy_max": 0.93,
+    "latency_ms": 3000,
+    "cost_per_1000_queries_usd": 0.1,
+    "measured": false,
+    "source": "Product spec estimate for hosted models; not measured"
+  }
+}
