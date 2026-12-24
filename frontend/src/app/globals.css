@@ -1,26 +1,139 @@
+/* Design tokens (P28.md section 10). Components use these names only: `bg-surface`, `text-muted`,
+   `border-border-strong`, and `var(--chart-1)` in charts. Frozen after P28. */
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-*: initial;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-fg: var(--danger-fg);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-scrim: var(--scrim);
+
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  /* 12/16 labels, 13/20 tables and controls, 14/22 body, 16/24 section, 20/28 page, 28/34 landing */
+  --text-13: 0.8125rem;
+  --text-13--line-height: 1.25rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.375rem;
+  --text-3xl: 1.75rem;
+  --text-3xl--line-height: 2.125rem;
+
+  /* One shadow, for overlays. */
+  --shadow-*: initial;
+  --shadow-overlay: 0 8px 24px var(--shadow-color);
 }
 
-@media (prefers-color-scheme: dark) {
+@layer base {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    color-scheme: light dark;
+
+    --bg: light-dark(#f7f8f8, #101315);
+    --surface: light-dark(#ffffff, #171b1e);
+    --sunken: light-dark(#eef0f1, #0b0d0f);
+    --fg: light-dark(#15191c, #e6e9eb);
+    --muted: light-dark(#545e66, #a3adb5);
+    --subtle: light-dark(#667079, #8a959e);
+    --border: light-dark(#dde1e4, #2a3034);
+    --border-strong: light-dark(#868f96, #66717a);
+    --accent: light-dark(#0b6b75, #5cc4cf);
+    --accent-fg: light-dark(#ffffff, #07181a);
+    --accent-soft: light-dark(#e0f0f1, #12343a);
+    --ok: light-dark(#1a6b3c, #6cc48b);
+    --ok-soft: light-dark(#e2f2e8, #143022);
+    --warn: light-dark(#865300, #e0aa4e);
+    --warn-soft: light-dark(#faeed8, #35280f);
+    --danger: light-dark(#b3261e, #f2857d);
+    --danger-fg: light-dark(#ffffff, #1d0705);
+    --danger-soft: light-dark(#fbe6e4, #3b1a18);
+    --info: light-dark(#2a5db0, #8ab4f0);
+    --info-soft: light-dark(#e5edfa, #1a2b45);
+    --chart-1: light-dark(#257de0, #338ced);
+    --chart-2: light-dark(#f47230, #e76624);
+    --chart-3: light-dark(#00b894, #00a888);
+    --chart-4: light-dark(#f2a600, #d28e05);
+    --chart-5: light-dark(#ee7fac, #e24d8b);
+    --chart-6: light-dark(#008a17, #0aac23);
+    --scrim: light-dark(rgb(16 19 21 / 0.45), rgb(0 0 0 / 0.65));
+    --shadow-color: light-dark(rgb(16 19 21 / 0.18), rgb(0 0 0 / 0.5));
+  }
+
+  /* The user's choice (user menu), set before paint by the inline script in the layout. */
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-geist-sans), system-ui, sans-serif;
+    font-size: 0.875rem;
+    line-height: 1.375rem;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  th {
+    text-align: left;
+  }
+
+  ::placeholder {
+    color: var(--subtle);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* A page's content column: 1200 px, centred. A full-width page (the builder) leaves it out. */
+@utility page {
+  width: 100%;
+  max-width: 75rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+  padding-bottom: 2rem;
+}
+
+/* A link inside text: never told apart by colour alone. */
+@utility link {
+  color: var(--accent);
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }
