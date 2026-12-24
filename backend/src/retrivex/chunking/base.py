@@ -122,6 +122,9 @@ class ContextOutcome:
     completion_tokens: int = 0
 
 
+ContextCacheKey = tuple[str, int, int, str, str, str, str]
+"""(document sha, chunk start, chunk end, model, title, section, lead)."""
+
 ContextFn = Callable[[ContextRequest], ContextOutcome]
 """Synchronous per-chunk context writer; may raise `ProviderError` (reported per chunk)."""
 
@@ -144,7 +147,7 @@ class ChunkingContext:
     metadata: dict[str, Any] = field(default_factory=dict)  # document metadata (headings, ...)
     max_doc_chars: int = DEFAULT_CONTEXT_MAX_DOC_CHARS
     doc_sha: str | None = None  # contextual cache key part; computed from the text when unset
-    cache: dict[tuple[str, int, int, str], ContextOutcome] = field(default_factory=dict)
+    cache: dict[ContextCacheKey, ContextOutcome] = field(default_factory=dict)
     stats: dict[str, Any] = field(default_factory=dict)  # filled by the strategies
     check_cancel: Callable[[], None] | None = None  # raises when the surrounding job is cancelled
 

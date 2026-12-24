@@ -111,6 +111,25 @@ def _record(row: Any, score: float, scores: dict[str, float]) -> RetrievedChunk:
     )
 
 
+async def supports_iterative_scan(session: AsyncSession) -> bool:
+    """Whether this pgvector (0.8 or newer) can keep scanning an HNSW index."""
+    version = (
+        await session.execute(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))
+    ).scalar_one_or_none()
+    parts = [int(p) for p in (version or "0").split(".")[:2] if p.isdigit()]
+    return tuple(parts) >= (0, 8)
+
+
+async def enable_iterative_scan(session: AsyncSession, supported: bool | None = None) -> bool:
+    """Make HNSW scans in this transaction go on until the filters (project, model, metadata) are
+    satisfied. Returns whether pgvector supports it, to be passed back in to skip the lookup."""
+    if supported is None:
+        supported = await supports_iterative_scan(session)
+    if supported:
+        await session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
+    return supported
+
+
 class PgSearchBackend:
     """A `SearchBackend` over one project's chunks and one embedding model's vectors."""
 
@@ -124,17 +143,7 @@ class PgSearchBackend:
         self._iterative_scan: bool | None = None
 
     async def _enable_iterative_scan(self) -> None:
-        """Make HNSW keep scanning until the filters (project, model, metadata) are satisfied."""
-        if self._iterative_scan is None:
-            version = (
-                await self.session.execute(
-                    text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
-                )
-            ).scalar_one_or_none()
-            parts = [int(p) for p in (version or "0").split(".")[:2] if p.isdigit()]
-            self._iterative_scan = tuple(parts) >= (0, 8)
-        if self._iterative_scan:
-            await self.session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
+        self._iterative_scan = await enable_iterative_scan(self.session, self._iterative_scan)
 
     async def vector_search(
         self,

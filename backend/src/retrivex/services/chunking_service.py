@@ -3,9 +3,14 @@
 Per document: skip when the stored chunks already carry the same `config_hash` (and not `force`),
 otherwise replace them with one bulk insert, then embed whatever is missing for the project's
 embedding model (`services.embedding_service`). Per-file statuses, the embedding report and the
-contextual statistics go to the job result. Chunking runs in a worker thread
-(`anyio.to_thread`); strategies that call a model reach the async providers through
-`chunking.bridges`.
+contextual statistics go to the job result. A document with chunks whose model context failed is
+stored under another hash, so the next run does it again, and the run is `partial`.
+
+Overlapping runs cannot duplicate chunks: queueing locks the project row, and writing a document's
+chunks locks the job's lease and the document row and rechecks the text that was chunked.
+
+Chunking runs in a worker thread (`anyio.to_thread`); strategies that call a model reach the async
+providers through `chunking.bridges`.
 """
 
 import hashlib
@@ -30,7 +35,7 @@ from retrivex.chunking import (
     chunk_text,
     get_spec,
 )
-from retrivex.chunking.base import ContextOutcome
+from retrivex.chunking.base import ContextCacheKey, ContextOutcome
 from retrivex.chunking.bridges import build_context
 from retrivex.config import Settings
 from retrivex.db.models.chunk import Chunk
@@ -40,8 +45,9 @@ from retrivex.db.models.project import Project
 from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
 from retrivex.jobs import queue
-from retrivex.jobs.worker import JobContext, register
+from retrivex.jobs.worker import JobCancelledError, JobContext, register
 from retrivex.providers.allowlist import check_embedding_model
+from retrivex.providers.embeddings import catalogue
 from retrivex.providers.embeddings.base import Embedder, get_embedder
 from retrivex.providers.llm.base import LLM, get_llm
 from retrivex.services import embedding_service, project_stats
@@ -56,6 +62,7 @@ STATUS_DONE = "done"
 STATUS_SKIPPED = "skipped"
 STATUS_EXTRACTION_FAILED = "extraction_failed"
 STATUS_CHUNKING_FAILED = "chunking_failed"
+CHANGED_MESSAGE = "The document changed while it was being chunked; run chunking again"
 
 
 # -- pure helpers ---------------------------------------------------------------------------------
@@ -146,6 +153,12 @@ async def delete_document_chunks(session: AsyncSession, document_id: uuid.UUID) 
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+def incomplete_hash(digest: str) -> str:
+    """The hash stored for chunks whose contexts partly failed: it equals no `config_hash`, so a
+    later run never skips them."""
+    return hashlib.sha256(f"incomplete:{digest}".encode()).hexdigest()
+
+
 # -- request side ---------------------------------------------------------------------------------
 
 
@@ -175,7 +188,8 @@ def stored_config(data: object) -> ChunkConfig:
 
 
 def resolve_embedding_model(project: Project, requested: str | None, settings: Settings) -> str:
-    return (
+    """The catalogue id (an alias resolved: vectors are stored and counted under the id)."""
+    return catalogue.canonical(
         requested
         or project.corpus_config.get("embedding_model")
         or settings.default_embedding_model
@@ -194,10 +208,14 @@ async def enqueue_chunk_run(
 ) -> uuid.UUID:
     """Validate, remember the settings on the project and queue `project.chunk`.
 
+    The project row stays locked until the commit, so two requests cannot both pass the check for
+    an active job.
+
     400 for a project without documents or an unknown/unavailable method, 409 while a chunk job
     for the project is already queued or running, `ProviderUnavailable` (503) for an embedding
     model that cannot be used. Commits.
     """
+    await session.refresh(project, with_for_update={"key_share": True})
     count = (
         await session.execute(
             select(func.count()).select_from(Document).where(Document.project_id == project.id)
@@ -257,7 +275,7 @@ async def _chunk_document(
     config: ChunkConfig,
     embedder: Embedder,
     llm: LLM | None,
-    cache: dict[tuple[str, int, int, str], ContextOutcome],
+    cache: dict[ContextCacheKey, ContextOutcome],
     digest: str,
 ) -> tuple[list[ChunkResult], dict[str, Any] | None]:
     """Run the strategy in a worker thread; returns the chunks and the contextual stats."""
@@ -288,12 +306,34 @@ async def _chunk_document(
     return chunks, context.stats.get("contextual")
 
 
-async def _replace_chunks(ctx: JobContext, document: Document, rows: list[dict[str, Any]]) -> None:
+async def _replace_chunks(ctx: JobContext, document: Document, rows: list[dict[str, Any]]) -> bool:
+    """Swap the document's chunks for `rows` in one transaction.
+
+    The job's lease and the document row stay locked until the commit, so a cancelled or requeued
+    run writes nothing and two writers cannot both insert. False, and nothing written, when the
+    document is gone or its text is no longer the one that was chunked (it was reprocessed).
+    """
     async with ctx.sessionmaker() as session:
+        if not await queue.lock_lease(session, ctx.job_id, ctx.lease):
+            raise JobCancelledError(str(ctx.job_id))
+        current = (
+            await session.execute(
+                select(Document.status, Document.extracted_text)
+                .where(Document.id == document.id)
+                .with_for_update(key_share=True)
+            )
+        ).first()
+        if (
+            current is None
+            or current.status != "ready"
+            or current.extracted_text != document.extracted_text
+        ):
+            return False
         await delete_document_chunks(session, document.id)
         for start in range(0, len(rows), INSERT_BATCH):
             await session.execute(insert(Chunk), rows[start : start + INSERT_BATCH])
         await session.commit()
+    return True
 
 
 @register(JOB_KIND)
@@ -301,8 +341,11 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
     """Payload `{project_id, config, embedding_model, force}`.
 
     Result: `{project_id, config, embedding_model, provider, total_chunks, embedded_chunks,
-    is_complete, status, files, embedding, contextual?}` where each file is
-    `{document_id, filename, chunks, status[, error]}`.
+    is_complete, truncated_chunks, status, files, embedding, contextual?}` where each file is
+    `{document_id, filename, chunks, status[, error, context_failures]}`. `status` is `partial`
+    when an embedding batch or a chunk context failed. `truncated_chunks` is how many of the
+    project's chunks are longer than the embedding model reads, so their vector covers only the
+    start (local models; 0 for the others, null when it could not be counted).
     """
     project_id = uuid.UUID(str(ctx.payload["project_id"]))
     config = stored_config(ctx.payload["config"])
@@ -322,7 +365,8 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
         ).all()
     files: list[dict[str, Any]] = []
     contextual: dict[str, Any] | None = None
-    cache: dict[tuple[str, int, int, str], ContextOutcome] = {}
+    cache: dict[ContextCacheKey, ContextOutcome] = {}
+    context_failures = 0
     total_docs = max(len(docs), 1)
 
     for position, (document_id, filename) in enumerate(docs):
@@ -370,8 +414,17 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
             continue
         if stats is not None:
             contextual = merge_contextual(contextual, stats)
-        await _replace_chunks(ctx, document, chunk_rows(document, chunks, config, digest))
+        failures = sum("context_error" in chunk.metadata for chunk in chunks)
+        stored_digest = incomplete_hash(digest) if failures else digest
+        rows = chunk_rows(document, chunks, config, stored_digest)
+        if not await _replace_chunks(ctx, document, rows):
+            entry.update(chunks=0, status=STATUS_CHUNKING_FAILED, error=CHANGED_MESSAGE)
+            files.append(entry)
+            continue
         entry.update(chunks=len(chunks), status=STATUS_DONE)
+        if failures:
+            context_failures += failures
+            entry["context_failures"] = failures
         files.append(entry)
 
     async with ctx.sessionmaker() as session:
@@ -395,7 +448,8 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
     async with ctx.sessionmaker() as session:
         total_chunks = await embedding_service.count_chunks(session, project_id)
         embedded = await embedding_service.count_embedded(session, project_id, embedder.model_id)
-    status = "completed" if report.failed == 0 else "partial"
+    truncated = await embedding_service.count_truncated(ctx.sessionmaker, project_id, embedder)
+    status = "completed" if report.failed == 0 and context_failures == 0 else "partial"
     result: dict[str, Any] = {
         "project_id": str(project_id),
         "status": status,
@@ -405,6 +459,7 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
         "total_chunks": total_chunks,
         "embedded_chunks": embedded,
         "is_complete": total_chunks > 0 and embedded == total_chunks,
+        "truncated_chunks": truncated,
         "files": files,
         "embedding": report.as_dict(),
     }

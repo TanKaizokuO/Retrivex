@@ -1,8 +1,9 @@
 """Request and response shapes of the chunking preview (F-CHK-12)."""
 
-from typing import Any
+import uuid
+from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from retrivex.chunking import ChunkConfig
 
@@ -12,9 +13,18 @@ MAX_PREVIEW_CHARS = 200_000
 class ChunkingPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    text: str = Field(max_length=MAX_PREVIEW_CHARS)
+    text: str | None = Field(default=None, max_length=MAX_PREVIEW_CHARS)
+    # A stored document instead of `text`: chunked with what a run has beyond the text.
+    document_id: uuid.UUID | None = None
     config: ChunkConfig = Field(default_factory=ChunkConfig)
     title: str | None = Field(default=None, max_length=255)
+    embedding_model: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def _one_source(self) -> Self:
+        if (self.text is None) == (self.document_id is None):
+            raise ValueError("Provide exactly one of 'text' or 'document_id'")
+        return self
 
 
 class PreviewChunk(BaseModel):

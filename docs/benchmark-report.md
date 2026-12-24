@@ -107,6 +107,8 @@ The same review found that the unanswerable top-1 figure (`unans. top-1` in the 
 
 A failed query, a question that does not fit the corpus and a group missing from a mean are now errors or are named. None had occurred in the published runs.
 
+A later correction also moved the contextual-chunk figures (A/B): a chunk whose overlap began before a heading was labelled, in the context that is embedded and indexed, with the section before the heading (26 of the 66 chunks). The "after" values of the contextual rows include both corrections; plain chunks are not affected.
+
 Before (commit eddb257) and after, with the same rules (the corrected ones, revision 2), corpus, questions and grid. Regret and failure@20: lower is better. MRR@10: higher is better.
 
 | embedder | figure | before | after |
@@ -117,7 +119,7 @@ Before (commit eddb257) and after, with the same rules (the corrected ones, revi
 | `BAAI/bge-small-en-v1.5` | Mean regret: fixed default | 0.044 | 0.044 |
 | `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, MRR@10: per-group indexes | 0.884 | 0.885 |
 | `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, MRR@10: A/B, plain chunks | 0.876 | 0.868 |
-| `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, MRR@10: A/B, contextual chunks | 0.797 | 0.819 |
+| `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, MRR@10: A/B, contextual chunks | 0.797 | 0.853 |
 | `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, failure@20: A/B, plain chunks | 1.3% | 1.3% |
 | `BAAI/bge-small-en-v1.5` | Hybrid without a reranker, failure@20: A/B, contextual chunks | 0.0% | 0.0% |
 | `retrivex-hash-384` | Mean regret: recommender, exactly as recommended | 0.095 | 0.095 |
@@ -127,9 +129,9 @@ Before (commit eddb257) and after, with the same rules (the corrected ones, revi
 | `retrivex-hash-384` | Hybrid without a reranker, MRR@10: per-group indexes | 0.788 | 0.789 |
 | `retrivex-hash-384` | Hybrid without a reranker, MRR@10: whole corpus, mean of the chunkers | 0.654 | 0.673 |
 | `retrivex-hash-384` | Hybrid without a reranker, MRR@10: A/B, plain chunks | 0.670 | 0.703 |
-| `retrivex-hash-384` | Hybrid without a reranker, MRR@10: A/B, contextual chunks | 0.698 | 0.729 |
+| `retrivex-hash-384` | Hybrid without a reranker, MRR@10: A/B, contextual chunks | 0.698 | 0.738 |
 | `retrivex-hash-384` | Hybrid without a reranker, failure@20: A/B, plain chunks | 9.3% | 7.3% |
-| `retrivex-hash-384` | Hybrid without a reranker, failure@20: A/B, contextual chunks | 6.0% | 4.0% |
+| `retrivex-hash-384` | Hybrid without a reranker, failure@20: A/B, contextual chunks | 6.0% | 4.7% |
 
 ## Benchmark against the product: keyword and hybrid search
 
@@ -400,7 +402,7 @@ Recursive 512/50 against the same chunks with a context prefix, over the whole c
 
 ### A/B with `BAAI/bge-small-en-v1.5`
 
-Commit 6edf82a, 2026-12-23T21:13:58+00:00.
+Commit d6d0353, 2026-12-24T08:33:16+00:00.
 
 **This A/B cannot discriminate.** Every baseline arm misses fewer than 5 of 75 questions at 20 without context (marked †), so one or two questions swing the relative figure widely. The index has 66 chunks and the top 20 is 30% of it. No significance test was run; no figure here establishes that contextual chunking helps or hurts.
 
@@ -408,12 +410,12 @@ Commit 6edf82a, 2026-12-23T21:13:58+00:00.
 
 | retriever | reranker | failure@20 plain | failure@20 contextual | relative reduction | questions missed@20 plain → contextual | recall@5 plain → contextual | MRR@10 plain → contextual |
 |---|---|---|---|---|---|---|---|
-| semantic | none † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.933 → 0.847 | 0.827 → 0.712 |
-| semantic | bm25 † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.907 → 0.947 | 0.743 → 0.759 |
-| keyword | none † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.907 → 0.907 | 0.784 → 0.787 |
-| keyword | bm25 † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.900 → 0.933 | 0.744 → 0.757 |
-| hybrid(a=0.7) | none † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.973 → 0.947 | 0.868 → 0.819 |
-| hybrid(a=0.7) | bm25 † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.907 → 0.947 | 0.762 → 0.758 |
+| semantic | none † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.933 → 0.907 | 0.827 → 0.785 |
+| semantic | bm25 † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.907 → 0.967 | 0.743 → 0.770 |
+| keyword | none † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.907 → 0.913 | 0.784 → 0.795 |
+| keyword | bm25 † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.900 → 0.933 | 0.744 → 0.759 |
+| hybrid(a=0.7) | none † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.973 → 0.967 | 0.868 → 0.853 |
+| hybrid(a=0.7) | bm25 † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.907 → 0.947 | 0.762 → 0.759 |
 
 #### Failure@20 by group (hybrid arms)
 
@@ -439,7 +441,7 @@ This is context, not a replication ([source](https://www.anthropic.com/engineeri
 
 ### A/B with `retrivex-hash-384`
 
-Commit 6edf82a, 2026-12-23T21:13:22+00:00.
+Commit d6d0353, 2026-12-24T08:32:59+00:00.
 
 **3 of 6 arms cannot discriminate.** Each of those misses fewer than 5 of 75 questions at 20 without context (marked †), so one or two questions swing the relative figure widely. The index has 66 chunks and the top 20 is 30% of it. No significance test was run; no figure here establishes that contextual chunking helps or hurts.
 
@@ -447,12 +449,12 @@ Commit 6edf82a, 2026-12-23T21:13:22+00:00.
 
 | retriever | reranker | failure@20 plain | failure@20 contextual | relative reduction | questions missed@20 plain → contextual | recall@5 plain → contextual | MRR@10 plain → contextual |
 |---|---|---|---|---|---|---|---|
-| semantic | none | 15.3% | 13.3% | +13% | 11.5 → 10.0 | 0.713 → 0.740 | 0.601 → 0.635 |
-| semantic | bm25 | 8.0% | 8.0% | +0% | 6.0 → 6.0 | 0.873 → 0.873 | 0.727 → 0.753 |
-| keyword | none † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.907 → 0.907 | 0.784 → 0.787 |
-| keyword | bm25 † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.900 → 0.933 | 0.744 → 0.757 |
-| hybrid(a=0.7) | none | 7.3% | 4.0% | +45% | 5.5 → 3.0 | 0.820 → 0.840 | 0.703 → 0.729 |
-| hybrid(a=0.7) | bm25 † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.907 → 0.927 | 0.777 → 0.787 |
+| semantic | none | 15.3% | 12.0% | +22% | 11.5 → 9.0 | 0.713 → 0.740 | 0.601 → 0.647 |
+| semantic | bm25 | 8.0% | 4.0% | +50% | 6.0 → 3.0 | 0.873 → 0.913 | 0.727 → 0.778 |
+| keyword | none † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.907 → 0.913 | 0.784 → 0.795 |
+| keyword | bm25 † | 2.7% | 0.0% | +100% | 2.0 → 0.0 | 0.900 → 0.933 | 0.744 → 0.759 |
+| hybrid(a=0.7) | none | 7.3% | 4.7% | +36% | 5.5 → 3.5 | 0.820 → 0.847 | 0.703 → 0.738 |
+| hybrid(a=0.7) | bm25 † | 1.3% | 0.0% | +100% | 1.0 → 0.0 | 0.907 → 0.933 | 0.777 → 0.790 |
 
 #### Failure@20 by group (hybrid arms)
 
@@ -460,7 +462,7 @@ Commit 6edf82a, 2026-12-23T21:13:22+00:00.
 |---|---|---|---|---|
 | code | 15 | none | 30.0% | 6.7% |
 | policy | 19 | none | 5.3% | 5.3% |
-| support | 16 | none | 0.0% | 0.0% |
+| support | 16 | none | 0.0% | 3.1% |
 | technical | 25 | none | 0.0% | 4.0% |
 | code | 15 | bm25 | 6.7% | 0.0% |
 | policy | 19 | bm25 | 0.0% | 0.0% |
@@ -471,7 +473,7 @@ Commit 6edf82a, 2026-12-23T21:13:22+00:00.
 
 | setup | Anthropic (failure@20 reduction) | this run |
 |---|---|---|
-| contextual embeddings + contextual BM25 | 49% (5.7% → 2.9%) | +45% (7.3% → 4.0%; 5.5 → 3.0 of 75 questions) |
+| contextual embeddings + contextual BM25 | 49% (5.7% → 2.9%) | +36% (7.3% → 4.7%; 5.5 → 3.5 of 75 questions) |
 | the same plus reranking | 67% (5.7% → 1.9%) | +100% (1.3% → 0.0%; 1.0 → 0.0 of 75 questions) |
 
 This is context, not a replication ([source](https://www.anthropic.com/engineering/contextual-retrieval)). The offline context is deterministic (document title, heading path and the section's first sentence), not written by an LLM (chunk context sources: deterministic: 66). The embedder is a hash, not a semantic model. The reranker is BM25 and scores the text the retriever indexed, context included. It receives 40 candidates, not 150.

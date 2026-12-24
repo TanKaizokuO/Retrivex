@@ -3,12 +3,8 @@
 from typing import Any
 
 from retrivex.chunking.base import Chunk, ChunkConfig, ChunkingContext, build_chunks
-from retrivex.chunking.recursive import split_region
+from retrivex.chunking.recursive import LONG_SENTENCE_SEPARATORS, split_region
 from retrivex.chunking.text_utils import Span, apply_overlap, sentence_spans, trim_span
-
-# For a sentence longer than the size: words, then lines (a run without spaces, such as a column
-# of identifiers, still has them), and only then characters.
-_LONG_SENTENCE_SEPARATORS = (" ", "\n", "")
 
 
 def chunk_sentence(
@@ -34,7 +30,7 @@ def chunk_sentence(
     for start, end in sentence_spans(text):
         if end - start > limit:
             flush()
-            for s, e in split_region(text, start, end, limit, separators=_LONG_SENTENCE_SEPARATORS):
+            for s, e in split_region(text, start, end, limit, separators=LONG_SENTENCE_SEPARATORS):
                 trimmed = trim_span(text, s, e)
                 if trimmed is not None:
                     bases.append(trimmed)
