@@ -981,3 +981,18 @@ The plan does not cover these; each is in `bench/heldout.py` and its tests.
   - The hash embedder still reads ASCII `[a-z0-9]+` only. Changing it would change stored vectors under the same model id, so its semantic leg cannot tell texts in other scripts apart.
   - Postgres still reads a run of Chinese or Japanese as one word, so the product's keyword search matches only the whole run.
 - Acceptance: `make check` (1755 backend unit tests, 2 frontend). Integration on two throwaway databases, half the files each: 410 passed (216 and 194). The parity commands were those of M1 section 6, against a throwaway database instead of `retrivex_test`.
+
+## R5b — fixes: recommender wording, AI and evaluation jobs, cap while indexing — DONE
+
+- Recommender (review A9; wording, guide and report only: no rule, threshold, grid or question changed):
+  - Beside "no reranker", `lost_in_middle` and `diversity` are called optional, unmeasured re-orderings (reasons, summary, `none` description, guide entry).
+  - The guide's chunking tree follows the engine: every leaf can be the primary, and the three that follow stated requirements say they were not measured.
+  - A size change that a rule or modifier would have made is stated in the pick's reasons (D30 updated). The 0.5 confidence no longer says that no rule matched.
+  - A report of another corpus has no sample-only sentences, and `calibrate` and `parity` record its labels as `not recorded (another corpus)`. The committed report renders byte for byte as before.
+  - Finding 3 (a stub-scored R3 arm in the held-out comparison): documented only. It was already handled before the set was opened (HOLDOUT.md section 1b, `bench/heldout.py`). The held-out test was not rerun.
+- LLM selector: the rerank stage follows the embedding model that is chosen, so a word-based reranker is never paired with a neural one. Also found and fixed: a model id with capitals (`all-MiniLM-L6-v2`, `BAAI/...`) was rejected as unknown.
+- A7 LOW (8 to 12): one queued or running AI analysis, synthesis and self-test per project (409, project row lock, no migration); the final write of an evaluation or benchmark holds the job's lease; deleting a project cancels its jobs, and a sweep waits for each cell's record before it starts the next; a reply with nothing usable is `source: fallback`; an evaluation whose chunk ids changed is `failed` with `summary.index_changed`.
+- Spending cap: reached while a sweep indexes, the run fails with the cap's error, as it does while cells are evaluated (it used to show failed cells).
+- Lone surrogates: an unknown body key was already 422 on every POST route tried. An error that quoted the request (an unknown chunking method) was a 500; `error_response` now replaces the characters.
+- Acceptance: `make check` passes (1763 backend unit tests, 2 frontend); integration 409 of 409 on two throwaway databases, half the files each, and the files touched by the last selector edit again (24).
+- Follow-ups: `POST /rerank` still answers 500 when a document's `metadata` holds a lone surrogate, because it is echoed in a successful reply (rerank files were outside this round). A benchmark of a user's own dataset still has `label_source` "agent-curated (not human labels)".

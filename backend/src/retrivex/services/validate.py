@@ -23,7 +23,7 @@ from retrivex.errors import AppError, ErrorCode
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobContext, register
 from retrivex.providers.errors import ProviderError, ProviderUnavailable
-from retrivex.services import dataset_service, embedding_service, query_service
+from retrivex.services import dataset_service, embedding_service, project_jobs, query_service
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +161,10 @@ async def validate_project(
 
 
 async def enqueue_validation(session: AsyncSession, user: User, project: Project) -> uuid.UUID:
+    """409 while a self-test of the project is queued or running."""
+    await project_jobs.refuse_second_job(
+        session, project.id, JOB_KIND, "A self-test of this project is already queued or running"
+    )
     job = await queue.enqueue(
         session,
         owner_id=user.id,

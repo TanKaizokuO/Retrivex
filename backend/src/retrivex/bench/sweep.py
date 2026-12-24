@@ -47,7 +47,7 @@ from retrivex.chunking.registry import chunk_text, get_spec
 from retrivex.config import Settings, get_settings
 from retrivex.cost import estimate as cost_estimate
 from retrivex.cost.pricing import UnknownModelError
-from retrivex.errors import AppError
+from retrivex.errors import AppError, is_spending_limit
 from retrivex.evaluation.metrics import hit_rate_at_k, ndcg_at_k, reciprocal_rank
 from retrivex.evaluation.top1 import raw_top1
 from retrivex.providers.embeddings.base import Embedder, batched, get_embedder
@@ -777,6 +777,8 @@ async def run_sweep(
             chunks = await _chunk_corpus(selected, head.chunker, embedder_or_error, model_llm)
             index = await _build_index(spec, selected, chunks, embedder_or_error, embedding_cache)
         except (SweepError, ProviderError, AppError, ValueError) as exc:
+            if isinstance(exc, AppError) and is_spending_limit(exc):
+                raise  # it ends the sweep, as it does while the cells are evaluated
             error = f"{type(exc).__name__}: {getattr(exc, 'message', str(exc))}"
             results.extend(_failed_cell(c, error) for c in group)
             tick(head.label, len(group))

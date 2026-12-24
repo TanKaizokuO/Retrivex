@@ -626,3 +626,93 @@ def test_alternatives_are_ranked_by_relevance() -> None:
     assert questions["alternatives"][0]["doc_type"] == "support"
     scores = [a["relevance"] for a in questions["alternatives"]]
     assert scores == sorted(scores, reverse=True)
+
+
+# -- review A9 ------------------------------------------------------------------------------------
+
+
+def test_reorderings_beside_no_reranker_are_called_optional() -> None:
+    """A9: `none` is "no reranker", so what is listed with it must not read as a required step."""
+    seen: set[str] = set()
+    for kwargs in matrix():
+        rec = run(**kwargs)
+        stage = rec.stages["reranking"]
+        if stage.primary.id != "none" or not stage.augmentations:
+            continue
+        for extra in stage.augmentations:
+            seen.add(extra.id)
+            text = " ".join(extra.reasons)
+            assert "optional re-ordering" in text and "not measured" in text, (extra.id, text)
+        listed = ", ".join(a.id for a in stage.augmentations)
+        assert f"Reranking: no reranker; optional re-orderings, not measured: {listed}." in (
+            rec.summary
+        )
+    assert seen == {"diversity", "lost_in_middle"}
+    none = DEFAULT.get("reranking", "none")
+    assert none is not None and "optional re-ordering" in none.description
+
+    # after the hash embedder a reranker is picked, and these stay ordinary augmentations
+    hashed = run(HASH_ONLY, {"heading_density": 0.05})
+    assert all(
+        "optional" not in " ".join(a.reasons) for a in hashed.stages["reranking"].augmentations
+    )
+    assert " with lost_in_middle, diversity." in hashed.summary
+
+
+@pytest.mark.parametrize(
+    ("signals", "metrics", "rule", "size"),
+    [
+        (
+            {
+                "total_words": 900,
+                "table_ratio": 0.3,
+                "avg_paragraph_sentences": 4,
+                "avg_sentence_length": 18,
+            },
+            None,
+            "tables",
+            "800/100",
+        ),
+        (
+            {"total_words": 900, "avg_paragraph_sentences": 4, "avg_sentence_length": 18},
+            {"total_words": 900, "content_density": 3000},
+            "modifier",
+            "612/50",
+        ),
+        (
+            {"total_words": 300, "avg_paragraph_sentences": 4, "avg_sentence_length": 18},
+            {"total_words": 300},
+            "modifier",
+            "312/50",
+        ),
+    ],
+    ids=["tables", "dense", "short"],
+)
+def test_a_size_change_that_is_not_applied_is_stated(
+    signals: dict[str, float], metrics: dict[str, Any] | None, rule: str, size: str
+) -> None:
+    """A9: a rule that would only have changed the size left no trace."""
+    primary = run(signals=signals, metrics=metrics).stages["chunking"].primary
+    assert (primary.id, primary.params["chunk_size"], primary.params["overlap"]) == (
+        "recursive", 512, 50,
+    )  # fmt: skip
+    text = " ".join(primary.reasons)
+    suggested = "the tables rule" if rule == "tables" else "the size modifiers"
+    assert f"{suggested} would have used {size}" in text, text
+    assert "not applied" in text
+
+
+def test_no_size_note_when_the_size_is_not_changed() -> None:
+    signals = {"total_words": 900, "avg_paragraph_sentences": 4, "avg_sentence_length": 18}
+    primary = run(signals=signals, metrics={"total_words": 900}).stages["chunking"].primary
+    assert "would have used" not in " ".join(primary.reasons)
+
+
+def test_the_default_confidence_does_not_say_that_no_rule_matched() -> None:
+    """A9: a rule can match and be skipped, and the pick still has 0.5."""
+    scale = run(signals=SIGNALS["headings"]).as_dict()["confidence"]["scale"]
+    meaning = next(p["meaning"] for p in scale["points"] if p["value"] == 0.5)
+    assert meaning == (
+        "Default pick: no rule that the benchmark supports replaced the default, or a substitute "
+        "was chosen."
+    )

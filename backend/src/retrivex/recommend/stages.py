@@ -440,6 +440,26 @@ def _skip_unsupported_chunkers(
         r.note(method, reason, "not_supported", **signals)
 
 
+def _unapplied_sizes(
+    inputs: Inputs, decision: Mapping[str, Any], method: str, size: int, overlap: int
+) -> list[str]:
+    """What a rule or a modifier would only have changed in the size of the picked `method`.
+    Nothing else records it: the pick's own method cannot be listed as skipped."""
+    changed = apply_modifiers(
+        decision["method"], decision["chunk_size"], decision["overlap"], inputs.metrics
+    )
+    rule = (decision["method"], decision["chunk_size"], decision["overlap"])
+    suggested = {f"the {decision['rule_id']} rule": rule}
+    if (changed.method, changed.chunk_size, changed.overlap) != rule:
+        suggested["the size modifiers"] = (changed.method, changed.chunk_size, changed.overlap)
+    return [
+        f"A size of {size}/{overlap} is kept: {source} would have used {other}/{other_overlap}, "
+        "which is not applied because it has not been shown to beat the default."
+        for source, (theirs, other, other_overlap) in suggested.items()
+        if theirs == method and (other, other_overlap) != (size, overlap)
+    ]
+
+
 def select_chunking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
     """With content signals the pick is recursive 512/50, or code_aware 400/0 for code-heavy
     content (R4). The decision function still runs: it is stored as `decision`, and what it or a
@@ -462,6 +482,8 @@ def select_chunking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
             reasons = [evidence.DEFAULT_CHUNKING_REASON]
             if inputs.sig("formula_ratio") > FORMULA_NOTE_THRESHOLD:
                 reasons.append(FORMULA_NOTE)
+        if rule_id == "default":
+            reasons += _unapplied_sizes(inputs, detail, method, size, overlap)
         rule_signals = inputs.pick(*_CHUNK_RULE_SIGNALS.get(rule_id, ()))
         _skip_unsupported_chunkers(r, inputs, detail, method)
     else:
@@ -876,6 +898,9 @@ def select_reranking(inputs: Inputs, vocab: Vocabulary) -> StageResult:
         why_no="", signals={},
     )  # fmt: skip
     augmentations = [a for a in r.finish_augmentations() if a.id != primary.id]
+    if primary.id == NONE_RERANKER:  # or the text would ask for a rerank step it just ruled out
+        for extra in augmentations:
+            extra.reasons = [evidence.OPTIONAL_REORDERING, *extra.reasons]
     return StageResult("reranking", primary, augmentations, r.skipped, r.notes, signals)
 
 

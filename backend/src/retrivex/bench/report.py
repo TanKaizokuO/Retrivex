@@ -1629,15 +1629,22 @@ def _caveats(
                 f"- **Real embedder** (`{model}`): a small local model, run on a CPU, with the "
                 "query instruction of its model card. One model; others may rank cells differently."
             )
+    in_sample = all(_in_sample(d) for d in [*calibrations, *abs_, *others])
+    # What the rules pick after the hash, and who wrote the questions, are known of the sample only.
+    after_hash = (
+        " After the hash embedder it recommends `flashrank` (BM25) here, and a cross-encoder where "
+        "the `local` extra is installed, which these runs do not measure."
+    )
     lines += [
         "- **Fake LLM**: an offline stub stands in wherever a language model would run. No real "
         "LLM was called, so cells reranked by `llm_pointwise` are left out of the headline.",
         "- **No cross-encoder** was run in these calibrations, and the recommender was told none "
-        "is available. After a real embedder it now recommends no reranker either way. After the "
-        "hash embedder it recommends `flashrank` (BM25) here, and a cross-encoder where the "
-        "`local` extra is installed, which these runs do not measure.",
+        "is available. After a real embedder it now recommends no reranker either way."
+        + (after_hash if in_sample else ""),
         "- **Labels are agent-curated**, not human: the corpus and the golden questions were "
-        "written by coding agents for this project, with verbatim evidence quotes.",
+        "written by coding agents for this project, with verbatim evidence quotes."
+        if in_sample
+        else "- **Labels**: how this corpus and its questions were written is not recorded here.",
     ]
     if calibrations:
         groups = calibrations[0]["groups"]
@@ -1658,7 +1665,7 @@ def _caveats(
             "characters."
         )
     documents = [*calibrations, *abs_, *others]
-    if all(_in_sample(d) for d in documents):
+    if in_sample:
         lines.append(
             "- **In-sample**: the rules and these results share one corpus, and the `measured` "
             "block the recommend API attaches comes from it. This is not independent validation."

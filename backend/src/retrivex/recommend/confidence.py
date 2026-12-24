@@ -41,7 +41,7 @@ MEASURED_NOTE = (
 )
 
 CONFIDENCE_REQUIREMENT = 0.8  # the rule follows from a requirement the caller stated
-CONFIDENCE_DEFAULT = 0.5  # no rule matched; the default branch
+CONFIDENCE_DEFAULT = 0.5  # the default branch: no rule replaced it
 CONFIDENCE_FALLBACK_CAP = 0.5  # the preferred technique cannot run, a substitute was chosen
 CONFIDENCE_INSUFFICIENT = 0.3  # not enough text to measure
 
@@ -49,7 +49,11 @@ SCALE: tuple[dict[str, object], ...] = (
     {"value": 0.95, "meaning": "The signal is at least double its threshold (margin 1)."},
     {"value": 0.8, "meaning": "The rule follows from a requirement you stated (budget, doc type)."},
     {"value": 0.6, "meaning": "The signal is exactly at its threshold (margin 0)."},
-    {"value": 0.5, "meaning": "Default branch: no rule matched, or a substitute was chosen."},
+    {
+        "value": 0.5,
+        "meaning": "Default pick: no rule that the benchmark supports replaced the default, or a "
+        "substitute was chosen.",
+    },
     {"value": 0.3, "meaning": "Not enough text to measure."},
 )
 SCALE_NOTE = (

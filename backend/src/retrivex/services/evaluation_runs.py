@@ -18,13 +18,13 @@ import logging
 import time
 import uuid
 from collections.abc import Mapping
-from concurrent.futures import Future
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 import anyio.to_thread
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Text, cast, delete, func, literal, select, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.bench import report
@@ -502,6 +502,19 @@ async def _relevant_counts(
     )
 
 
+INDEX_CHANGED_ERROR = (
+    "The project's index changed while the evaluation ran (re-chunked, or a document deleted), "
+    "so its items were not scored against one index; run it again"
+)
+
+
+async def _index_fingerprint(session: AsyncSession, project_id: uuid.UUID) -> str:
+    """Changes whenever a chunk of the project is added or removed."""
+    ids = func.string_agg(cast(Chunk.id, Text), aggregate_order_by(literal(","), Chunk.id))
+    digest = await session.scalar(select(func.md5(ids)).where(Chunk.project_id == project_id))
+    return str(digest)
+
+
 class _Tally:
     """What one side's items (those without an error) actually covered."""
 
@@ -583,6 +596,8 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
         refuse_ambiguous(evidence_documents(golden), corpus.ambiguous)
         resolution = await anyio.to_thread.run_sync(resolve_items, golden, corpus.texts)
         items = resolution.items
+        # The items and the relevant counts are fixed for this index.
+        index = await _index_fingerprint(session, project.id)
         # Relevance goes by document id: only the documents the spans were resolved in count.
         names = corpus.names_by_id()
         relevant = {
@@ -627,10 +642,14 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
         total_latency = 0
         done = 0
         total = run.total_queries
+        index_changed = False
 
         for side, cfg in sides:
             for item in items:
                 await ctx.raise_if_cancelled()
+                index_changed = index != await _index_fingerprint(session, project.id)
+                if index_changed:
+                    break
                 started = time.perf_counter()
                 result = await _run_item(
                     session,
@@ -668,7 +687,21 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
                 run.progress = min(99, int(100 * done / max(total, 1)))
                 await session.commit()
                 await ctx.set_progress(run.progress, f"{done}/{total}")
+            if index_changed:
+                break
 
+        index_changed = index_changed or index != await _index_fingerprint(session, project.id)
+        # Held until the commit, so a cancel cannot fall between the check and the final write.
+        if not await queue.lock_lease(session, ctx.job_id, ctx.lease):
+            await session.rollback()
+            raise JobCancelledError(str(ctx.job_id))
+        if index_changed:
+            run.status = "failed"
+            run.error = INDEX_CHANGED_ERROR
+            run.summary = {"items": len(items), "index_changed": True}
+            run.completed_at = _now()
+            await session.commit()
+            raise AppError(ErrorCode.BAD_REQUEST, INDEX_CHANGED_ERROR)
         run.aggregate_scores = runner.aggregate(rows["primary"])
         run.comparison_scores = (
             runner.aggregate(rows["comparison"]) if "comparison" in rows else None
@@ -921,7 +954,6 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
     selected, resolved = await anyio.to_thread.run_sync(prepare_items, spec, docs, items)
 
     main_loop = asyncio.get_running_loop()
-    pending: list[Future[None]] = []
     cancelled = False
 
     async def record(p: SweepProgress) -> None:
@@ -934,13 +966,14 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
                 row.progress = percent
                 await session.commit()
         await ctx.set_progress(percent, f"{p.done}/{p.total} cells")
-        if await ctx.is_cancelled():
+        if row is None or await ctx.is_cancelled():
             cancelled = True
 
     def on_progress(p: SweepProgress) -> None:  # runs in the sweep thread
+        # Waited for, so that no further cell runs, and pays, after a cancel.
+        asyncio.run_coroutine_threadsafe(record(p), main_loop).result()
         if cancelled:
             raise JobCancelledError(str(ctx.job_id))
-        pending.append(asyncio.run_coroutine_threadsafe(record(p), main_loop))
 
     def sweep_thread() -> Any:
         # Its own event loop: the sweep is CPU-bound and must not starve the job heartbeat.
@@ -958,8 +991,6 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
         return asyncio.run(go())
 
     sweep_run = await anyio.to_thread.run_sync(sweep_thread)
-    for future in pending:
-        await asyncio.wrap_future(future)
     await ctx.raise_if_cancelled()
 
     document = await anyio.to_thread.run_sync(
@@ -972,6 +1003,8 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
     ranked = report.ranked(configs)
     best = ranked[0] if ranked else None
     async with ctx.sessionmaker() as session:
+        if not await queue.lock_lease(session, ctx.job_id, ctx.lease):
+            raise JobCancelledError(str(ctx.job_id))
         row = await session.get(Evaluation, evaluation_id)
         if row is None:
             return {"evaluation_id": str(evaluation_id), "status": "deleted"}

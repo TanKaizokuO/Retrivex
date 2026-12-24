@@ -297,3 +297,47 @@ def test_tree_leaves_report_availability() -> None:
         "unavailable_reason": None,
     }
     assert GUIDE.tree("other") is None
+
+
+# -- review A9: the chunking tree follows the R4 rules ---------------------------------------------
+
+
+def test_every_chunking_leaf_can_be_the_primary() -> None:
+    inputs_list = [*_requirement_inputs(), *_profile_inputs()]
+    picked = {stages.select_chunking(i, VOCAB).primary.id for i in inputs_list}
+    assert {leaf.leaf for leaf in service.leaves(DATA.trees["chunking"])} <= picked
+
+
+def test_chunking_leaves_say_what_was_not_measured() -> None:
+    for leaf in service.leaves(DATA.trees["chunking"]):
+        if leaf.leaf in ("heading_based", "semantic", "contextual"):
+            assert "not measured" in leaf.reason.lower(), leaf.leaf
+
+
+def _chunking_leaf(*answers: str) -> str:
+    node: service.Question | service.Leaf = DATA.trees["chunking"]
+    for answer in answers:
+        assert isinstance(node, service.Question)
+        node = next(o.next for o in node.options if o.answer == answer)
+    assert isinstance(node, service.Leaf)
+    return node.leaf
+
+
+@pytest.mark.parametrize(
+    ("answers", "inputs"),
+    [
+        (("yes", "yes"), stages.Inputs(signals={"total_words": 900, "code_ratio": 0.5})),
+        (("yes", "no"), stages.Inputs(signals={"total_words": 900, "heading_density": 0.05})),
+        (("yes", "no"), stages.Inputs(doc_type="support", signals={"total_words": 900})),
+        (("no", "speed"), stages.Inputs(priority="speed", doc_type="legal")),
+        (("no", "accuracy, unlimited budget"), stages.Inputs(budget="unlimited", doc_type="code")),
+        (("no", "neither", "legal, medical or financial"), stages.Inputs(doc_type="legal")),
+        (("no", "neither", "code"), stages.Inputs(doc_type="code")),
+        (("no", "neither", "academic"), stages.Inputs(doc_type="academic")),
+        (("no", "neither", "anything else"), stages.Inputs(doc_type="support")),
+    ],
+)
+def test_the_chunking_tree_agrees_with_the_engine(
+    answers: tuple[str, ...], inputs: stages.Inputs
+) -> None:
+    assert _chunking_leaf(*answers) == stages.select_chunking(inputs, VOCAB).primary.id

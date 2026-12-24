@@ -1,88 +1,79 @@
 {
   "chunking": {
-    "question": "Is a large share of the content code (over 30% of lines)?",
+    "question": "Have the documents been analysed?",
     "options": [
       {
         "answer": "yes",
         "next": {
-          "leaf": "code_aware",
-          "reason": "Definitions stay whole."
-        }
-      },
-      {
-        "answer": "no",
-        "next": {
-          "question": "Is it support or question and answer content?",
+          "question": "Is a large share of the content code (over 30% of lines)?",
           "options": [
             {
               "answer": "yes",
               "next": {
-                "leaf": "paragraph",
-                "reason": "Each entry stays intact."
+                "leaf": "code_aware",
+                "reason": "Definitions stay whole."
               }
             },
             {
               "answer": "no",
               "next": {
-                "question": "Are there clear headings over multi-sentence paragraphs?",
+                "leaf": "recursive",
+                "reason": "The default, 512 characters with 50 overlap. Our small benchmark did not show another chunking rule beating it; headings, paragraphs or small windows are worth testing on your own questions."
+              }
+            }
+          ]
+        }
+      },
+      {
+        "answer": "no",
+        "next": {
+          "question": "Do you ask for speed, or for accuracy with an unlimited budget?",
+          "options": [
+            {
+              "answer": "speed",
+              "next": {
+                "leaf": "recursive",
+                "reason": "The fast default."
+              }
+            },
+            {
+              "answer": "accuracy, unlimited budget",
+              "next": {
+                "leaf": "contextual",
+                "reason": "Each chunk gets a generated context. It follows the stated requirements and was not measured as a rule."
+              }
+            },
+            {
+              "answer": "neither",
+              "next": {
+                "question": "What kind of documents are they?",
                 "options": [
                   {
-                    "answer": "yes",
+                    "answer": "legal, medical or financial",
                     "next": {
-                      "leaf": "heading_based",
-                      "reason": "Sections follow the author's headings."
+                      "leaf": "semantic",
+                      "reason": "Chunks split where the meaning shifts. It follows the document type and was not measured as a rule."
                     }
                   },
                   {
-                    "answer": "no",
+                    "answer": "code",
                     "next": {
-                      "question": "Are many lines questions, or are sentences and paragraphs short?",
-                      "options": [
-                        {
-                          "answer": "yes",
-                          "next": {
-                            "leaf": "sentence_window",
-                            "reason": "Small windows give precise matches."
-                          }
-                        },
-                        {
-                          "answer": "no",
-                          "next": {
-                            "question": "Are sentences long and dense (over 25 words on average)?",
-                            "options": [
-                              {
-                                "answer": "yes",
-                                "next": {
-                                  "leaf": "semantic",
-                                  "reason": "Chunks split where the meaning shifts."
-                                }
-                              },
-                              {
-                                "answer": "no",
-                                "next": {
-                                  "question": "Is accuracy the priority with an unlimited budget?",
-                                  "options": [
-                                    {
-                                      "answer": "yes",
-                                      "next": {
-                                        "leaf": "contextual",
-                                        "reason": "Each chunk gets a generated context."
-                                      }
-                                    },
-                                    {
-                                      "answer": "no",
-                                      "next": {
-                                        "leaf": "recursive",
-                                        "reason": "The safe default."
-                                      }
-                                    }
-                                  ]
-                                }
-                              }
-                            ]
-                          }
-                        }
-                      ]
+                      "leaf": "code_aware",
+                      "reason": "Definitions stay whole."
+                    }
+                  },
+                  {
+                    "answer": "academic",
+                    "next": {
+                      "leaf": "heading_based",
+                      "reason": "Sections follow the author's headings. It follows the document type and was not measured as a rule."
+                    }
+                  },
+                  {
+                    "answer": "anything else",
+                    "next": {
+                      "leaf": "recursive",
+                      "reason": "The safe default."
                     }
                   }
                 ]

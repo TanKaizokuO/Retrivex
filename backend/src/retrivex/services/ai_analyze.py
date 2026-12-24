@@ -24,6 +24,7 @@ from retrivex.jobs.worker import JobContext, register
 from retrivex.providers.errors import ProviderUnavailable
 from retrivex.providers.llm.base import LLM, get_llm
 from retrivex.recommend import selector_llm, vocabulary
+from retrivex.services import project_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,12 @@ async def enqueue_ai_analysis(
             details={"reason": "no_documents"},
         )
     previous = (project.analysis_result or {}).get("recommendation") or {}
+    await project_jobs.refuse_second_job(
+        session,
+        project.id,
+        JOB_KIND,
+        "An AI analysis of this project is already queued or running",
+    )
     job = await queue.enqueue(
         session,
         owner_id=user.id,

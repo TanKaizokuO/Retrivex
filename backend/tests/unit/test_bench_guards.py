@@ -547,3 +547,12 @@ def test_results_of_another_corpus_claim_no_in_sample_history(tmp_path: Path) ->
     del document["environment"]["in_sample"]
     stored.write_text(json.dumps(document), encoding="utf-8")
     assert confidence.measured_prior(stored, **arguments) is not None
+
+
+def test_labels_of_another_corpus_are_not_called_agent_curated(tmp_path: Path) -> None:
+    golden = tmp_path / "q.jsonl"
+    golden.write_text("{}\n", encoding="utf-8")
+    other = cli._identity([], tmp_path, golden)
+    assert other["label_source"] == "not recorded (another corpus)"
+    sample = cli._identity([], ROOT / cli.DEFAULT_CORPUS, ROOT / cli.DEFAULT_GOLDEN)
+    assert "label_source" not in sample  # the sample results keep what they say

@@ -23,7 +23,7 @@ from retrivex.schemas.projects import (
     ProjectOut,
     ProjectUpdate,
 )
-from retrivex.services import validate
+from retrivex.services import project_jobs, validate
 
 router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[Depends(current_user)])
 
@@ -125,8 +125,10 @@ async def update_project(
 async def delete_project(
     project_id: uuid.UUID, request: Request, user: CurrentUser, session: DbSession
 ) -> MessageOut:
-    """Delete the project, its rows (by cascade) and every stored file of its documents."""
+    """Cancel the project's jobs, then delete it, its rows (by cascade) and every stored file of
+    its documents."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
+    await project_jobs.cancel_project_jobs(session, project.id)
     keys = list(
         (
             await session.execute(

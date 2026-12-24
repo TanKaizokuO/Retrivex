@@ -20,7 +20,6 @@ from retrivex.bench import synth
 from retrivex.bench.golden import GoldenItem, evidence_limit_problem, resolve_items
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.document import Document
-from retrivex.db.models.job import Job
 from retrivex.db.models.project import Project
 from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
@@ -28,6 +27,7 @@ from retrivex.jobs import queue
 from retrivex.jobs.worker import JobContext, register
 from retrivex.providers.llm.base import get_llm
 from retrivex.schemas.datasets import SynthesizeRequest, UnresolvedEvidence
+from retrivex.services import project_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -136,21 +136,9 @@ async def enqueue_synthesis(
     """400 when the project has no extracted text; 409 while a synthesis of it is running."""
     if not await project_texts(session, project.id):
         raise AppError(ErrorCode.BAD_REQUEST, "The project has no processed documents")
-    active = (
-        await session.execute(
-            select(Job.id).where(
-                Job.kind == JOB_KIND,
-                Job.status.in_(("queued", "running")),
-                Job.payload["project_id"].astext == str(project.id),
-            )
-        )
-    ).first()
-    if active is not None:
-        raise AppError(
-            ErrorCode.ALREADY_EXISTS,
-            "A synthesis for this project is already queued or running",
-            details={"resource": "job", "id": str(active[0])},
-        )
+    await project_jobs.refuse_second_job(
+        session, project.id, JOB_KIND, "A synthesis for this project is already queued or running"
+    )
     job = await queue.enqueue(
         session,
         owner_id=user.id,

@@ -223,13 +223,15 @@ def _summary(inputs: Inputs, results: dict[Stage, StageResult], overall: float) 
     for stage in STAGES:
         result = results[stage]
         p = result.primary
-        chosen = "no reranker" if stage == "reranking" and p.id == NONE_RERANKER else p.id
+        unreranked = stage == "reranking" and p.id == NONE_RERANKER
+        chosen = "no reranker" if unreranked else p.id
         text = f"{stage.capitalize()}: {chosen}"
         size = p.params.get("chunk_size")
         if stage == "chunking" and size is not None:
             text += f" {size}/{p.params.get('overlap')}"
         if result.augmentations:
-            text += " with " + ", ".join(a.id for a in result.augmentations)
+            joined = "; optional re-orderings, not measured: " if unreranked else " with "
+            text += joined + ", ".join(a.id for a in result.augmentations)
         if p.fallback_from:
             text += f" (substituted for {p.fallback_from}, which cannot run here)"
         sentences.append(text + ".")
@@ -260,11 +262,14 @@ def recommend(
     query_type: str = "factoid",
     llm_model: str | None = None,
     metrics: Mapping[str, Any] | None = None,
+    reranking_for: str | None = None,
 ) -> Recommendation:
     """Recommend a pipeline.
 
     With ``signals`` the profile path runs (rules over the content signals); without them the
     requirements path runs (F-REC-08). The embedding default is the configured one.
+    `reranking_for` names the embedding model that will be used, when the caller chose it: the
+    reranking stage follows it, the embedding stage stays the rules' own pick.
     """
     inputs = Inputs(
         doc_type=doc_type,
@@ -280,7 +285,7 @@ def recommend(
     )
     # The embedder is chosen first: the reranking rule depends on it.
     embedding = STAGE_FUNCTIONS["embedding"](inputs, vocab)
-    model = embedding.primary.id
+    model = reranking_for or embedding.primary.id
     inputs = replace(inputs, real_embedder=is_real_embedder(model), embedder=model)
     results: dict[Stage, StageResult] = {
         s: embedding if s == "embedding" else STAGE_FUNCTIONS[s](inputs, vocab) for s in STAGES

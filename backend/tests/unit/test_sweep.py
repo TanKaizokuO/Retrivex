@@ -6,6 +6,7 @@ covers: X-BEN-03, F-EVL-10
 import asyncio
 import json
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,8 @@ from retrivex.bench.sweep import (
 )
 from retrivex.chunking.base import ChunkConfig
 from retrivex.cli import app as cli_app
+from retrivex.errors import AppError
+from retrivex.usage import cap_reached
 
 ROOT = Path(__file__).resolve().parents[3]
 CORPUS = ROOT / "samples" / "corpus"
@@ -385,3 +388,19 @@ def test_a_reranked_sweep_needs_candidates_for_the_whole_depth() -> None:
         tiny_spec(rerankers=["bm25"], k_values=[25])
     assert tiny_spec(rerankers=["bm25"], candidates=10).candidates == 10
     assert tiny_spec(rerankers=["none"], candidates=5).candidates == 5
+
+
+# -- a spending limit stops the sweep, it is not a failed cell -------------------------------------
+
+
+class _CappedCache(EmbeddingCache):
+    """The daily cap runs out while the first index is embedded."""
+
+    async def embed_documents(self, embedder: Any, texts: Any) -> list[list[float]]:
+        raise cap_reached(2, 2, datetime(2026, 3, 1, tzinfo=UTC))
+
+
+def test_a_cap_reached_while_indexing_stops_the_sweep(corpus: list[Any], golden: list[Any]) -> None:
+    with pytest.raises(AppError) as caught:
+        run(tiny_spec(), corpus, golden, cache=_CappedCache())
+    assert caught.value.details["reason"] == "daily_model_call_cap"
