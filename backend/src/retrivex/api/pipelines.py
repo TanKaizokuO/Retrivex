@@ -1,0 +1,182 @@
+"""Stored pipelines under /api/v1/pipelines (F-PRJ-06, F-PIP-08). Nothing runs here (P25).
+
+Pipelines are owned by the caller: a foreign id is 404. `/rules` and `/validate` are declared
+before `/{pipeline_id}`.
+"""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query, Request
+from sqlalchemy import func, select
+
+from retrivex.auth.deps import CurrentUser, DbSession, current_user
+from retrivex.config import Settings
+from retrivex.db.models.pipeline import Pipeline, PipelineVersion
+from retrivex.errors import AppError, ErrorCode
+from retrivex.pipeline.validate import rules_dict
+from retrivex.schemas.common import MessageOut, Page
+from retrivex.schemas.pipelines import (
+    PipelineCreate,
+    PipelineOut,
+    PipelineStatus,
+    PipelineSummaryOut,
+    PipelineUpdate,
+    RulesOut,
+    ValidateRequest,
+    ValidationOut,
+    VersionDetailOut,
+    VersionOut,
+)
+from retrivex.services import pipeline_store
+
+router = APIRouter(prefix="/pipelines", tags=["pipelines"], dependencies=[Depends(current_user)])
+
+MAX_VERSION_NUMBER = 2**31 - 1  # the column's
+
+
+@router.get("/rules", response_model=RulesOut)
+async def pipeline_rules() -> RulesOut:
+    """Node types, allowed connections and limits: the same for every user and environment."""
+    return RulesOut.model_validate(rules_dict())
+
+
+@router.post("/validate", response_model=ValidationOut)
+async def validate_pipeline(
+    body: ValidateRequest, request: Request, user: CurrentUser, session: DbSession
+) -> ValidationOut:
+    """Check a graph without saving it. A bad node is a finding in a 200 response. No model is
+    called."""
+    settings: Settings = request.app.state.settings
+    report = await pipeline_store.validate(
+        session,
+        settings,
+        user,
+        {"nodes": body.nodes, "edges": body.edges, "settings": body.settings},
+        body.project_id,
+        body.for_run,
+    )
+    return ValidationOut.model_validate(report.as_dict())
+
+
+@router.post("", response_model=PipelineOut, status_code=201)
+async def create_pipeline(body: PipelineCreate, user: CurrentUser, session: DbSession) -> Pipeline:
+    return await pipeline_store.create(
+        session,
+        user,
+        name=body.name,
+        description=body.description,
+        project_id=body.project_id,
+        graph=body.graph(),
+    )
+
+
+@router.get("", response_model=Page[PipelineSummaryOut])
+async def list_pipelines(
+    user: CurrentUser,
+    session: DbSession,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 20,
+    project_id: uuid.UUID | None = None,
+    status: PipelineStatus | None = None,
+) -> Page[PipelineSummaryOut]:
+    """The caller's pipelines, newest first by `updated_at`."""
+    conditions = [Pipeline.owner_id == user.id]
+    if project_id is not None:
+        await pipeline_store.check_project(session, user, project_id)
+        conditions.append(Pipeline.project_id == project_id)
+    if status is not None:
+        conditions.append(Pipeline.status == status)
+    total = (
+        await session.execute(select(func.count()).select_from(Pipeline).where(*conditions))
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            select(Pipeline)
+            .where(*conditions)
+            .order_by(Pipeline.updated_at.desc(), Pipeline.id)
+            .limit(per_page)
+            .offset((page - 1) * per_page)
+        )
+    ).scalars()
+    items = [PipelineSummaryOut.model_validate(p) for p in rows]
+    return Page[PipelineSummaryOut](items=items, total=total, page=page, per_page=per_page)
+
+
+@router.get("/{pipeline_id}", response_model=PipelineOut)
+async def get_pipeline(pipeline_id: uuid.UUID, user: CurrentUser, session: DbSession) -> Pipeline:
+    return await pipeline_store.get_pipeline(session, user, pipeline_id)
+
+
+@router.patch("/{pipeline_id}", response_model=PipelineOut)
+async def update_pipeline(
+    pipeline_id: uuid.UUID, body: PipelineUpdate, user: CurrentUser, session: DbSession
+) -> Pipeline:
+    changes = {name: getattr(body, name) for name in body.model_fields_set}
+    return await pipeline_store.update(session, user, pipeline_id, changes)
+
+
+@router.delete("/{pipeline_id}", response_model=MessageOut)
+async def delete_pipeline(
+    pipeline_id: uuid.UUID, user: CurrentUser, session: DbSession
+) -> MessageOut:
+    """Delete the pipeline with its versions, runs and logs."""
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
+    await pipeline_store.delete(session, pipeline)
+    return MessageOut(message="Pipeline deleted")
+
+
+@router.get("/{pipeline_id}/versions", response_model=Page[VersionOut])
+async def list_versions(
+    pipeline_id: uuid.UUID,
+    user: CurrentUser,
+    session: DbSession,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> Page[VersionOut]:
+    """Newest first."""
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
+    condition = PipelineVersion.pipeline_id == pipeline.id
+    total = (
+        await session.execute(select(func.count()).select_from(PipelineVersion).where(condition))
+    ).scalar_one()
+    rows = (
+        await session.execute(
+            select(PipelineVersion)
+            .where(condition)
+            .order_by(PipelineVersion.version_number.desc())
+            .limit(per_page)
+            .offset((page - 1) * per_page)
+        )
+    ).scalars()
+    return Page[VersionOut](
+        items=[VersionOut.model_validate(r) for r in rows],
+        total=total,
+        page=page,
+        per_page=per_page,
+    )
+
+
+@router.get("/{pipeline_id}/versions/{number}", response_model=VersionDetailOut)
+async def get_version(
+    pipeline_id: uuid.UUID,
+    number: Annotated[int, Path(ge=1, le=MAX_VERSION_NUMBER)],
+    user: CurrentUser,
+    session: DbSession,
+) -> VersionDetailOut:
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
+    row = (
+        await session.execute(
+            select(PipelineVersion).where(
+                PipelineVersion.pipeline_id == pipeline.id,
+                PipelineVersion.version_number == number,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise AppError(
+            ErrorCode.NOT_FOUND,
+            "Version not found",
+            details={"resource": "pipeline_version", "id": str(number)},
+        )
+    return VersionDetailOut.model_validate(row)

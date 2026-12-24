@@ -954,3 +954,15 @@ The plan does not cover these; each is in `bench/heldout.py` and its tests.
   - `estimated_cost` also has `prices_verified`.
   - `cost_view` passes `top_k` = the passages that reach the prompt (retriever, reranker `top_k`, generator `context_chunks`) and `avg_chunk_tokens` = min(`chunk_size`, `context_chars`) / 4, because the estimate uses both only for the generation input. It spells every technique the estimate's way: `pipeline_graph_cost` silently ignores what it does not recognise. `cost/estimate.py` is unchanged.
 - Follow-ups: P24b adds the database findings (`project_required`, documents, `replaces_project_chunks`) to the report's `errors` and `warnings`. `parent_document` can send passages longer than `chunk_size`, so its generation cost is estimated low. P25 should take the retriever's effective `top_k` from `top_k` null = 5, or the reranker's `top_n`.
+
+## P24b — pipeline storage, versions and API — DONE
+
+- Features: F-PRJ-06, F-PIP-08, F-CST-05. Tables `pipelines`, `pipeline_versions`, `pipeline_runs`, `execution_logs` (migration 0008, with a downgrade); `services/pipeline_store.py`; `/api/v1/pipelines` with `/rules`, `/validate` and `/{id}/versions`. Runs and logs are tables only until P25.
+- Acceptance: `make check` and the integration suite (on two throwaway databases, half the files each) pass; 19 new integration tests. The migration test also compares the models with the migrated schema (the SQL-only HNSW indexes are the one known difference).
+- Deviations/decisions:
+  - `pipeline_runs.mode` defaults to `full` and `execution_logs.level` to `info`; the plan names no defaults.
+  - `no_ready_documents` also names each listed document that is not ready (`document_ids.N`), because a run needs every one of them: a warning, an error `for_run`.
+  - A node whose config could not be read is not compared with the project's chunks: its error says enough.
+  - A graph PATCH is compared with the stored one as JSON, so `1` to `true` is a change.
+  - Create and update bodies refuse what the database cannot store (NUL, lone surrogates) as 422 at `body`. To share that rule, `_Strict` became `pipeline.schema.StrictModel`, and the duplicate-id and endpoint checks became `check_references`.
+- Follow-ups: P25 calls `pipeline_store.validate(..., for_run=True)` with `{nodes, edges, settings}` and should take the pipeline row lock (`get_pipeline(lock=True)`) before it inserts a run. P26 adds the `preset_id` foreign key and a `preset_id` argument to `create`.

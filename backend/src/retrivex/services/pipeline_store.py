@@ -1,0 +1,274 @@
+"""Stored pipelines: create, update, delete and validation against the database (F-PRJ-06).
+
+The graph is checked by `pipeline.validate`, which knows no database; `validate` adds what only the
+database knows. P25 calls it with `for_run=True` before it runs a pipeline.
+"""
+
+import json
+import uuid
+from collections.abc import Mapping
+from typing import Any
+
+import anyio
+from pydantic import ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from retrivex.auth.deps import owned_or_404
+from retrivex.chunking.base import ChunkConfig
+from retrivex.config import Settings
+from retrivex.cost.estimate import Volume
+from retrivex.db.models.document import Document
+from retrivex.db.models.job import TERMINAL_STATUSES, Job
+from retrivex.db.models.pipeline import Pipeline, PipelineRun, PipelineVersion
+from retrivex.db.models.project import Project
+from retrivex.db.models.user import User
+from retrivex.errors import AppError, ErrorCode
+from retrivex.jobs import queue
+from retrivex.pipeline.schema import ChunkerNode, PipelineGraph, PipelineSettings, SourceNode
+from retrivex.pipeline.validate import ValidationReport, parse_graph, validate_graph
+from retrivex.recommend import vocabulary
+
+GRAPH_KEYS = ("nodes", "edges", "settings")
+
+
+async def check_project(session: AsyncSession, user: User, project_id: uuid.UUID) -> Project:
+    """The caller's project; 404 for an unknown or foreign id."""
+    return await owned_or_404(session, Project, project_id, user, resource="project")
+
+
+async def get_pipeline(
+    session: AsyncSession, user: User, pipeline_id: uuid.UUID, *, lock: bool = False
+) -> Pipeline:
+    """The caller's pipeline, or 404. `lock` keeps its row locked until the transaction ends."""
+    stmt = select(Pipeline).where(Pipeline.id == pipeline_id, Pipeline.owner_id == user.id)
+    if lock:
+        stmt = stmt.with_for_update()
+    pipeline = (await session.execute(stmt)).scalar_one_or_none()
+    if pipeline is None:
+        raise AppError(
+            ErrorCode.NOT_FOUND,
+            "Pipeline not found",
+            details={"resource": "pipeline", "id": str(pipeline_id)},
+        )
+    return pipeline
+
+
+def _config(graph: PipelineGraph) -> dict[str, Any]:
+    return graph.model_dump(mode="json")
+
+
+def _canonical(graph: PipelineGraph) -> str:
+    """For comparing graphs as JSON: in Python `1 == True == 1.0`, which would lose an edit."""
+    return json.dumps(_config(graph), sort_keys=True)
+
+
+def _add_version(session: AsyncSession, pipeline: Pipeline) -> None:
+    config = {key: getattr(pipeline, key) for key in GRAPH_KEYS}
+    session.add(
+        PipelineVersion(pipeline_id=pipeline.id, version_number=pipeline.version, config=config)
+    )
+
+
+async def create(
+    session: AsyncSession,
+    user: User,
+    *,
+    name: str,
+    graph: PipelineGraph,
+    description: str | None = None,
+    project_id: uuid.UUID | None = None,
+) -> Pipeline:
+    """A `draft` at version 1. Commits."""
+    if project_id is not None:
+        await check_project(session, user, project_id)
+    pipeline = Pipeline(
+        id=uuid.uuid4(),
+        owner_id=user.id,
+        project_id=project_id,
+        name=name,
+        description=description,
+        version=1,
+        **_config(graph),
+    )
+    session.add(pipeline)
+    await session.flush()  # the version row refers to it
+    _add_version(session, pipeline)
+    await session.commit()
+    return pipeline
+
+
+def _changed_graph(pipeline: Pipeline, changes: Mapping[str, Any]) -> PipelineGraph | None:
+    """The graph and settings after `changes`, or None when they stay as they are."""
+    if not any(key in changes for key in GRAPH_KEYS):
+        return None
+    stored = {key: getattr(pipeline, key) for key in GRAPH_KEYS}
+    try:
+        old = PipelineGraph.model_validate(stored)
+    except ValidationError:  # saved under older rules: whatever is sent replaces it
+        old = None
+    try:
+        new = PipelineGraph.model_validate(
+            {key: changes.get(key, stored[key]) for key in GRAPH_KEYS}
+        )
+    except ValidationError:  # only the stored part can be at fault: the sent one is validated
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "The stored graph is not valid any more. Send nodes, edges and settings to replace it.",
+        ) from None
+    if old is not None and _canonical(old) == _canonical(new):
+        return None
+    return new
+
+
+async def update(
+    session: AsyncSession, user: User, pipeline_id: uuid.UUID, changes: Mapping[str, Any]
+) -> Pipeline:
+    """Apply a partial update (`name`, `description`, `project_id`, `nodes`, `edges`, `settings`).
+    A real change of the graph or settings is the next version and makes the pipeline a `draft`
+    again. The row is locked first, so two updates cannot take the same version number. Commits."""
+    pipeline = await get_pipeline(session, user, pipeline_id, lock=True)
+    if changes.get("project_id") is not None:
+        await check_project(session, user, changes["project_id"])
+    graph = _changed_graph(pipeline, changes)
+    for key in ("name", "description", "project_id"):
+        if key in changes:
+            setattr(pipeline, key, changes[key])
+    if graph is not None:
+        for key, value in _config(graph).items():
+            setattr(pipeline, key, value)
+        pipeline.version += 1
+        pipeline.status = "draft"
+        _add_version(session, pipeline)
+    await session.commit()
+    return pipeline
+
+
+async def delete(session: AsyncSession, pipeline: Pipeline) -> None:
+    """Delete the pipeline with its versions, runs and logs; an active run's job is cancelled
+    first. Commits."""
+    jobs = (
+        await session.execute(
+            select(Job)
+            .join(PipelineRun, PipelineRun.job_id == Job.id)
+            .where(PipelineRun.pipeline_id == pipeline.id, Job.status.not_in(TERMINAL_STATUSES))
+        )
+    ).scalars()
+    for job in jobs.all():
+        await queue.cancel(session, job)
+    await session.delete(pipeline)
+    await session.commit()
+
+
+# -- validation -----------------------------------------------------------------------------------
+
+
+async def validate(
+    session: AsyncSession,
+    settings: Settings,
+    user: User,
+    raw: Mapping[str, Any],
+    project_id: uuid.UUID | None = None,
+    for_run: bool = False,
+) -> ValidationReport:
+    """The report for `raw` (`{nodes, edges, settings?}`, read loosely) against the project: the
+    pure checks of `pipeline.validate` plus its documents and chunks. Without a project, or without
+    ready documents, is a warning, and an error `for_run`. 404 for a project that is not the
+    caller's. No model is called."""
+    project = None
+    if project_id is not None:
+        project = await check_project(session, user, project_id)
+    graph, issues = parse_graph(raw.get("nodes"), raw.get("edges"), raw.get("settings"))
+    # A node with an unreadable config was replaced by the defaults: its values are not compared.
+    unread = {i.node_id for i in issues if i.code in ("invalid_config", "invalid_node")}
+
+    facts = ValidationReport()
+    missing = facts.error if for_run else facts.warning
+    doc_char_count = 0
+    if project is None:
+        missing("project_required", "choose a project: a pipeline runs on its documents")
+    elif graph is not None:
+        doc_char_count = await _check_documents(
+            session, user, project, graph, unread, facts, for_run
+        )
+        _check_chunks(project, graph, unread, facts)
+
+    queries = (graph.settings if graph else PipelineSettings()).queries_per_month
+
+    def check() -> ValidationReport:  # builds registries and rerankers: off the event loop
+        return validate_graph(
+            graph,
+            vocabulary.build(settings),
+            settings,
+            Volume(doc_char_count=doc_char_count, queries_per_month=queries),
+            parse_issues=issues,
+        )
+
+    report = await anyio.to_thread.run_sync(check)
+    report.errors.extend(facts.errors)
+    report.warnings.extend(facts.warnings)
+    return report
+
+
+async def _check_documents(
+    session: AsyncSession,
+    user: User,
+    project: Project,
+    graph: PipelineGraph,
+    unread: set[str | None],
+    facts: ValidationReport,
+    for_run: bool,
+) -> int:
+    """Check what the source nodes select; returns the characters of its ready documents (every
+    ready document of the project for a graph that has no source yet)."""
+    rows = (
+        await session.execute(
+            select(
+                Document.id,
+                Document.status,
+                func.char_length(func.coalesce(Document.extracted_text, "")),
+            ).where(Document.project_id == project.id, Document.owner_id == user.id)
+        )
+    ).all()
+    known = {row[0] for row in rows}
+    ready = {row[0]: row[2] for row in rows if row[1] == "ready"}
+    missing = facts.error if for_run else facts.warning
+    sources = [n for n in graph.nodes if isinstance(n, SourceNode) and n.id not in unread]
+
+    for node in sources:
+        ids = node.config.document_ids
+        if node.config.mode == "project":
+            if not ready:
+                message = "the project has no ready documents"
+                missing("no_ready_documents", message, node_id=node.id)
+            continue
+        for index, document_id in enumerate(ids):
+            where = f"document_ids.{index}"
+            if document_id not in known:  # a foreign id reads the same as an unknown one
+                message = "this document is not in the project"
+                facts.error("document_not_in_project", message, node_id=node.id, field=where)
+            elif document_id not in ready:
+                missing("no_ready_documents", "this document is not ready", node.id, where)
+
+    if not sources or sources[0].config.mode == "project":
+        return sum(ready.values())
+    return sum(ready.get(i, 0) for i in set(sources[0].config.document_ids))
+
+
+def _check_chunks(
+    project: Project, graph: PipelineGraph, unread: set[str | None], facts: ValidationReport
+) -> None:
+    """Warn when running would replace chunks made with another chunking config."""
+    stored = project.corpus_config.get("chunking")
+    if not stored:
+        return
+    try:
+        current: ChunkConfig | None = ChunkConfig.model_validate(stored)
+    except ValidationError:  # saved under older rules, so certainly not the same
+        current = None
+    for node in graph.nodes:
+        if not isinstance(node, ChunkerNode) or node.id in unread:
+            continue
+        if node.config.to_chunk_config() != current:
+            message = "the project is chunked with other settings: a run replaces its chunks"
+            facts.warning("replaces_project_chunks", message, node_id=node.id)

@@ -22,6 +22,7 @@ from retrivex.api import (
     evaluations,
     guide,
     health,
+    pipelines,
     preview,
     projects,
     query,
@@ -130,6 +131,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(cost.router)
     api.include_router(datasets.router)
     api.include_router(evaluations.router)
+    api.include_router(pipelines.router)
     api.include_router(analyze.router)
     api.include_router(suggest.router)
     api.include_router(recommend.router)

@@ -14,6 +14,7 @@ import math
 import re
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -106,7 +107,9 @@ def _unstorable_path(data: Any) -> tuple[str, ...] | None:
     return None
 
 
-class _Strict(BaseModel):
+class StrictModel(BaseModel):
+    """No unknown fields, and nothing the database cannot store."""
+
     model_config = ConfigDict(extra="forbid")
 
     @model_validator(mode="before")
@@ -126,7 +129,7 @@ class _Strict(BaseModel):
 # --- node configs ------------------------------------------------------------------------------
 
 
-class SourceConfig(_Strict):
+class SourceConfig(StrictModel):
     """`project`: every ready document of the run's project. `documents`: the listed ones."""
 
     mode: Literal["project", "documents"] = "project"
@@ -141,14 +144,14 @@ class SourceConfig(_Strict):
         return self
 
 
-class TechniqueRow(_Strict):
+class TechniqueRow(StrictModel):
     id: TechniqueId
     enabled: bool = True
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     reasoning: str = Field(default="", max_length=2000)
 
 
-class _TechniqueConfig(_Strict):
+class _TechniqueConfig(StrictModel):
     """A technique list: only `primary` runs. Subclasses declare the default primary."""
 
     primary: TechniqueId
@@ -211,16 +214,16 @@ class ChunkerConfig(_TechniqueConfig):
         )
 
 
-class EmbedderConfig(_Strict):
+class EmbedderConfig(StrictModel):
     model: ModelId | None = None  # None: the server's `default_embedding_model`
 
 
-class VectorStoreConfig(_Strict):
+class VectorStoreConfig(StrictModel):
     provider: Literal["pgvector"] = "pgvector"
     distance: Literal["cosine"] = "cosine"
 
 
-class FiltersConfig(_Strict):
+class FiltersConfig(StrictModel):
     """`QueryFilters` without `document_ids`: documents are chosen on the source node."""
 
     file_type: str | None = Field(default=None, min_length=1, max_length=20)
@@ -272,7 +275,7 @@ class RerankerConfig(_TechniqueConfig):
         return self
 
 
-class GeneratorConfig(_Strict):
+class GeneratorConfig(StrictModel):
     model: ModelId | None = None  # None: the server's `llm_model`
     system_prompt: str | None = Field(default=None, max_length=4000)  # added to our rules
     temperature: float = Field(default=DEFAULT_TEMPERATURE, ge=0.0, le=2.0)
@@ -284,12 +287,12 @@ class GeneratorConfig(_Strict):
 # --- graph -------------------------------------------------------------------------------------
 
 
-class Position(_Strict):
+class Position(StrictModel):
     x: float = Field(default=0.0, allow_inf_nan=False)
     y: float = Field(default=0.0, allow_inf_nan=False)
 
 
-class NodeBase(_Strict):
+class NodeBase(StrictModel):
     id: NodeId
     label: str | None = Field(default=None, max_length=100)
     position: Position = Field(default_factory=Position)
@@ -362,7 +365,7 @@ CONFIG_MODELS: dict[str, type[BaseModel]] = {
 }
 
 
-class Edge(_Strict):
+class Edge(StrictModel):
     """Identified by (source, target); `id` is stored as sent."""
 
     id: str | None = Field(default=None, max_length=200)
@@ -370,19 +373,30 @@ class Edge(_Strict):
     target: NodeId
 
 
-class Origin(_Strict):
+class Origin(StrictModel):
     """Where a graph came from, for display only."""
 
     kind: Literal["recommendation", "preset", "visualizer", "wizard"]
     ref: str | None = Field(default=None, max_length=200)
 
 
-class PipelineSettings(_Strict):
+class PipelineSettings(StrictModel):
     queries_per_month: int = Field(default=1000, ge=1, le=10_000_000)
     origin: Origin | None = None
 
 
-class PipelineGraph(_Strict):
+def check_references(nodes: Sequence[NodeBase], edges: Sequence[Edge]) -> None:
+    """Node ids are unique and every edge joins two of them; a pydantic error otherwise."""
+    ids = Counter(node.id for node in nodes)
+    if any(count > 1 for count in ids.values()):
+        raise PydanticCustomError(DUPLICATE_NODE_ID, "node ids must be unique")
+    if any(e.source not in ids or e.target not in ids for e in edges):
+        raise PydanticCustomError(
+            UNKNOWN_EDGE_ENDPOINT, "every edge must join two nodes of the graph"
+        )
+
+
+class PipelineGraph(StrictModel):
     """A graph that can be stored. It may still be incomplete or invalid (`validate_graph`)."""
 
     nodes: list[Node] = Field(default_factory=list, max_length=MAX_NODES)
@@ -391,11 +405,5 @@ class PipelineGraph(_Strict):
 
     @model_validator(mode="after")
     def _ids_resolve(self) -> Self:
-        ids = Counter(node.id for node in self.nodes)
-        if any(count > 1 for count in ids.values()):
-            raise PydanticCustomError(DUPLICATE_NODE_ID, "node ids must be unique")
-        if any(e.source not in ids or e.target not in ids for e in self.edges):
-            raise PydanticCustomError(
-                UNKNOWN_EDGE_ENDPOINT, "every edge must join two nodes of the graph"
-            )
+        check_references(self.nodes, self.edges)
         return self
