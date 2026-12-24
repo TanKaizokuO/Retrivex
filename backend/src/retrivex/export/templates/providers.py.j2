@@ -1,0 +1,156 @@
+"""The embedder, the language model and the reranker named by pipeline.json and the environment.
+
+Each is built once. Nothing falls back to another model: a missing key is an error.
+"""
+
+import json
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from ragcore.providers.embeddings.base import Embedder
+from ragcore.providers.embeddings.catalogue import find_spec
+from ragcore.providers.embeddings.hash import HashEmbedder
+{% if needs_hosted %}
+from ragcore.providers.embeddings.hosted import CohereEmbedder, OpenAIEmbedder
+{% endif %}
+{% if needs_local %}
+from ragcore.providers.embeddings.local import LocalEmbedder
+{% endif %}
+{% if needs_hosted %}
+from ragcore.providers.errors import REASON_MISSING_KEY, REASON_UNKNOWN_MODEL, ProviderUnavailable
+{% else %}
+from ragcore.providers.errors import REASON_UNKNOWN_MODEL, ProviderUnavailable
+{% endif %}
+from ragcore.providers.llm.base import LLM
+from ragcore.providers.llm.fake import FakeLLM
+from ragcore.providers.llm.openai_compat import OpenAICompatLLM
+{% if has_reranker %}
+from ragcore.rerank.base import Reranker, RerankerError, RerankerUnavailable
+from ragcore.rerank.bm25 import BM25Reranker
+from ragcore.rerank.cascade import CascadeReranker, CascadeStage
+from ragcore.rerank.cross_encoder import CrossEncoderReranker
+from ragcore.rerank.llm import LLMListwiseReranker, LLMPointwiseReranker
+from ragcore.rerank.simple import (
+    ContextualReranker,
+    DiversityReranker,
+    LostInMiddleReranker,
+    RRFReranker,
+)
+{% endif %}
+
+CONFIG: dict[str, Any] = json.loads(
+    (Path(__file__).parent / "pipeline.json").read_text(encoding="utf-8")
+)
+OPENAI_URL = "https://api.openai.com/v1"
+DEFAULT_LLM_MODEL = "gpt-4o-mini"
+{% if has_reranker %}
+RERANK_ERRORS: tuple[type[Exception], ...] = (RerankerError,)
+{% else %}
+RERANK_ERRORS: tuple[type[Exception], ...] = ()
+{% endif %}
+
+
+def env(name: str) -> str | None:
+    """The variable's value; None when unset or blank."""
+    return os.environ.get(name, "").strip() or None
+{% if needs_hosted %}
+
+
+def require(name: str, model: str) -> str:
+    value = env(name)
+    if value is None:
+        raise ProviderUnavailable(
+            f"the embedding model '{model}' needs {name}, which is not set",
+            reason=REASON_MISSING_KEY,
+            model=model,
+        )
+    return value
+{% endif %}
+
+
+@lru_cache
+def get_embedder(model_id: str | None = None) -> Embedder:
+    """The pipeline's embedder, or the one for `model_id`."""
+    spec = find_spec(model_id or CONFIG["embedder"]["model"])
+    if spec is not None:
+        if spec.provider == "retrivex":  # offline, hashed words: no model, no key
+            return HashEmbedder(spec.id, spec.dimensions)
+{% if needs_hosted %}
+        if spec.provider == "openai":
+            return OpenAIEmbedder(spec, api_key=require("OPENAI_API_KEY", spec.id))
+        if spec.provider == "cohere":
+            return CohereEmbedder(spec, api_key=require("COHERE_API_KEY", spec.id))
+{% endif %}
+{% if needs_local %}
+        if spec.provider == "local":
+            return LocalEmbedder(spec)
+{% endif %}
+    raise ProviderUnavailable("unknown embedding model", reason=REASON_UNKNOWN_MODEL)
+
+
+@lru_cache
+def get_llm() -> LLM:
+    """A chat model at `LLM_BASE_URL`, or OpenAI with a key; else the offline extractive one.
+
+    `OPENAI_API_KEY` is used for the model only without `LLM_BASE_URL`, so it is never sent to
+    another server.
+    """
+    base_url = env("LLM_BASE_URL")
+    key = env("LLM_API_KEY") or (None if base_url else env("OPENAI_API_KEY"))
+    if base_url is None and key is None:
+        return FakeLLM()
+    model = env("LLM_MODEL") or CONFIG["generator"]["model"] or DEFAULT_LLM_MODEL
+    return OpenAICompatLLM(base_url=base_url or OPENAI_URL, api_key=key, default_model=model)
+{% if has_reranker %}
+
+
+def build_reranker(spec: dict[str, Any]) -> Reranker:
+    method, model, params = spec["method"], spec["model"], spec["parameters"]
+    if method in ("bm25", "flashrank"):
+        return BM25Reranker(name=method, k1=params["k1"], b=params["b"])
+    if method == "rrf":
+        return RRFReranker(params["k"])
+    if method in ("cross_encoder", "bge"):
+        return CrossEncoderReranker(model, name=method)
+    if method == "llm_pointwise":
+        return LLMPointwiseReranker(get_llm(), model=model, concurrency=params["concurrency"])
+    if method == "llm_listwise":
+        return LLMListwiseReranker(
+            get_llm(),
+            model=model,
+            window_size=params["window_size"],
+            step_size=params["step_size"],
+        )
+    if method == "lost_in_middle":
+        pre = params["pre_reranker"]
+        return LostInMiddleReranker(build_reranker(pre) if pre else None)
+    if method == "diversity":
+        embedder = get_embedder(params["embedding_model"])
+        return DiversityReranker(embedder, params["lambda_param"])
+    if method == "contextual":
+        return ContextualReranker(build_reranker(params["base"]), params["metadata_keys"])
+    if method == "cascade":
+        return CascadeReranker([build_stage(stage) for stage in params["stages"]])
+    raise ValueError(f"unknown rerank method in pipeline.json: {method}")
+
+
+def build_stage(spec: dict[str, Any]) -> CascadeStage:
+    """A stage that cannot be built is kept and reported as skipped when the cascade runs."""
+    try:
+        reranker = build_reranker(spec)
+    except (RerankerUnavailable, ProviderUnavailable) as exc:
+        return CascadeStage(spec["method"], spec["keep"], None, f"{exc.reason}: {exc.message}")
+    return CascadeStage(spec["method"], spec["keep"], reranker)
+
+
+@lru_cache
+def get_reranker() -> Reranker | None:
+    return build_reranker(CONFIG["reranker"])
+{% else %}
+
+
+def get_reranker() -> None:
+    return None
+{% endif %}
