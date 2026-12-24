@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node --import ./server-preload.mjs node_modules/next/dist/bin/next start",
     "lint": "eslint",
     "gen:api": "openapi-typescript src/lib/api/openapi.json -o src/lib/api/schema.d.ts",
     "typecheck": "tsc --noEmit",

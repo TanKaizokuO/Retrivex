@@ -52,6 +52,11 @@ const TIMEOUT_ERRORS = new Set([
 
 export const UPLOAD_INTERRUPTED =
   "The upload was interrupted. The file may be over the size limit.";
+export const REQUEST_INTERRUPTED =
+  "The request was interrupted. It may be over the size limit.";
+const UNREACHABLE = "The API could not be reached.";
+/** The client's body ended before its Content-Length: the API did not break it off. */
+const SHORT_BODY = "UND_ERR_REQ_CONTENT_LENGTH_MISMATCH";
 
 function refuse(status: number, code: string, message: string): Response {
   const requestId = crypto.randomUUID();
@@ -126,14 +131,20 @@ function isSameOrigin(headers: Headers): boolean {
   }
 }
 
+/**
+ * A sibling subdomain can plant a second session cookie, and give it a longer path so that the
+ * browser sends it first. Nothing tells which one is ours, so two that differ mean no session.
+ */
 function sessionCookie(header: string | null): string | null {
+  const values = new Set<string>();
   for (const part of header?.split(";") ?? []) {
     const equals = part.indexOf("=");
     if (equals > 0 && part.slice(0, equals).trim() === SESSION_COOKIE) {
-      return `${SESSION_COOKIE}=${part.slice(equals + 1).trim()}`;
+      values.add(part.slice(equals + 1).trim());
     }
   }
-  return null;
+  const [value] = values;
+  return values.size === 1 ? `${SESSION_COOKIE}=${value}` : null;
 }
 
 function upstreamHeaders(request: Request, env: ProxyEnv): Headers {
@@ -203,15 +214,15 @@ function relay(method: string, upstream: Response): Response {
 }
 
 /**
- * The API refuses an upload without a session before reading it and closes the connection, so
- * its 401 is usually lost on the way. Ask again without the file; null when the session is good
- * or the question cannot be answered.
+ * Why did a request body break off? The API refuses an upload without a session before reading it
+ * and closes the connection, so its 401 is usually lost on the way: ask again, without the body.
+ * No answer at all means the API itself is gone, which says nothing about the body's size.
  */
-async function sessionRefusal(
+async function askAgain(
   origin: string,
   request: Request,
   env: ProxyEnv,
-): Promise<Response | null> {
+): Promise<Response | "answered" | "unreachable"> {
   const headers = upstreamHeaders(request, env);
   headers.delete("content-type");
   headers.delete("content-length");
@@ -227,10 +238,29 @@ async function sessionRefusal(
     });
     if (answer.status === 401) return relay("GET", answer);
     void answer.body?.cancel();
+    return "answered";
   } catch {
-    // The API is gone altogether: report the upload.
+    return "unreachable";
   }
-  return null;
+}
+
+/** The answer to a request whose body was not all passed on. */
+async function brokenBody(
+  origin: string,
+  request: Request,
+  env: ProxyEnv,
+): Promise<Response> {
+  const upload = request.headers
+    .get("content-type")
+    ?.startsWith("multipart/");
+  const answer = await askAgain(origin, request, env);
+  if (answer === "unreachable") return upstreamError(502, UNREACHABLE);
+  // Only an upload loses its 401. A sign-in form, say, must not be told to sign in.
+  if (answer !== "answered") {
+    if (upload) return answer;
+    void answer.body?.cancel();
+  }
+  return upstreamError(502, upload ? UPLOAD_INTERRUPTED : REQUEST_INTERRUPTED);
 }
 
 export async function proxyRequest(
@@ -260,8 +290,9 @@ export async function proxyRequest(
     );
   }
 
-  // The wait for response headers starts once the whole body has been passed on, so a slow
-  // upload is not cut. It never covers the response body: event streams stay open.
+  // The wait for response headers starts once the whole body has been passed on, so this timer
+  // cuts no slow upload, and it never covers the response body: event streams stay open. The time
+  // to receive a whole request is limited by the web server itself; see `server-preload.mjs`.
   const timeout = new AbortController();
   const seconds = Number(env.RETRIVEX_WEB_API_TIMEOUT_SECONDS);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -316,16 +347,13 @@ export async function proxyRequest(
     if (timeout.signal.aborted || (code && TIMEOUT_ERRORS.has(code))) {
       return upstreamError(504, "The API did not answer in time.");
     }
-    const uploading = request.headers
-      .get("content-type")
-      ?.startsWith("multipart/");
-    if (uploading && !(code && CONNECT_ERRORS.has(code))) {
-      return (
-        (await sessionRefusal(origin, request, env)) ??
-        upstreamError(502, UPLOAD_INTERRUPTED)
-      );
+    if (code === SHORT_BODY) {
+      return upstreamError(502, "The request was cut short.");
     }
-    return upstreamError(502, "The API could not be reached.");
+    if (request.body && !(code && CONNECT_ERRORS.has(code))) {
+      return brokenBody(origin, request, env);
+    }
+    return upstreamError(502, UNREACHABLE);
   } finally {
     answered = true;
     clearTimeout(timer);
