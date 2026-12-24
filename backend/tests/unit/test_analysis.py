@@ -3,6 +3,9 @@
 covers: F-ANL-03, F-ANL-05, F-SUG-01, F-SUG-02
 """
 
+import json
+from pathlib import Path
+
 import pytest
 
 from retrivex.analysis import classify as classify_mod
@@ -13,6 +16,7 @@ from retrivex.analysis.profile import MAX_PROFILE_CHARS, TextTooLarge, profile_t
 from retrivex.analysis.signals import compute_signals
 from retrivex.config import Settings
 from retrivex.recommend import engine, vocabulary
+from retrivex.schemas.analysis import CorpusAnalysis
 
 RESUME = "Experience: ten years. Education: BSc. Skills: python. Projects: many. Resume of Jo.\n"
 LEGAL = "This Agreement is hereby made. Jurisdiction: Delaware. Confidentiality applies.\n"
@@ -183,7 +187,7 @@ def test_single_file_result_shape() -> None:
     assert rec["status"] == "ok"
     assert set(rec["stages"]) == {"chunking", "retrieval", "reranking", "embedding"}
     assert (
-        rec["stages"]["chunking"]["decision"]["rule_id"] == result["recommended_config"]["rule_id"]
+        rec["stages"]["chunking"]["primary"]["rule_id"] == result["recommended_config"]["rule_id"]
     )
     assert rec["why_not"]
 
@@ -249,3 +253,80 @@ def test_engine_failure_is_reported_per_file_and_for_the_corpus(
     assert result["status"] == "ok"
     assert result["pipeline_recommendation"]["status"] == "failed"
     assert [f["pipeline_recommendation"]["status"] for f in result["files"]] == ["failed", "failed"]
+
+
+# -- one chunk size and compact corpus files (P28a) ----------------------------------------------
+
+CORPUS = Path(__file__).resolve().parents[3] / "samples" / "corpus"
+
+
+def sample_sources() -> list[report.Source]:
+    return [
+        report.Source(p.name, p.read_text(encoding="utf-8"))
+        for p in sorted(CORPUS.iterdir())
+        if p.suffix in (".md", ".txt", ".py", ".ts")
+    ]
+
+
+def assert_names_the_primaries(result: dict[str, object], rec: dict[str, object]) -> None:
+    config = result["recommended_config"]
+    chunking = rec["stages"]["chunking"]["primary"]  # type: ignore[index]
+    assert (config["chunking_method"], config["chunk_size"], config["chunk_overlap"]) == (  # type: ignore[index]
+        chunking["params"]["method"],
+        chunking["params"]["chunk_size"],
+        chunking["params"]["overlap"],
+    )
+    assert config["embedding_model"] == rec["stages"]["embedding"]["primary"]["id"]  # type: ignore[index]
+    assert (config["confidence"], config["rule_id"]) == (  # type: ignore[index]
+        chunking["confidence"],
+        chunking["rule_id"],
+    )
+    assert result["reasoning"] == " ".join(chunking["reasons"])
+
+
+def test_recommended_config_is_the_recommenders_primary_on_every_sample_file() -> None:
+    files = sample_sources()
+    assert len(files) == 7
+    for source in files:
+        result = report.analyze_text(source.name, source.text, vocabulary=VOCAB)
+        assert_names_the_primaries(result, result["pipeline_recommendation"])
+        assert (
+            result["choices"]["chunking"]["chunk_size"]
+            == (result["recommended_config"]["chunk_size"])
+        )
+
+
+def test_corpus_files_are_compact_and_the_corpus_keeps_the_full_recommendation() -> None:
+    result = report.analyze_corpus(sample_sources(), vocabulary=VOCAB)
+    for f in result["files"]:
+        assert len(json.dumps(f)) < 4096
+        assert "profile_metrics" not in f
+        assert set(f["pipeline_recommendation"]) == {"status", "error", "confidence"}
+        assert f["choices"]["chunking"]["method"] == f["recommended_config"]["chunking_method"]
+    rec = result["pipeline_recommendation"]
+    assert rec["stages"] and rec["why_not"]
+    assert result["profile_metrics"]
+    assert_names_the_primaries(result, rec)
+    # The typed response keeps every key of the recommendation.
+    out = CorpusAnalysis.model_validate(result).model_dump()
+    assert out["pipeline_recommendation"] == rec
+    assert out["choices"] == result["choices"]
+    assert [f["pipeline_recommendation"] for f in out["files"]] == [
+        f["pipeline_recommendation"] for f in result["files"]
+    ]
+
+
+def test_the_plain_decision_is_used_only_when_the_recommendation_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(engine, "recommend", broken)
+    result = report.analyze_corpus(sample_sources()[:2], vocabulary=VOCAB)
+    for one in (result, *result["files"]):
+        assert one["choices"] is None
+        assert one["recommended_config"]["embedding_model"] == MODEL
+        assert one["recommended_config"]["rule_id"] != "default"
+        assert one["reasoning"]
+    assert CorpusAnalysis.model_validate(result).files[0].pipeline_recommendation is not None

@@ -1120,6 +1120,32 @@ Follow-ups:
 - A failed or cancelled run still shows `total_cost_usd` 0: the column is not nullable and is written when the run
   completes.
 - Dataset upload accepts items longer than the metrics take; it could refuse them there.
+
+## P28a — Payloads for the UI and the committed API contract — DONE
+
+Features: X-CT-01 (backend part), payload fixes for F-UI-*. Phase plan `P28.md` section 4 "P28a". No migration, no recommender rule changed, held-out test not run.
+
+- **Picks:** `recommend/choices.py` (`choices_from`, `brief`). Analyses (per file and corpus) and the stored analysis carry `choices`; `POST /projects/{id}/recommend` refreshes `recommended_config` and `choices` with the recommendation.
+- **One chunk size:** `recommended_config` and `reasoning` come from the recommender's chunking and embedding primaries; the plain decision is used only when the recommendation failed.
+- **Compact corpus files:** `files[].pipeline_recommendation` is `{status, error, confidence}` and has no `profile_metrics` (about 25 KB per file becomes under 2 KB for the whole file entry).
+- **Types:** `CorpusFile`, `PipelineChoices`, `ProjectAnalysisOut`, `ContentProfileOut`, `AiSelectionOut`; `Priority` and `Budget` moved to `schemas/common.py`. Stored JSON of another shape is answered as null with `analysis_outdated: true` and the project id is logged.
+- **`GET /vocabulary`:** `limits`, `file_types`, `llm`.
+- **Contract:** `retrivex openapi [--out]`, `make contract-gen` (writes `frontend/src/lib/api/{openapi.json,schema.d.ts}`), `make contract` (in `make check`). New dev dependency: `openapi-typescript`.
+
+Acceptance: `make check` green (1907 backend unit, 2 frontend); 85 integration tests in the 7 files that touch these payloads, and the CLI, recommendation and analysis files again on the final code. The full integration suite and `pnpm build` were not run.
+
+Deviations/decisions:
+- The contract step of P28b (CLI command, generated files, Makefile targets, `test_openapi_cli.py`) was built here, because later merges regenerate the files. P28b starts at the proxy and client.
+- `test_openapi_cli.py` also fails when the committed `openapi.json` is stale, so CI without node catches it. `schema.d.ts` is checked by `make contract` only.
+- `RecommendationOut.file_count` is new (an analysis already sent it; the typed field would have dropped it) and is left out when unset.
+- `AiSelectionOut` needs only `source`; its other keys default, because a stored selection is kept across later rule analyses. All keys are still in every answer.
+- An analysis stored before this phase has no `choices`, so it is reported as outdated until the project is analysed or recommended again.
+- Expectations changed, as the plan allows: the `rule_id` assertion in `test_analysis.py` and the markdown guide's chunking method in `test_analyze_api.py` (`heading_based` was the plain decision; the recommender picks `recursive`).
+
+Follow-ups:
+- A queued analysis job's `result` is the raw dict: the same files as the inline answer, plus the corpus `profile_metrics`. `JobOut.result` is untyped, so the UI has to cast it.
+||||||| 732691a
+
 ||||||| cf221ce
 
 ## R6c — retrieval, benchmark and error items — DONE
