@@ -339,6 +339,7 @@ async def analyze_project(
             "corpus_size": result["corpus_size"],
             "recommendation": result["pipeline_recommendation"],
             "recommended_config": result["recommended_config"],
+            "choices": result["choices"],
             "content_signals": result["content_signals"],
             "profile_metrics": result["profile_metrics"],
             "status": result["status"],

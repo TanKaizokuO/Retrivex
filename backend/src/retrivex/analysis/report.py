@@ -18,6 +18,7 @@ from retrivex.analysis.decision import ChunkingDecision, corpus_size_band, decid
 from retrivex.analysis.profile import profile_metrics
 from retrivex.analysis.signals import CODE_THRESHOLD_FLAG, compute_signals, merge_signals, words_of
 from retrivex.recommend import engine
+from retrivex.recommend.choices import brief, choices_from
 from retrivex.recommend.vocabulary import Vocabulary
 
 logger = logging.getLogger(__name__)
@@ -69,14 +70,43 @@ def density_of(text: str, signals: Mapping[str, float]) -> dict[str, Any]:
     }
 
 
-def recommended_config(decision: ChunkingDecision, embedding_model: str) -> dict[str, Any]:
+def recommended_config(recommendation: Mapping[str, Any]) -> dict[str, Any]:
+    """The chunking and embedding picks of a successful recommendation."""
+    stages = recommendation["stages"]
+    chunking = stages["chunking"]["primary"]
     return {
-        "chunking_method": decision.method,
-        "chunk_size": decision.chunk_size,
-        "chunk_overlap": decision.overlap,
-        "embedding_model": embedding_model,
-        "confidence": decision.confidence,
-        "rule_id": decision.rule_id,
+        "chunking_method": chunking["params"]["method"],
+        "chunk_size": chunking["params"]["chunk_size"],
+        "chunk_overlap": chunking["params"]["overlap"],
+        "embedding_model": stages["embedding"]["primary"]["id"],
+        "confidence": chunking["confidence"],
+        "rule_id": chunking["rule_id"],
+    }
+
+
+def _picks(
+    recommendation: Mapping[str, Any], decision: ChunkingDecision, embedding_model: str
+) -> dict[str, Any]:
+    """`reasoning`, `recommended_config` and `choices`, all from the recommendation's primaries so
+    that one result never names two chunk sizes. The plain decision is used only when the
+    recommendation failed."""
+    if recommendation["status"] == "ok":
+        reasoning = " ".join(recommendation["stages"]["chunking"]["primary"]["reasons"])
+        config = recommended_config(recommendation)
+    else:
+        reasoning = decision.reasoning
+        config = {
+            "chunking_method": decision.method,
+            "chunk_size": decision.chunk_size,
+            "chunk_overlap": decision.overlap,
+            "embedding_model": embedding_model,
+            "confidence": decision.confidence,
+            "rule_id": decision.rule_id,
+        }
+    return {
+        "reasoning": reasoning,
+        "recommended_config": config,
+        "choices": choices_from(recommendation),
     }
 
 
@@ -147,8 +177,7 @@ def analyze_text(
         "document_type": classification.doc_type,
         "confidence_score": classification.confidence,
         "classification": _classification_out(classification),
-        "reasoning": decision.reasoning,
-        "recommended_config": recommended_config(decision, embedding_model),
+        **_picks(recommendation, decision, embedding_model),
         "content_signals": signals,
         "structure": structure_of(signals),
         "density": density_of(text, signals),
@@ -167,11 +196,20 @@ def failed_file(name: str, error: str) -> dict[str, Any]:
         "classification": None,
         "reasoning": None,
         "recommended_config": None,
+        "choices": None,
         "content_signals": {},
         "structure": None,
         "density": None,
         "pipeline_recommendation": None,
     }
+
+
+def _corpus_file(result: dict[str, Any]) -> dict[str, Any]:
+    """A file of a corpus result: the recommendation cut to its status and confidence, and no
+    profile metrics (the corpus result carries both in full)."""
+    short = {key: value for key, value in result.items() if key != "profile_metrics"}
+    short["pipeline_recommendation"] = brief(result["pipeline_recommendation"])
+    return short
 
 
 def _fingerprint(signals: Mapping[str, float], doc_type: str) -> str:
@@ -204,18 +242,17 @@ def analyze_corpus(
         elif not source.text.strip():
             files.append(failed_file(source.name, NO_TEXT_MESSAGE))
         else:
-            files.append(
-                analyze_text(
-                    source.name,
-                    source.text,
-                    enable_nli=enable_nli,
-                    vocabulary=vocabulary,
-                    corpus_size=size,
-                    file_count=total,
-                    priority=priority,
-                    budget=budget,
-                )
+            result_of_file = analyze_text(
+                source.name,
+                source.text,
+                enable_nli=enable_nli,
+                vocabulary=vocabulary,
+                corpus_size=size,
+                file_count=total,
+                priority=priority,
+                budget=budget,
             )
+            files.append(_corpus_file(result_of_file))
     ok = [f for f in files if f["status"] == "ok"]
     failed = len(files) - len(ok)
     result: dict[str, Any] = {
@@ -236,6 +273,7 @@ def analyze_corpus(
             classification=None,
             reasoning=None,
             recommended_config=None,
+            choices=None,
             content_signals={},
             structure=None,
             density=None,
@@ -283,8 +321,7 @@ def analyze_corpus(
             "matched": [],
             "nli_error": None,
         },
-        reasoning=decision.reasoning,
-        recommended_config=recommended_config(decision, embedding_model),
+        **_picks(recommendation, decision, embedding_model),
         content_signals=merged,
         structure=structure_of(merged),
         density=merged_density,

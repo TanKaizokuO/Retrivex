@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from retrivex.analysis.profile import MAX_PROFILE_CHARS
-from retrivex.schemas.analysis import Budget, Priority
+from retrivex.schemas.common import Budget, Priority
 
 CorpusSize = Literal["small", "medium", "large"]
 QueryType = Literal["factoid", "multi-hop", "analytical", "conversational"]
@@ -198,6 +198,46 @@ class MeasuredOut(BaseModel):
     note: str
 
 
+class RecommendationFailed(BaseModel):
+    """What an analysis holds when the recommender could not run."""
+
+    status: Literal["failed"]
+    error: str
+
+
+class RecommendationBrief(BaseModel):
+    """One file of a corpus: the corpus result carries the full recommendation."""
+
+    status: Literal["ok", "failed"]
+    error: str | None
+    confidence: float | None
+
+
+class ChunkingChoice(BaseModel):
+    method: str
+    chunk_size: int  # characters
+    overlap: int  # characters
+
+
+class RetrievalChoice(BaseModel):
+    strategy: str
+    augmentation: Literal["hyde", "multi_query", "expansion"] | None
+
+
+class RerankingChoice(BaseModel):
+    method: str
+    parameters: dict[str, Any]  # as `rerank.parameters` of the query API takes them
+
+
+class PipelineChoices(BaseModel):
+    """The primary picks in the form the query and chunking APIs take."""
+
+    chunking: ChunkingChoice
+    retrieval: RetrievalChoice
+    reranking: RerankingChoice | None  # None: no reranker
+    embedding_model: str
+
+
 class RecommendationOut(BaseModel):
     status: Literal["ok"]
     source: str
@@ -215,6 +255,8 @@ class RecommendationOut(BaseModel):
     alternatives: list[AlternativeOut]
     estimates: EstimatesOut
     measured: MeasuredOut | None = None
+    # Set by an analysis (the size of the corpus); left out otherwise.
+    file_count: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SuggestionOut(BaseModel):
@@ -263,6 +305,18 @@ class NodeTypeOut(BaseModel):
     config_schema: dict[str, Any] | None
 
 
+class VocabularyLimitsOut(BaseModel):
+    max_upload_mb: int  # one file
+    zip_max_total_mb: int  # uncompressed
+    zip_max_entries: int
+
+
+class VocabularyLlmOut(BaseModel):
+    configured: bool  # false: the offline stub answers
+    default_model: str | None
+    models: list[str]  # ids a request may name
+
+
 class VocabularyOut(BaseModel):
     stages: dict[str, list[TechniqueOut]]
     node_types: list[NodeTypeOut]
@@ -270,6 +324,9 @@ class VocabularyOut(BaseModel):
     enums: dict[str, list[str]]
     defaults: dict[str, int | float | str]
     units: dict[str, str]
+    limits: VocabularyLimitsOut
+    file_types: dict[str, str]  # extension (with its dot) -> document type
+    llm: VocabularyLlmOut
 
 
 class ExplainedRecommendation(BaseModel):

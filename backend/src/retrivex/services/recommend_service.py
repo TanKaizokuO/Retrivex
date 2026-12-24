@@ -10,11 +10,15 @@ import anyio
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.analysis.profile import profile_text
+from retrivex.analysis.report import recommended_config
 from retrivex.config import Settings
 from retrivex.db.models.project import Project
 from retrivex.db.models.user import utcnow
 from retrivex.errors import AppError, ErrorCode
+from retrivex.ingest.validation import EXTENSION_TYPES
+from retrivex.providers.allowlist import allowed_llm_models, real_llm_configured
 from retrivex.recommend import engine, suggest, vocabulary
+from retrivex.recommend.choices import choices_from
 
 METRIC_KEYS = (
     "total_words",
@@ -39,7 +43,23 @@ def signals_and_metrics(
 
 
 def describe_vocabulary(settings: Settings) -> dict[str, Any]:
-    return vocabulary.build(settings).as_dict()
+    """The vocabulary plus what a client needs to check an upload or offer a model."""
+    llm = real_llm_configured(settings)
+    return {
+        **vocabulary.build(settings).as_dict(),
+        "limits": {
+            "max_upload_mb": settings.max_upload_size_mb,
+            "zip_max_total_mb": settings.zip_max_total_mb,
+            "zip_max_entries": settings.zip_max_entries,
+        },
+        # Legacy .doc is detected only to be refused (D22).
+        "file_types": {ext: kind for ext, kind in EXTENSION_TYPES.items() if kind != "doc"},
+        "llm": {
+            "configured": llm,
+            "default_model": settings.llm_model if llm else None,
+            "models": allowed_llm_models(settings) if llm else [],
+        },
+    }
 
 
 async def recommend(
@@ -127,7 +147,12 @@ async def recommend_project(
         budget=budget or previous.get("budget") or "moderate",
         **requirements,
     )
-    project.analysis_result = {**stored, "recommendation": result}
+    project.analysis_result = {
+        **stored,
+        "recommendation": result,
+        "recommended_config": recommended_config(result),
+        "choices": choices_from(result),
+    }
     project.updated_at = utcnow()
     await session.commit()
     return result

@@ -77,7 +77,10 @@ async def test_single_file_sample_results(
     assert len(body["content_signals"]) == 20
 
     guide = (await post_file(client, headers, "acme_vector_store_guide.md")).json()
-    assert guide["recommended_config"]["chunking_method"] == "heading_based"
+    # The recommender's pick, not the plain decision's (heading_based): one chunk size per result.
+    picked = guide["pipeline_recommendation"]["stages"]["chunking"]["primary"]["params"]
+    assert guide["recommended_config"]["chunking_method"] == picked["method"] == "recursive"
+    assert guide["recommended_config"]["chunk_size"] == picked["chunk_size"]
 
     pdf = (await post_file(client, headers, "incident_report.pdf")).json()
     assert pdf["content_signals"]["code_ratio"] < 0.3

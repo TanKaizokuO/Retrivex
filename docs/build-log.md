@@ -1084,9 +1084,7 @@ Deviations/decisions:
 
 Follow-ups:
 - P25b: `project_jobs.cancel_project_jobs` cancels any job whose payload has the project id, so deleting a project cancels its pipeline run (the plan expects the next node to fail with `project_missing`).
-||||||| d88907a
 
-||||||| cf221ce
 
 ## R6b — Fix round: evaluation and judges (review A4) — DONE
 
@@ -1120,7 +1118,31 @@ Follow-ups:
 - A failed or cancelled run still shows `total_cost_usd` 0: the column is not nullable and is written when the run
   completes.
 - Dataset upload accepts items longer than the metrics take; it could refuse them there.
-||||||| cf221ce
+
+## P28a — Payloads for the UI and the committed API contract — DONE
+
+Features: X-CT-01 (backend part), payload fixes for F-UI-*. Phase plan `P28.md` section 4 "P28a". No migration, no recommender rule changed, held-out test not run.
+
+- **Picks:** `recommend/choices.py` (`choices_from`, `brief`). Analyses (per file and corpus) and the stored analysis carry `choices`; `POST /projects/{id}/recommend` refreshes `recommended_config` and `choices` with the recommendation.
+- **One chunk size:** `recommended_config` and `reasoning` come from the recommender's chunking and embedding primaries; the plain decision is used only when the recommendation failed.
+- **Compact corpus files:** `files[].pipeline_recommendation` is `{status, error, confidence}` and has no `profile_metrics` (about 25 KB per file becomes under 2 KB for the whole file entry).
+- **Types:** `CorpusFile`, `PipelineChoices`, `ProjectAnalysisOut`, `ContentProfileOut`, `AiSelectionOut`; `Priority` and `Budget` moved to `schemas/common.py`. Stored JSON of another shape is answered as null with `analysis_outdated: true` and the project id is logged.
+- **`GET /vocabulary`:** `limits`, `file_types`, `llm`.
+- **Contract:** `retrivex openapi [--out]`, `make contract-gen` (writes `frontend/src/lib/api/{openapi.json,schema.d.ts}`), `make contract` (in `make check`). New dev dependency: `openapi-typescript`.
+
+Acceptance: `make check` green (1907 backend unit, 2 frontend); 85 integration tests in the 7 files that touch these payloads, and the CLI, recommendation and analysis files again on the final code. The full integration suite and `pnpm build` were not run.
+
+Deviations/decisions:
+- The contract step of P28b (CLI command, generated files, Makefile targets, `test_openapi_cli.py`) was built here, because later merges regenerate the files. P28b starts at the proxy and client.
+- `test_openapi_cli.py` also fails when the committed `openapi.json` is stale, so CI without node catches it. `schema.d.ts` is checked by `make contract` only.
+- `RecommendationOut.file_count` is new (an analysis already sent it; the typed field would have dropped it) and is left out when unset.
+- `AiSelectionOut` needs only `source`; its other keys default, because a stored selection is kept across later rule analyses. All keys are still in every answer.
+- An analysis stored before this phase has no `choices`, so it is reported as outdated until the project is analysed or recommended again.
+- Expectations changed, as the plan allows: the `rule_id` assertion in `test_analysis.py` and the markdown guide's chunking method in `test_analyze_api.py` (`heading_based` was the plain decision; the recommender picks `recursive`).
+
+Follow-ups:
+- A queued analysis job's `result` is the raw dict: the same files as the inline answer, plus the corpus `profile_metrics`. `JobOut.result` is untyped, so the UI has to cast it.
+
 
 ## R6c — retrieval, benchmark and error items — DONE
 
@@ -1170,3 +1192,27 @@ Deviations and decisions:
 Follow-ups:
 - `embed_missing` records why a batch failed, but the node only says how many chunks have no vector.
 - A progress message "done" is often replaced by the next node's "running" before a client polls it.
+
+## P28b — API proxy, typed client, upload, job events, session redirect — DONE
+
+Features: X-CT-01 (frontend part), F-UI-01 to F-UI-03 (client side). Phase plan `P28.md` section 4 "P28b" and section 5. No backend, schema or contract change. No page was built (P28c).
+
+- **Proxy:** `server/api-proxy.ts` (`proxyRequest`) behind `app/api/v1/[...path]/route.ts`, with the rules of section 5. `proxy.ts` sends a visitor without a session cookie to `/login?next=...`; its matcher excludes `/api`.
+- **Client:** `lib/api/client.ts` (`api`, `$api`, `toApiError`), `errors.ts` (`ApiError`), `query-client.ts` (`getQueryClient`, `makeQueryClient`), `upload.ts` (`uploadFiles`), `types.ts`; `lib/sse.ts` (`useJobEvents`), `lib/safe-next.ts` (`safeNext`), `lib/session.ts`; `components/ui/toast.ts` (`toast`).
+- **New runtime dependencies:** `@tanstack/react-query`, `openapi-fetch`, `openapi-react-query`, `sonner`.
+- **New settings (web server):** `RETRIVEX_WEB_TRUSTED_PROXY` (default false), `RETRIVEX_WEB_API_TIMEOUT_SECONDS` (default and maximum 300). `RETRIVEX_API_URL` defaults to `http://127.0.0.1:8000`.
+
+Acceptance: `make check` green (1933 backend unit, 178 frontend tests); `pnpm build`. By hand on the production build against a local API and `rtx_p28_1`, with curl through the web port: register 201, login with the cookie, `/auth/me` 200 and 401, a small and a 12 MB upload 201, a `project.chunk` job's events arriving one by one with gzip offered, a 12 MB chunked body with the same hash, a client abort closing the upstream, traversal and encoded-separator paths refused, 502 with nothing listening. No browser was used. `make test-int` was not run (no API change).
+
+Deviations/decisions:
+- **A lost 401 is asked for again.** The API refuses an upload without a session before reading it and closes the connection, so `fetch` lost the 401 and the user was told the file might be too large (seen 5 times in 5 with 12 MB). After a broken multipart upload the proxy now calls `GET /auth/me` and passes a 401 on; otherwise the "upload was interrupted" message stands.
+- Stricter than section 5: paths whose decoded form has a `.` or `..` segment or a control character are 404 in the proxy; `safeNext` also refuses backslashes, control characters and a normalised `//` path, and returns the normalised path.
+- An upstream 5xx that is not JSON is replaced by the envelope (it could name internal hosts). An answer without `Cache-Control` gets `private, no-cache`; `nosniff` is always set.
+- The timeout counts from the end of the request body to the first response byte, so slow uploads and event streams are not cut.
+- `components/ui/toast.ts`, listed under P28c, was made here because mutation errors toast; P28c mounts `<Toaster />` and the query provider (`getQueryClient`).
+- `useJobEvents` reopens a refused stream for a still-running job up to 5 times, 2 s apart, so a short API restart does not end live progress.
+
+Follow-ups:
+- P28c: the error type of `$api` hooks is the contract's 422 body; narrow with `toApiError`. Read `GET /auth/me` with `meta: { anonymous: true }`. Run `uploadFiles` inside `useMutation`, so a 401 leads to the login page.
+- Without `RETRIVEX_WEB_TRUSTED_PROXY`, all visitors share one login throttle (note for P38).
+- Next itself answers 500 for a path with a bad escape (`/api/v1/x/%zz`) before any handler runs; the body says only "Internal Server Error". Next also rewrites `%20` in a query string as `+`, which the API reads the same.

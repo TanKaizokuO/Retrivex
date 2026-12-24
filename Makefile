@@ -2,8 +2,9 @@ SHELL := /bin/bash
 NVM := source $$HOME/.nvm/nvm.sh >/dev/null 2>&1;
 COMPOSE_DEV := docker compose -f compose.yaml -f compose.dev.yaml
 TEST_DB_URL := postgresql+asyncpg://retrivex:retrivex@127.0.0.1:54329/retrivex_test
+CONTRACT := frontend/src/lib/api/openapi.json frontend/src/lib/api/schema.d.ts
 
-.PHONY: setup lint typecheck test check db-up db-down test-int dev-api dev-web
+.PHONY: setup lint typecheck test check contract contract-gen db-up db-down test-int dev-api dev-web
 
 setup:
 	cd backend && uv sync
@@ -21,7 +22,16 @@ test:
 	cd backend && uv run pytest tests/unit -q
 	cd frontend && $(NVM) pnpm test
 
-check: lint typecheck test
+check: lint typecheck test contract
+
+# After any change to a route or schema: `make contract-gen`, then commit both files.
+contract-gen:
+	cd backend && uv run retrivex openapi --out ../frontend/src/lib/api/openapi.json
+	cd frontend && $(NVM) pnpm gen:api
+
+# Fails when the committed contract is not the one the code gives.
+contract: contract-gen
+	git diff --exit-code -- $(CONTRACT)
 
 db-up:
 	$(COMPOSE_DEV) up -d --wait db

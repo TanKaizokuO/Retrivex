@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 import evalkit
 from retrivex.config import Settings
+from retrivex.db.models.project import Project
 from retrivex.jobs.worker import Worker
 from retrivex.main import create_app
 
@@ -178,3 +179,66 @@ async def test_suggest_recommend_validation(
     )
     assert both["primary"]["doc_type"] == "legal"  # the profile wins over the text
     assert both["profile"]["total_chars"] == len(TEXT)
+
+
+async def test_recommending_again_refreshes_the_stored_picks(
+    client: httpx.AsyncClient, headers: dict[str, str], worker: Worker, app: FastAPI
+) -> None:
+    pid = await text_project(client, headers, worker)
+    assert (await client.post(f"{P}/{pid}/analyze", headers=headers)).status_code == 200
+    async with app.state.sessionmaker() as session:
+        row = await session.get(Project, uuid.UUID(pid))
+        assert row is not None and row.analysis_result is not None
+        stale = {**row.analysis_result["recommended_config"], "chunk_size": 111}
+        row.analysis_result = {**row.analysis_result, "recommended_config": stale, "choices": None}
+        await session.commit()
+
+    changed = await ok(client, headers, f"/projects/{pid}/recommend", {"priority": "speed"})
+
+    detail = (await client.get(f"{P}/{pid}", headers=headers)).json()
+    stored = detail["analysis_result"]
+    assert detail["analysis_outdated"] is False
+    assert stored["recommendation"]["priority"] == "speed"
+    chunking = changed["stages"]["chunking"]["primary"]["params"]
+    assert stored["recommended_config"]["chunk_size"] == chunking["chunk_size"]
+    assert stored["choices"]["chunking"] == {
+        k: chunking[k] for k in ("method", "chunk_size", "overlap")
+    }
+
+
+async def test_a_stored_analysis_of_an_old_shape_is_left_out(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    worker: Worker,
+    app: FastAPI,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    pid = await text_project(client, headers, worker)
+    secret = "OLD-SHAPE-VALUE"
+    async with app.state.sessionmaker() as session:
+        row = await session.get(Project, uuid.UUID(pid))
+        assert row is not None
+        row.analysis_result = {"document_type": secret, "recommendation": {"stages": [secret]}}
+        row.content_profile = {"sample_queries": [secret]}
+        await session.commit()
+
+    resp = await client.get(f"{P}/{pid}", headers=headers)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert (body["analysis_result"], body["content_profile"]) == (None, None)
+    assert body["analysis_outdated"] is True
+    assert pid in caplog.text and secret not in caplog.text
+
+
+async def test_vocabulary_has_upload_limits_file_types_and_models(
+    client: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    body = (await client.get(f"{V}/vocabulary", headers=headers)).json()
+    assert body["limits"] == {
+        "max_upload_mb": 100,
+        "zip_max_total_mb": 500,
+        "zip_max_entries": 1000,
+    }
+    assert body["file_types"][".md"] == "md" and ".doc" not in body["file_types"]
+    assert body["llm"] == {"configured": False, "default_model": None, "models": []}

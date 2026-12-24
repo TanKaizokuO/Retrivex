@@ -1,14 +1,20 @@
 """Analysis and profiler schemas (F-ANL-02 .. F-ANL-05, F-SUG-01, F-SUG-02)."""
 
 import uuid
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from retrivex.analysis.profile import MAX_PROFILE_CHARS
+from retrivex.schemas.common import Budget as Budget
+from retrivex.schemas.common import Priority as Priority
+from retrivex.schemas.recommend import (
+    PipelineChoices,
+    RecommendationBrief,
+    RecommendationFailed,
+    RecommendationOut,
+)
 
-Priority = Literal["accuracy", "speed", "cost"]
-Budget = Literal["free", "low", "moderate", "high", "unlimited"]
 AnalysisStatus = Literal["ok", "partial", "failed"]
 
 
@@ -44,8 +50,8 @@ class DensityOut(BaseModel):
     technical_term_density: float
 
 
-class FileAnalysis(BaseModel):
-    """One file. `status` is `failed` (with `error`) when it has no usable text."""
+class _FileResult(BaseModel):
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
     filename: str
     status: Literal["ok", "failed"]
@@ -58,11 +64,25 @@ class FileAnalysis(BaseModel):
     content_signals: dict[str, float] = Field(default_factory=dict)
     structure: StructureOut | None = None
     density: DensityOut | None = None
-    pipeline_recommendation: dict[str, Any] | None = None
+    choices: PipelineChoices | None = None
+
+
+class FileAnalysis(_FileResult):
+    """One file. `status` is `failed` (with `error`) when it has no usable text."""
+
+    pipeline_recommendation: RecommendationOut | RecommendationFailed | None = None
+
+
+class CorpusFile(_FileResult):
+    """One file of a corpus result, with its recommendation cut to status and confidence."""
+
+    pipeline_recommendation: RecommendationBrief | None = None
 
 
 class CorpusAnalysis(BaseModel):
     """A set of files or a project. `files` has one entry per file (per ZIP entry)."""
+
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
     status: AnalysisStatus
     error: str | None = None
@@ -83,8 +103,9 @@ class CorpusAnalysis(BaseModel):
     content_signals: dict[str, float] = Field(default_factory=dict)
     structure: StructureOut | None = None
     density: DensityOut | None = None
-    pipeline_recommendation: dict[str, Any] | None = None
-    files: list[FileAnalysis]
+    pipeline_recommendation: RecommendationOut | RecommendationFailed | None = None
+    choices: PipelineChoices | None = None
+    files: list[CorpusFile]
 
 
 class ProfileRequest(BaseModel):

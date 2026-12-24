@@ -1,14 +1,18 @@
 """Retrivex command line interface."""
 
 import asyncio
+import contextlib
+import json
 import logging
+import sys
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from retrivex import __version__
 from retrivex.bench.cli import app as bench_app
-from retrivex.config import get_settings
+from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker, create_unpooled_engine
 from retrivex.errors import AppError
 from retrivex.logging import configure_logging
@@ -29,6 +33,32 @@ def main() -> None:
 def version() -> None:
     """Print the Retrivex version."""
     typer.echo(__version__)
+
+
+def _openapi_json() -> str:
+    """The API's OpenAPI document, the same bytes whatever the environment. Log lines of building
+    the app go to stderr; no database is touched."""
+    with contextlib.redirect_stdout(sys.stderr):
+        from retrivex.main import create_app
+
+        settings = Settings(_env_file=None, app_name="Retrivex", environment="development")
+        schema = create_app(settings).openapi()
+    return json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+@app.command("openapi")
+def openapi_command(
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Write here instead of standard output.")
+    ] = None,
+) -> None:
+    """Print the OpenAPI document (`make contract-gen` writes it and the TypeScript types)."""
+    document = _openapi_json()
+    if out is None:
+        typer.echo(document, nl=False)
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(document, encoding="utf-8", newline="\n")
 
 
 async def _create_user(email: str, password: str, admin: bool) -> str:
