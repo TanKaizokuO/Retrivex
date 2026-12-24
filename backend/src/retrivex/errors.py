@@ -1,5 +1,6 @@
 """One error envelope: {"error": {"code", "message", "request_id", "details"}}."""
 
+import re
 from enum import StrEnum
 from http import HTTPStatus
 from typing import Any
@@ -95,6 +96,21 @@ def is_spending_limit(exc: AppError) -> bool:
     )
 
 
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _encodable(value: Any) -> Any:
+    """`value` with every lone surrogate replaced. An error may quote what the request sent, and
+    a response that cannot be encoded as UTF-8 would be a 500 instead of that error."""
+    if isinstance(value, str):
+        return _LONE_SURROGATE.sub("\ufffd", value)
+    if isinstance(value, dict):
+        return {_encodable(k): _encodable(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_encodable(v) for v in value]
+    return value
+
+
 def error_response(
     status_code: int,
     code: ErrorCode,
@@ -113,9 +129,9 @@ def error_response(
         content={
             "error": {
                 "code": code.value,
-                "message": message,
+                "message": _encodable(message),
                 "request_id": request_id,
-                "details": details or {},
+                "details": _encodable(details or {}),
             }
         },
         headers=out_headers,

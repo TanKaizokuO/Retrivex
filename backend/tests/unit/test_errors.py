@@ -2,14 +2,19 @@
 
 import json
 import logging
+import uuid
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
-from retrivex.errors import AppError, ErrorCode
+from retrivex.auth.deps import current_user
+from retrivex.config import Settings
+from retrivex.db.models.user import User
+from retrivex.errors import AppError, ErrorCode, error_response
 from retrivex.main import create_app
+from retrivex.usage import RequestMeter
 
 
 class Item(BaseModel):
@@ -137,3 +142,70 @@ async def test_cors_headers_only_for_configured_origins(client: httpx.AsyncClien
     assert ok.headers["access-control-allow-credentials"] == "true"
     other = await client.get("/missing", headers={"Origin": "http://evil.example"})
     assert "access-control-allow-origin" not in other.headers
+
+
+# -- a lone surrogate from the request never breaks the error response -----------------------------
+
+
+@pytest.fixture
+async def signed_in() -> httpx.AsyncClient:  # type: ignore[misc]
+    """The real routes with authentication replaced; none of these requests reaches the database."""
+    app = create_app(Settings(environment="test", run_worker=False))
+
+    async def not_charged(calls: int) -> None:
+        return None
+
+    def fake_user(request: Request) -> User:
+        user = User(id=uuid.uuid4())
+        request.state.model_meter = RequestMeter(not_charged, app.state.rate_limiter, user.id)
+        return user
+
+    app.dependency_overrides[current_user] = fake_user
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        yield http  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("url", "body"),
+    [
+        ("/api/v1/projects", '{"name": "x", "\\ud800k": 1}'),
+        ("/api/v1/datasets", '{"name": "x", "\\ud800k": 1}'),
+        ("/api/v1/pipelines", '{"name": "x", "nodes": [], "edges": [], "\\ud800k": 1}'),
+        ("/api/v1/pipelines/validate", '{"nodes": [], "edges": [], "\\ud800k": 1}'),
+    ],
+)
+async def test_an_unknown_key_with_a_lone_surrogate_is_422(
+    signed_in: httpx.AsyncClient, url: str, body: str
+) -> None:
+    resp = await signed_in.post(url, content=body, headers={"content-type": "application/json"})
+    assert_envelope(resp, 422, "VALIDATION_ERROR")
+
+
+@pytest.mark.parametrize(
+    ("url", "body"),
+    [
+        ("/api/v1/preview/chunking", '{"text": "x", "config": {"method": "\\ud800"}}'),
+        (
+            "/api/v1/rerank",
+            '{"query": "q", "documents": [{"text": "a"}], "method": "bm25",'
+            ' "parameters": {"\\ud800k": 1}}',
+        ),
+    ],
+    ids=["chunk method", "rerank parameter key"],
+)
+async def test_an_error_that_quotes_a_lone_surrogate_is_not_a_500(
+    signed_in: httpx.AsyncClient, url: str, body: str
+) -> None:
+    resp = await signed_in.post(url, content=body, headers={"content-type": "application/json"})
+    assert resp.status_code in (400, 422), resp.text
+    assert resp.json()["error"]["code"] in ("BAD_REQUEST", "VALIDATION_ERROR")
+
+
+def test_surrogates_are_replaced_anywhere_in_an_error_response() -> None:
+    resp = error_response(
+        400, ErrorCode.BAD_REQUEST, "bad \udfff", details={"\ud800": ["a\udc00", ("\udbff",), 1]}
+    )
+    body = json.loads(resp.body)["error"]
+    assert body["message"] == "bad \ufffd"
+    assert body["details"] == {"\ufffd": ["a\ufffd", ["\ufffd"], 1]}
