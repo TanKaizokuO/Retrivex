@@ -279,7 +279,7 @@ async def similar_chunks(
                 "Document not found",
                 details={"resource": "document", "id": str(body.document_id)},
             )
-    hits = await embedding_service.search_similar(
+    hits, index = await embedding_service.search_similar(
         session,
         project.id,
         model_id=model_id,
@@ -305,6 +305,6 @@ async def similar_chunks(
         embedding_model=model_id,
         provider=provider,
         dim=dim,
-        index="hnsw" if embedding_service.uses_ann_index(dim) else "exact",
+        index=index,
         items=items,
     )
