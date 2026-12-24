@@ -1444,3 +1444,43 @@ held-out report says nothing about cross-encoders.
 Follow-ups:
 - Bump `version` in a preset file whenever its content changes, or existing databases keep the old row.
 - There is no way to return an edited builtin to the file's content, or to create or delete user presets.
+
+## P27 — code export — DONE
+
+Features: F-EXP-01, F-EXP-02, F-EXP-03, F-EXP-04, F-EXP-05. No migration, no new dependency (jinja2 was already
+direct); API contract regenerated. Routes (signed in, the caller's pipeline only, else 404):
+`POST /pipelines/{id}/export` → `{files: {path: content}}`, `.../export.zip` (`rag-pipeline.zip`, the same bytes
+every time), `.../export/docker` (`Dockerfile`, `compose.yaml`, `.env.example`).
+
+- `export/generator.py`: `flatten` (one path of the graph → `ExportConfig`), `generate`, `to_zip`. Every pipeline
+  value goes to `pipeline.json`; the templates get server constants only, so user text cannot become code or YAML.
+- `export/vendor.py`: the chunking, retrieval, rerank, answer and provider code as `ragcore/`, whole modules with
+  imports renamed or slices of the modules that pull in the server; the import closure is checked on every build.
+- Generated app: `app.py` (Typer `ingest`/`query`/`serve`, FastAPI), a one-file `.npz` index, offline extractive
+  answers without a key, `/ingest` off without `APP_API_KEY`, bound to 127.0.0.1, non-root image.
+
+Acceptance: `tests/unit/test_export.py` and `tests/integration/test_export.py` (new; the exported project is run
+with `retrivex` blocked from import) and `make check` green. By hand: the "General Purpose QA" preset, exported
+through the ZIP route, run in a venv without `retrivex` (packages borrowed from the backend venv by a `.pth`,
+because the offline uv cache could not install the pins): `ingest`, `query`, `serve` with `/health`, `/ingest` with
+and without the key, `/query`; `docker compose config` exit 0.
+
+Deviations and decisions:
+- A refusal is the usual envelope: 422 `VALIDATION_ERROR` with `details: {reason: "export_unsupported", code,
+  node_id}`, not a new error code.
+- `retrieval/tokens.py` is vendored too (the plan's file list predates it).
+- `OPENAI_API_KEY` is used for the language model only while `LLM_BASE_URL` is empty, so it is never sent to
+  another server (the product does send it).
+- `/query` returns `notes` besides the planned fields, and `status` `ok` | `degraded` | `no_context`.
+- `top_k` of a request sets how many passages the answer is written from.
+- `pipeline/validate.py` gained `structure_errors`.
+- `sentence-transformers>=5,<7` is the only unpinned requirement.
+
+Not verified: `pip install -r requirements.txt` against PyPI; `docker compose build`/`up`/`run` (no image was built);
+the hosted embedders, a real language model, the local embedders and cross-encoders in the exported app (no keys,
+no `local` extra); the whole `make test-int` (left to the orchestrator).
+
+Follow-ups:
+- P36: see the routes above; the dialog should say that `system_prompt` and metadata filters are exported as text.
+- The exported server checks no `Host` header (DNS rebinding can reach a keyless local app) and parses files in its
+  own process.
