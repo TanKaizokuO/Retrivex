@@ -4,7 +4,10 @@ Both limits are charged call by call as the work runs, retries included (`usage`
 need to be about right.
 """
 
-from collections.abc import Sequence
+import math
+import uuid
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field
 
 from retrivex.chunking import chunk_text
 from retrivex.chunking.base import (
@@ -16,18 +19,43 @@ from retrivex.chunking.base import (
 from retrivex.config import Settings
 from retrivex.db.models.project import Project
 from retrivex.evaluation.metrics import MAX_CLAIMS, split_sentences
+from retrivex.pipeline.schema import (
+    ChunkerNode,
+    EmbedderNode,
+    GeneratorNode,
+    PipelineGraph,
+    RerankerNode,
+    RetrieverNode,
+    children_of,
+    retrieval_depth,
+)
 from retrivex.providers.allowlist import real_llm_configured
 from retrivex.providers.embeddings import catalogue
+from retrivex.providers.embeddings.base import get_embedder
 from retrivex.providers.llm.base import LLM
 from retrivex.providers.metering import is_paid
 from retrivex.rerank import registry as rerank_registry
 from retrivex.rerank.base import model_calls
 from retrivex.schemas.evaluate import EvaluateItem
-from retrivex.services import chunking_service, query_service
+from retrivex.services import chunking_service, embedding_service, query_service
 from retrivex.services.query_service import QueryParams
 
 # Claims assumed for a generated answer or reference answer that is not known yet.
 UNSEEN_CLAIMS = 3
+# A semantic chunker embeds sentence units in batches of 64: about this many characters a call.
+SEMANTIC_CHARS_PER_CALL = 5000
+
+
+@dataclass(frozen=True)
+class DocumentFacts:
+    """What is known of one document a pipeline run would use."""
+
+    id: uuid.UUID
+    chars: int
+    # (method, chunk_size, overlap) of the stored chunks; more than one entry: a mixed set
+    chunked_as: frozenset[tuple[str, int, int]] = frozenset()
+    chunks: int = 0
+    embedded: dict[str, int] = field(default_factory=dict)  # model id -> chunks with a vector
 
 
 def paid_llm(settings: Settings, llm: LLM | None = None) -> int:
@@ -144,3 +172,79 @@ def preview_calls(
     )
     chunk_text(text, config, context)
     return llm * contexts + embed * batches
+
+
+def pipeline_calls(
+    settings: Settings,
+    project: Project,
+    graph: PipelineGraph,
+    facts: Sequence[DocumentFacts],
+    nodes: Collection[str] | None = None,
+) -> int:
+    """About how many paid calls running `graph` (or only `nodes`) over these documents makes.
+    Work already stored (chunks of the same method, size and overlap, their vectors) costs none.
+    The graph must have passed validation."""
+    if not anything_paid(settings):
+        return 0
+    running = [n for n in graph.nodes if nodes is None or n.id in nodes]
+    chunker = next(n for n in graph.nodes if isinstance(n, ChunkerNode))
+    config = chunker.config.to_chunk_config()
+    step = max(config.chunk_size - config.overlap, 1)
+    wanted = frozenset({(config.method, config.chunk_size, config.overlap)})
+    stale = [d for d in facts if d.chunked_as != wanted]
+    stale_ids = {d.id for d in stale}
+    models = {
+        n.id: catalogue.canonical(n.config.model or settings.default_embedding_model)
+        for n in graph.nodes
+        if isinstance(n, EmbedderNode)
+    }
+
+    total = 0
+    if chunker in running:
+        if config.method == "contextual":
+            total += paid_llm(settings) * sum(math.ceil(d.chars / step) for d in stale)
+        method = config.base_method if config.method == "contextual" else config.method
+        if method == "semantic":
+            first = next(n for n in children_of(graph, chunker.id) if n.id in models)
+            total += paid_embedding(settings, models[first.id]) * sum(
+                math.ceil(d.chars / SEMANTIC_CHARS_PER_CALL) for d in stale
+            )
+
+    for model in sorted({models[n.id] for n in running if n.id in models}):
+        if not paid_embedding(settings, model):
+            continue
+        pending = sum(math.ceil(d.chars / step) for d in stale) + sum(
+            d.chunks - d.embedded.get(model, 0) for d in facts if d.id not in stale_ids
+        )
+        batch = embedding_service.batch_size_for(get_embedder(model, settings))
+        total += math.ceil(pending / batch)
+
+    by_id = {n.id: n for n in graph.nodes}
+    parent = {e.target: e.source for e in graph.edges}
+    for node in running:
+        if isinstance(node, RetrieverNode):
+            above = parent[node.id]
+            while above not in models:  # a vector store sits between
+                above = parent[above]
+            params = QueryParams(
+                query="q",
+                method=node.config.primary,
+                augmentation=node.config.augmentation,
+                embedding_model=models[above],
+                children=tuple(node.config.children) if node.config.children else None,
+            )
+            total += query_calls(settings, None, project, params)
+        elif isinstance(node, RerankerNode):
+            retriever = by_id[parent[node.id]]
+            assert isinstance(retriever, RetrieverNode)
+            total += rerank_calls(
+                settings,
+                None,
+                node.config.primary,
+                node.config.model,
+                node.config.parameters,
+                min(node.config.top_n, retrieval_depth(graph, retriever)),
+            )
+        elif isinstance(node, GeneratorNode):
+            total += paid_llm(settings)
+    return total

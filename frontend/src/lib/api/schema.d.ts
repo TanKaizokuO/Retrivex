@@ -953,6 +953,49 @@ export interface paths {
         patch: operations["update_pipeline_api_v1_pipelines__pipeline_id__patch"];
         trace?: never;
     };
+    "/api/v1/pipelines/{pipeline_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description Newest first.
+         */
+        get: operations["list_runs_api_v1_pipelines__pipeline_id__runs_get"];
+        put?: never;
+        /**
+         * Start Run
+         * @description Queue a run of the pipeline's current version. Progress is on the job (`/jobs/{id}` and its
+         *     events); the result is on the run. 400 for an invalid graph or no query, 409 while the project
+         *     is being chunked or run, or the pipeline is running.
+         */
+        post: operations["start_run_api_v1_pipelines__pipeline_id__runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pipelines/{pipeline_id}/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run */
+        get: operations["get_run_api_v1_pipelines__pipeline_id__runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pipelines/{pipeline_id}/versions": {
         parameters: {
             query?: never;
@@ -3805,6 +3848,46 @@ export interface components {
             /** Metrics */
             metrics: components["schemas"]["MetricInfoOut"][];
         };
+        /** NodeErrorOut */
+        NodeErrorOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /**
+         * NodeStateOut
+         * @description `skipped`: an ancestor failed (`blocked_by`) or the run ended first. `cost_usd` null means
+         *     unknown, never free. `output` depends on the node type.
+         */
+        NodeStateOut: {
+            /** Blocked By */
+            blocked_by: string | null;
+            /** Cost Usd */
+            cost_usd: number | null;
+            error: components["schemas"]["NodeErrorOut"] | null;
+            /** Model */
+            model: string | null;
+            /** Ms */
+            ms: number | null;
+            /** Output */
+            output: {
+                [key: string]: unknown;
+            } | null;
+            /** Provider */
+            provider: string | null;
+            /** Reused */
+            reused: boolean;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "completed" | "failed" | "skipped";
+            /** Type */
+            type: string;
+        };
         /** NodeTypeOut */
         NodeTypeOut: {
             /** Config Schema */
@@ -3914,6 +3997,17 @@ export interface components {
         Page_JobOut_: {
             /** Items */
             items: components["schemas"]["JobOut"][];
+            /** Page */
+            page: number;
+            /** Per Page */
+            per_page: number;
+            /** Total */
+            total: number;
+        };
+        /** Page[PipelineRunSummaryOut] */
+        Page_PipelineRunSummaryOut_: {
+            /** Items */
+            items: components["schemas"]["PipelineRunSummaryOut"][];
             /** Page */
             page: number;
             /** Per Page */
@@ -4170,6 +4264,133 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "degraded";
+        };
+        /** PipelineRunAccepted */
+        PipelineRunAccepted: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+        };
+        /** PipelineRunOut */
+        PipelineRunOut: {
+            /** Completed At */
+            completed_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Job Id */
+            job_id: string | null;
+            /** Logs */
+            logs: components["schemas"]["RunLogOut"][];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "full" | "node";
+            /** Node States */
+            node_states: {
+                [key: string]: components["schemas"]["NodeStateOut"];
+            };
+            output: components["schemas"]["RunResultOut"] | null;
+            /**
+             * Pipeline Id
+             * Format: uuid
+             */
+            pipeline_id: string;
+            /** Project Id */
+            project_id: string | null;
+            /** Query */
+            query: string | null;
+            /** Resumes */
+            resumes: number;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "completed" | "failed" | "cancelled";
+            /** Target Node Id */
+            target_node_id: string | null;
+            /** Total Cost Usd */
+            total_cost_usd: number | null;
+            /** Version */
+            version: number;
+        };
+        /**
+         * PipelineRunRequest
+         * @description `project_id` overrides the pipeline's project. A missing or blank `query` is 400
+         *     `query_required`.
+         */
+        PipelineRunRequest: {
+            /** Project Id */
+            project_id?: string | null;
+            /** Query */
+            query?: string | null;
+        };
+        /** PipelineRunSummaryOut */
+        PipelineRunSummaryOut: {
+            /** Completed At */
+            completed_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Job Id */
+            job_id: string | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "full" | "node";
+            /**
+             * Pipeline Id
+             * Format: uuid
+             */
+            pipeline_id: string;
+            /** Project Id */
+            project_id: string | null;
+            /** Query */
+            query: string | null;
+            /** Resumes */
+            resumes: number;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "completed" | "failed" | "cancelled";
+            /** Target Node Id */
+            target_node_id: string | null;
+            /** Total Cost Usd */
+            total_cost_usd: number | null;
+            /** Version */
+            version: number;
         };
         /** PipelineSettings */
         PipelineSettings: {
@@ -5272,6 +5493,47 @@ export interface components {
             /** Node Types */
             node_types: components["schemas"]["NodeTypeRuleOut"][];
         };
+        /**
+         * RunAnswerOut
+         * @description The answer of one generator node. `skipped`: nothing was retrieved.
+         */
+        RunAnswerOut: {
+            /** Citations */
+            citations: components["schemas"]["CitationOut"][];
+            /** Model */
+            model: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Provider */
+            provider: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "skipped";
+            /** Text */
+            text: string;
+        };
+        /** RunLogOut */
+        RunLogOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            };
+            /** Level */
+            level: string;
+            /** Message */
+            message: string;
+            /** Node Id */
+            node_id: string | null;
+            /** Node Type */
+            node_type: string | null;
+        };
         /** RunOut */
         RunOut: {
             counts: components["schemas"]["StatusCounts"];
@@ -5307,6 +5569,16 @@ export interface components {
              * @default 5
              */
             top_k: number;
+        };
+        /**
+         * RunResultOut
+         * @description `total_cost_usd` is null when any part of it is unknown.
+         */
+        RunResultOut: {
+            /** Answers */
+            answers: components["schemas"]["RunAnswerOut"][];
+            /** Total Cost Usd */
+            total_cost_usd: number | null;
         };
         /** SampleQueriesOut */
         SampleQueriesOut: {
@@ -8194,6 +8466,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PipelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_v1_pipelines__pipeline_id__runs_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                per_page?: number;
+            };
+            header?: never;
+            path: {
+                pipeline_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PipelineRunSummaryOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_run_api_v1_pipelines__pipeline_id__runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipeline_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRunAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_api_v1_pipelines__pipeline_id__runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipeline_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRunOut"];
                 };
             };
             /** @description Validation Error */
