@@ -30,14 +30,22 @@ const SORT_ICONS = {
   none: ArrowUpDown,
 };
 
-/** A column head. With `onSort` it is a button; `sort` is the column's current order. */
+/**
+ * A column head, aligned like its cells: left, or right with `numeric`. With `onSort` it is a
+ * button; `sort` is the column's current order.
+ */
 export function Th({
   sort,
   onSort,
+  numeric = false,
   className,
   children,
   ...props
-}: ComponentProps<"th"> & { sort?: Sort; onSort?: () => void }) {
+}: ComponentProps<"th"> & {
+  sort?: Sort;
+  onSort?: () => void;
+  numeric?: boolean;
+}) {
   const order = sort ?? (onSort ? "none" : undefined);
   const Icon = SORT_ICONS[order ?? "none"];
   return (
@@ -45,7 +53,11 @@ export function Th({
       scope="col"
       aria-sort={order}
       {...props}
-      className={cn("h-8 px-3 text-xs font-medium text-muted", className)}
+      className={cn(
+        "h-8 px-3 text-xs font-medium text-muted",
+        numeric ? "text-right" : "text-left",
+        className,
+      )}
     >
       {onSort ? (
         <button
@@ -63,7 +75,7 @@ export function Th({
   );
 }
 
-/** A cell. `numeric` sets it right-aligned in the mono font. Give its `Th` `text-right`. */
+/** A cell. `numeric` sets it right-aligned in the mono font. Give its `Th` `numeric` too. */
 export function Td({
   numeric,
   className,

@@ -205,7 +205,7 @@ describe("controls", () => {
             <Th sort="ascending" onSort={onSort}>
               Name
             </Th>
-            <Th>Size</Th>
+            <Th numeric>Size</Th>
           </tr>
         </thead>
         <tbody>
@@ -219,6 +219,9 @@ describe("controls", () => {
     const [name, size] = screen.getAllByRole("columnheader");
     expect(name).toHaveAttribute("aria-sort", "ascending");
     expect(size).not.toHaveAttribute("aria-sort");
+    // A head stands above its cells; by default browsers centre it.
+    expect(name).toHaveClass("text-left");
+    expect(size).toHaveClass("text-right");
     await userEvent
       .setup()
       .click(within(name).getByRole("button", { name: "Name" }));

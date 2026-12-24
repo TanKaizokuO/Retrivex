@@ -1208,7 +1208,7 @@ Deviations/decisions:
 - Registering signs in straight away and goes to `next` (the API's register does not sign in).
 - `Button` is `type="button"` unless told otherwise. A loading button uses `aria-disabled`, so it keeps the focus.
 - `ScoreBar` takes a score from 0 to 1; its default bands are the spec's (0.8 high, 0.6 medium).
-- `Th` takes `sort` as `ascending | descending | none`. `LoadingState` is three skeleton lines with a screen-reader label.
+- `Th` takes `sort` as `ascending | descending | none`, and `numeric` to stand right-aligned above numeric cells (otherwise left; browsers centre heads by default). `LoadingState` is three skeleton lines with a screen-reader label.
 - Besides the listed files: `components/ui/overlay.ts` (close on hide, focus return), `components/theme-script.tsx`, `lib/theme.ts`. `vitest.setup.ts` now unmounts after each test.
 - The title is "Retrivex - RAG Visualization" by default and "%s | Retrivex" per page. No page transition.
 - No P28b behaviour changed; only the comment in `lib/session.ts` was corrected.
