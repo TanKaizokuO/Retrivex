@@ -1,0 +1,95 @@
+{
+  "defaults": {
+    "input": {},
+    "graph": {
+      "nodes": [
+        { "id": "source-1", "type": "source", "position": { "x": 0, "y": 0 }, "config": {} },
+        { "id": "chunker-1", "type": "chunker", "position": { "x": 260, "y": 0 }, "config": {} },
+        { "id": "embedder-1", "type": "embedder", "position": { "x": 520, "y": 0 }, "config": {} },
+        { "id": "vector_store-1", "type": "vector_store", "position": { "x": 780, "y": 0 }, "config": {} },
+        { "id": "retriever-1", "type": "retriever", "position": { "x": 1040, "y": 0 }, "config": {} },
+        { "id": "reranker-1", "type": "reranker", "position": { "x": 1300, "y": 0 }, "config": {} },
+        { "id": "generator-1", "type": "generator", "position": { "x": 1560, "y": 0 }, "config": {} }
+      ],
+      "edges": [
+        { "source": "source-1", "target": "chunker-1" },
+        { "source": "chunker-1", "target": "embedder-1" },
+        { "source": "embedder-1", "target": "vector_store-1" },
+        { "source": "vector_store-1", "target": "retriever-1" },
+        { "source": "retriever-1", "target": "reranker-1" },
+        { "source": "reranker-1", "target": "generator-1" }
+      ],
+      "settings": {}
+    }
+  },
+  "choices_without_reranker": {
+    "choices": {
+      "chunking": { "method": "recursive", "chunk_size": 800, "overlap": 120 },
+      "retrieval": { "strategy": "hybrid", "augmentation": null },
+      "reranking": null,
+      "embedding_model": "retrivex-hash-384"
+    },
+    "origin": { "kind": "recommendation", "ref": "project-1" },
+    "input": {
+      "chunker": { "primary": "recursive", "chunk_size": 800, "overlap": 120 },
+      "embedder": { "model": "retrivex-hash-384" },
+      "retriever": { "primary": "hybrid", "augmentation": null },
+      "reranker": null,
+      "settings": { "origin": { "kind": "recommendation", "ref": "project-1" } }
+    },
+    "graph": {
+      "nodes": [
+        { "id": "source-1", "type": "source", "position": { "x": 0, "y": 0 }, "config": {} },
+        { "id": "chunker-1", "type": "chunker", "position": { "x": 260, "y": 0 }, "config": { "primary": "recursive", "chunk_size": 800, "overlap": 120 } },
+        { "id": "embedder-1", "type": "embedder", "position": { "x": 520, "y": 0 }, "config": { "model": "retrivex-hash-384" } },
+        { "id": "vector_store-1", "type": "vector_store", "position": { "x": 780, "y": 0 }, "config": {} },
+        { "id": "retriever-1", "type": "retriever", "position": { "x": 1040, "y": 0 }, "config": { "primary": "hybrid", "augmentation": null } },
+        { "id": "generator-1", "type": "generator", "position": { "x": 1300, "y": 0 }, "config": {} }
+      ],
+      "edges": [
+        { "source": "source-1", "target": "chunker-1" },
+        { "source": "chunker-1", "target": "embedder-1" },
+        { "source": "embedder-1", "target": "vector_store-1" },
+        { "source": "vector_store-1", "target": "retriever-1" },
+        { "source": "retriever-1", "target": "generator-1" }
+      ],
+      "settings": { "origin": { "kind": "recommendation", "ref": "project-1" } }
+    }
+  },
+  "choices_with_reranker": {
+    "choices": {
+      "chunking": { "method": "semantic", "chunk_size": 500, "overlap": 75 },
+      "retrieval": { "strategy": "dense", "augmentation": "multi_query" },
+      "reranking": { "method": "mmr", "parameters": { "mmr_lambda": 0.6 } },
+      "embedding_model": "retrivex-hash-384"
+    },
+    "origin": { "kind": "recommendation", "ref": null },
+    "input": {
+      "chunker": { "primary": "semantic", "chunk_size": 500, "overlap": 75 },
+      "embedder": { "model": "retrivex-hash-384" },
+      "retriever": { "primary": "dense", "augmentation": "multi_query" },
+      "reranker": { "primary": "mmr", "parameters": { "mmr_lambda": 0.6 } },
+      "settings": { "origin": { "kind": "recommendation", "ref": null } }
+    },
+    "graph": {
+      "nodes": [
+        { "id": "source-1", "type": "source", "position": { "x": 0, "y": 0 }, "config": {} },
+        { "id": "chunker-1", "type": "chunker", "position": { "x": 260, "y": 0 }, "config": { "primary": "semantic", "chunk_size": 500, "overlap": 75 } },
+        { "id": "embedder-1", "type": "embedder", "position": { "x": 520, "y": 0 }, "config": { "model": "retrivex-hash-384" } },
+        { "id": "vector_store-1", "type": "vector_store", "position": { "x": 780, "y": 0 }, "config": {} },
+        { "id": "retriever-1", "type": "retriever", "position": { "x": 1040, "y": 0 }, "config": { "primary": "dense", "augmentation": "multi_query" } },
+        { "id": "reranker-1", "type": "reranker", "position": { "x": 1300, "y": 0 }, "config": { "primary": "mmr", "parameters": { "mmr_lambda": 0.6 } } },
+        { "id": "generator-1", "type": "generator", "position": { "x": 1560, "y": 0 }, "config": {} }
+      ],
+      "edges": [
+        { "source": "source-1", "target": "chunker-1" },
+        { "source": "chunker-1", "target": "embedder-1" },
+        { "source": "embedder-1", "target": "vector_store-1" },
+        { "source": "vector_store-1", "target": "retriever-1" },
+        { "source": "retriever-1", "target": "reranker-1" },
+        { "source": "reranker-1", "target": "generator-1" }
+      ],
+      "settings": { "origin": { "kind": "recommendation", "ref": null } }
+    }
+  }
+}
