@@ -11,6 +11,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 
+from retrivex.pipeline.runner import NodeStatus
 from retrivex.pipeline.schema import (
     MAX_EDGES,
     MAX_NODES,
@@ -21,8 +22,11 @@ from retrivex.pipeline.schema import (
     StrictModel,
     check_references,
 )
+from retrivex.schemas.pipeline_test import CitationOut
 
 PipelineStatus = Literal["draft", "running", "completed", "failed"]
+RunStatus = Literal["pending", "running", "completed", "failed", "cancelled"]
+MAX_QUERY_CHARS = 2000
 
 # What the validate body reads before `too_large` applies.
 MAX_LOOSE_NODES = 200
@@ -187,3 +191,95 @@ class RulesOut(BaseModel):
     node_types: list[NodeTypeRuleOut]
     edges: list[EdgeRuleOut]
     limits: LimitsOut
+
+
+# -- runs -----------------------------------------------------------------------------------------
+# Named `PipelineRun*` because `schemas.evaluate` already has `RunRequest` and `RunOut`.
+
+
+class PipelineRunRequest(StrictModel):
+    """`project_id` overrides the pipeline's project. A missing or blank `query` is 400
+    `query_required`."""
+
+    query: str | None = Field(default=None, max_length=MAX_QUERY_CHARS)
+    project_id: uuid.UUID | None = None
+
+
+class PipelineRunAccepted(BaseModel):
+    job_id: uuid.UUID
+    run_id: uuid.UUID
+
+
+class NodeErrorOut(BaseModel):
+    code: str
+    message: str
+
+
+class NodeStateOut(BaseModel):
+    """`skipped`: an ancestor failed (`blocked_by`) or the run ended first. `cost_usd` null means
+    unknown, never free. `output` depends on the node type."""
+
+    type: str
+    status: NodeStatus
+    started_at: datetime | None
+    ms: int | None
+    error: NodeErrorOut | None
+    blocked_by: str | None
+    reused: bool
+    provider: str | None
+    model: str | None
+    cost_usd: float | None
+    output: dict[str, Any] | None
+
+
+class RunAnswerOut(BaseModel):
+    """The answer of one generator node. `skipped`: nothing was retrieved."""
+
+    node_id: str
+    status: Literal["ok", "skipped"]
+    text: str
+    citations: list[CitationOut]
+    provider: str | None
+    model: str | None
+
+
+class RunResultOut(BaseModel):
+    """`total_cost_usd` is null when any part of it is unknown."""
+
+    answers: list[RunAnswerOut]
+    total_cost_usd: float | None
+
+
+class RunLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    created_at: datetime
+    level: str
+    message: str
+    node_id: str | None
+    node_type: str | None
+    details: dict[str, Any]
+
+
+class PipelineRunSummaryOut(BaseModel):
+    id: uuid.UUID
+    pipeline_id: uuid.UUID
+    project_id: uuid.UUID | None
+    job_id: uuid.UUID | None
+    version: int  # the pipeline version this run uses
+    mode: Literal["full", "node"]
+    target_node_id: str | None
+    status: RunStatus
+    query: str | None
+    error: str | None
+    resumes: int
+    total_cost_usd: float | None  # null until the run ends, and when unknown
+    created_at: datetime
+    started_at: datetime | None
+    completed_at: datetime | None
+
+
+class PipelineRunOut(PipelineRunSummaryOut):
+    node_states: dict[str, NodeStateOut]
+    output: RunResultOut | None
+    logs: list[RunLogOut]  # the last 100, oldest first

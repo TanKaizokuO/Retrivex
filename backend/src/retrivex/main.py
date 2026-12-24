@@ -45,6 +45,7 @@ from retrivex.services import ai_analyze as _ai_analyze  # noqa: F401  registers
 from retrivex.services import chunking_service as _chunking_service  # noqa: F401  registers project.chunk
 from retrivex.services import dataset_service as _dataset_service  # noqa: F401  registers dataset.synthesize
 from retrivex.services import evaluation_runs as _evaluation_runs  # noqa: F401  registers evaluation.run, benchmark.run
+from retrivex.services import pipeline_service as _pipeline_service  # noqa: F401  registers pipeline.run
 from retrivex.services import validate as _validate  # noqa: F401  registers project.validate
 from retrivex.services.call_estimates import anything_paid
 from retrivex.usage import UsageLedger

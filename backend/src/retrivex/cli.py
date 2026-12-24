@@ -70,6 +70,7 @@ async def _run_worker(concurrency: int | None, once: bool) -> int:
         chunking_service,
         dataset_service,
         evaluation_runs,
+        pipeline_service,
         validate,
     )
 

@@ -1138,3 +1138,35 @@ Features: F-RET-01, F-RET-02, F-CHK-13, F-EVL-10, F-PRJ-11, X-BEN-01. No migrati
 
 Follow-ups:
 - `samples/holdout/corpus` chunks differ with and without `file_type` (54 of 780 pairs, `contextual` and `heading_based` on `.py` files, where `#` comments were read as headings). The committed `bench/results/heldout_*` were measured without it, so a re-run at this code would chunk those cells differently. They stay as the record of what ran; the held-out test was not run.
+
+## P25b — pipeline node executors, run job and run endpoints — DONE
+
+Features: F-PIP-01 to F-PIP-07, F-PRJ-08, F-CHK-16. No migration, no new dependency. New routes, so the committed API
+contract has to be regenerated: `POST` and `GET /pipelines/{id}/runs`, `GET /pipelines/{id}/runs/{run_id}`.
+
+- `pipeline/nodes.py`: `execute(node, ctx, job)`, one executor per node type, and `dump_chunks`, `load_chunks`,
+  `load_value(node_type, checkpoint)` and `index_fingerprint(session, project_id, document_ids)` for resume.
+- `services/pipeline_service.py`: `start_run`, the `pipeline.run` job (`run_pipeline`, `DbRunStore`), the hook that
+  settles a run whose job was cancelled or lost, `run_output`, `list_runs`, `get_run`.
+- `call_estimates.pipeline_calls(settings, project, graph, facts, nodes=None)` with `DocumentFacts`.
+- `pipeline/schema.py`: `children_of`, `retrieval_depth`. `RunContext.locks`; `count_truncated(document_ids=)`.
+
+Acceptance: `tests/integration/test_pipeline_runs.py`, `tests/unit/test_pipeline_calls.py`.
+
+Deviations and decisions:
+- **Vector store output** says `ann_index` (an index exists for the dimension) and `exact_scan_max_chunks`, not the
+  planned `index: hnsw|exact`: since R6c a search over fewer chunks, or filtered to fewer, is exact.
+- **A partial chunk run** (chunks without their model-written context) completes the chunker node with
+  `output.status = "partial"`, `context_failures` and a note; its cost is null on a paid model. Truncated chunks
+  depend on the model and are reported by the embedder node (`truncated_chunks`, `status`).
+- A node's cost is null when unknown; then the run's `total_cost_usd` is null too.
+- The pipeline becomes `failed` for a cancelled run (it has no `cancelled` status), and keeps `draft` if it was
+  edited after the run was queued.
+- A retriever always filters by the documents of the source node, in `project` mode the ones ready when it ran.
+- Two embedders of one model in a graph take turns, so no chunk is embedded or paid for twice.
+- The schemas are `PipelineRun*`: `schemas.evaluate` already has `RunRequest` and `RunOut`.
+- `start_run` has no `node_id` yet; P25c adds it.
+
+Follow-ups:
+- `embed_missing` records why a batch failed, but the node only says how many chunks have no vector.
+- A progress message "done" is often replaced by the next node's "running" before a client polls it.

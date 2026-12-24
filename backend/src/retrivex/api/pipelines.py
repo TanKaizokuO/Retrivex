@@ -1,4 +1,4 @@
-"""Stored pipelines under /api/v1/pipelines (F-PRJ-06, F-PIP-08). Nothing runs here (P25).
+"""Stored pipelines and their runs under /api/v1/pipelines (F-PRJ-06, F-PRJ-08, F-PIP-08).
 
 Pipelines are owned by the caller: a foreign id is 404. `/rules` and `/validate` are declared
 before `/{pipeline_id}`.
@@ -15,10 +15,15 @@ from retrivex.config import Settings
 from retrivex.db.models.pipeline import Pipeline, PipelineVersion
 from retrivex.errors import AppError, ErrorCode
 from retrivex.pipeline.validate import rules_dict
+from retrivex.ratelimit import limit_model_calls
 from retrivex.schemas.common import MessageOut, Page
 from retrivex.schemas.pipelines import (
     PipelineCreate,
     PipelineOut,
+    PipelineRunAccepted,
+    PipelineRunOut,
+    PipelineRunRequest,
+    PipelineRunSummaryOut,
     PipelineStatus,
     PipelineSummaryOut,
     PipelineUpdate,
@@ -28,7 +33,7 @@ from retrivex.schemas.pipelines import (
     VersionDetailOut,
     VersionOut,
 )
-from retrivex.services import pipeline_store
+from retrivex.services import pipeline_service, pipeline_store
 
 router = APIRouter(prefix="/pipelines", tags=["pipelines"], dependencies=[Depends(current_user)])
 
@@ -180,3 +185,54 @@ async def get_version(
             details={"resource": "pipeline_version", "id": str(number)},
         )
     return VersionDetailOut.model_validate(row)
+
+
+@router.post(
+    "/{pipeline_id}/runs",
+    response_model=PipelineRunAccepted,
+    status_code=202,
+    dependencies=[Depends(limit_model_calls)],
+)
+async def start_run(
+    pipeline_id: uuid.UUID,
+    body: PipelineRunRequest,
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
+) -> PipelineRunAccepted:
+    """Queue a run of the pipeline's current version. Progress is on the job (`/jobs/{id}` and its
+    events); the result is on the run. 400 for an invalid graph or no query, 409 while the project
+    is being chunked or run, or the pipeline is running."""
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
+    run = await pipeline_service.start_run(
+        session,
+        request.app.state.settings,
+        request.app.state.usage,
+        user,
+        pipeline,
+        body,
+    )
+    assert run.job_id is not None
+    return PipelineRunAccepted(job_id=run.job_id, run_id=run.id)
+
+
+@router.get("/{pipeline_id}/runs", response_model=Page[PipelineRunSummaryOut])
+async def list_runs(
+    pipeline_id: uuid.UUID,
+    user: CurrentUser,
+    session: DbSession,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> Page[PipelineRunSummaryOut]:
+    """Newest first."""
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
+    items, total = await pipeline_service.list_runs(session, pipeline, page, per_page)
+    return Page[PipelineRunSummaryOut](items=items, total=total, page=page, per_page=per_page)
+
+
+@router.get("/{pipeline_id}/runs/{run_id}", response_model=PipelineRunOut)
+async def get_run(
+    pipeline_id: uuid.UUID, run_id: uuid.UUID, user: CurrentUser, session: DbSession
+) -> PipelineRunOut:
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
+    return await pipeline_service.get_run(session, pipeline, run_id)
