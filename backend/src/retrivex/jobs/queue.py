@@ -52,6 +52,23 @@ async def _abandon(
         await hook(session, job_id, payload, reason)
 
 
+async def active_job_id(
+    session: AsyncSession,
+    kind: str,
+    key: str,
+    value: str,
+    *,
+    exclude: uuid.UUID | None = None,
+) -> uuid.UUID | None:
+    """A queued or running job of `kind` with `payload[key] == value`, or None."""
+    stmt = select(Job.id).where(
+        Job.kind == kind, Job.status.in_(ACTIVE_STATUSES), Job.payload[key].astext == value
+    )
+    if exclude is not None:
+        stmt = stmt.where(Job.id != exclude)
+    return (await session.execute(stmt.limit(1))).scalar_one_or_none()
+
+
 async def has_active_job(
     session: AsyncSession,
     kind: str,
@@ -61,12 +78,7 @@ async def has_active_job(
     exclude: uuid.UUID | None = None,
 ) -> bool:
     """Whether a queued or running job of `kind` has `payload[key] == value`."""
-    stmt = select(Job.id).where(
-        Job.kind == kind, Job.status.in_(ACTIVE_STATUSES), Job.payload[key].astext == value
-    )
-    if exclude is not None:
-        stmt = stmt.where(Job.id != exclude)
-    return (await session.execute(stmt.limit(1))).first() is not None
+    return await active_job_id(session, kind, key, value, exclude=exclude) is not None
 
 
 def _now() -> datetime:
