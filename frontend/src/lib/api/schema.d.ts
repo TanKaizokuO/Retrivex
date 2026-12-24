@@ -123,6 +123,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bench/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bench Report
+         * @description Every committed result (public): sweeps, recommender calibrations, contextual A/B, backend
+         *     parity and the held-out test, each with its embedder, providers and label source. 404 when
+         *     nothing is committed; a file that cannot be read is named in `unreadable`.
+         */
+        get: operations["bench_report_api_v1_bench_report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bench/summary": {
         parameters: {
             query?: never;
@@ -1943,6 +1965,84 @@ export interface components {
              */
             top_k: number;
         };
+        /** BenchAbArm */
+        BenchAbArm: {
+            baseline: components["schemas"]["BenchAbSide"];
+            contextual: components["schemas"]["BenchAbSide"];
+            /** Items */
+            items: number;
+            /** Relative Reduction */
+            relative_reduction: number | null;
+            /** Reranker */
+            reranker: string;
+            /** Retriever */
+            retriever: string;
+            /** Too Few Misses */
+            too_few_misses: boolean;
+        };
+        /** BenchAbSide */
+        BenchAbSide: {
+            /** Failure Rate At 20 */
+            failure_rate_at_20: number;
+            /** Missed Items At 20 */
+            missed_items_at_20: number;
+            /** Mrr At 10 */
+            mrr_at_10: number;
+            /** Recall At 5 */
+            recall_at_5: number;
+        };
+        /** BenchCalibrationOut */
+        BenchCalibrationOut: {
+            /** Cells */
+            cells: number;
+            /** Choices */
+            choices: components["schemas"]["BenchChoiceOut"][];
+            /** Embedder */
+            embedder: string;
+            /** Embedding Provider */
+            embedding_provider: string;
+            /** Excluded Rerankers */
+            excluded_rerankers: string[];
+            /** Generated At */
+            generated_at: string;
+            /** Git Sha */
+            git_sha: string | null;
+            golden_counts: components["schemas"]["BenchGoldenCounts"] | null;
+            /** Groups */
+            groups: components["schemas"]["BenchGroupRow"][];
+            /** In Sample */
+            in_sample: boolean | null;
+            /** Label Source */
+            label_source: string;
+            /** Llm Provider */
+            llm_provider: string | null;
+            /** Rules Revision */
+            rules_revision: number;
+            /** Source */
+            source: string;
+        };
+        /**
+         * BenchChoiceOut
+         * @description One way of choosing a configuration, over `groups` groups. `top1` and `top3` count groups
+         *     (expected values for `random`, which has no `max_regret`).
+         */
+        BenchChoiceOut: {
+            /** Groups */
+            groups: number;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "recommended" | "nearest" | "random" | "default";
+            /** Max Regret */
+            max_regret: number | null;
+            /** Mean Regret */
+            mean_regret: number;
+            /** Top1 */
+            top1: number;
+            /** Top3 */
+            top3: number;
+        };
         /** BenchConfigSummary */
         BenchConfigSummary: {
             /** Cost */
@@ -1965,6 +2065,258 @@ export interface components {
             status: string;
         };
         /**
+         * BenchContextualOut
+         * @description `context_sources` counts documents by how their context was made (`deterministic` is the
+         *     title and heading path, no language model).
+         */
+        BenchContextualOut: {
+            /** Arms */
+            arms: components["schemas"]["BenchAbArm"][];
+            /** Context Sources */
+            context_sources: {
+                [key: string]: number;
+            };
+            /** Embedder */
+            embedder: string;
+            /** Embedding Provider */
+            embedding_provider: string;
+            /** Generated At */
+            generated_at: string;
+            /** Git Sha */
+            git_sha: string | null;
+            golden_counts: components["schemas"]["BenchGoldenCounts"] | null;
+            /** In Sample */
+            in_sample: boolean | null;
+            /** Label Source */
+            label_source: string;
+            /** Llm Provider */
+            llm_provider: string | null;
+            /** Metric */
+            metric: string;
+            /** Min Missed Items */
+            min_missed_items: number;
+            /** Source */
+            source: string;
+        };
+        /** BenchGoldenCounts */
+        BenchGoldenCounts: {
+            /** Answerable */
+            answerable: number;
+            /** Curated */
+            curated: number;
+            /** Synthetic */
+            synthetic: number;
+            /** Total */
+            total: number;
+            /** Unanswerable */
+            unanswerable: number;
+        };
+        /** BenchGroupResult */
+        BenchGroupResult: {
+            /** Best Mrr */
+            best_mrr: number;
+            /** Cells */
+            cells: number;
+            /** Mrr */
+            mrr: number;
+            /** Rank */
+            rank: number;
+            /** Regret */
+            regret: number;
+            /** Tied With Recommended */
+            tied_with_recommended: number;
+        };
+        /**
+         * BenchGroupRow
+         * @description `recommended` is the exact recommendation, `nearest` the closest grid cell. A null result
+         *     was not measured.
+         */
+        BenchGroupRow: {
+            /** Answerable */
+            answerable: number;
+            default: components["schemas"]["BenchGroupResult"] | null;
+            /** Documents */
+            documents: number;
+            /** Group */
+            group: string;
+            nearest: components["schemas"]["BenchGroupResult"] | null;
+            /** Nearest Exact */
+            nearest_exact: boolean;
+            /** Nearest Label */
+            nearest_label: string;
+            recommended: components["schemas"]["BenchGroupResult"] | null;
+            /** Recommended Label */
+            recommended_label: string | null;
+        };
+        /**
+         * BenchHoldoutArm
+         * @description `r4` is the recommender under the rules tested, `r3` under the previous rules.
+         */
+        BenchHoldoutArm: {
+            /** Groups */
+            groups: number;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "r4" | "r3" | "default" | "random";
+            /** Mean Mrr */
+            mean_mrr: number;
+            /** Mean Regret */
+            mean_regret: number;
+            /** Top1 */
+            top1: number;
+            /** Top3 */
+            top3: number;
+        };
+        /** BenchHoldoutComparisonOut */
+        BenchHoldoutComparisonOut: {
+            /** Arms */
+            arms: components["schemas"]["BenchHoldoutArm"][];
+            /** Differences */
+            differences: components["schemas"]["BenchHoldoutDifference"][];
+            /** Embedding Model */
+            embedding_model: string;
+            /** Excluded */
+            excluded: number;
+            /** Group Count */
+            group_count: number;
+            /** Groups */
+            groups: components["schemas"]["BenchHoldoutGroup"][];
+            /** Groups Recommending Default */
+            groups_recommending_default: number;
+            /** Headline Cells */
+            headline_cells: number;
+            /** Metric */
+            metric: string;
+            /** Previous Rules Revision */
+            previous_rules_revision: number;
+            /** Rules Commit */
+            rules_commit: string;
+            /** Rules Revision */
+            rules_revision: number;
+            /** Source */
+            source: string;
+        };
+        /**
+         * BenchHoldoutDifference
+         * @description The rules tested minus `against`, in mean MRR@10 per group.
+         */
+        BenchHoldoutDifference: {
+            /**
+             * Against
+             * @enum {string}
+             */
+            against: "random" | "default" | "r3";
+            /** Groups */
+            groups: number;
+            /** Interval Groups */
+            interval_groups: number[] | null;
+            /** Interval Questions */
+            interval_questions: number[] | null;
+            /** Lost */
+            lost: number;
+            /** Mean */
+            mean: number;
+            /** Tied */
+            tied: number;
+            /** Too Few Groups */
+            too_few_groups: boolean;
+            /** Verdict */
+            verdict: string;
+            /** Won */
+            won: number;
+        };
+        /** BenchHoldoutGroup */
+        BenchHoldoutGroup: {
+            /** Best */
+            best: number | null;
+            /** Default */
+            default: number | null;
+            /** Documents */
+            documents: number;
+            /** Group */
+            group: string;
+            /** Previous */
+            previous: string | null;
+            /** Questions */
+            questions: number;
+            /** R3 */
+            r3: number | null;
+            /** R4 */
+            r4: number | null;
+            /** R4 Is Default */
+            r4_is_default: boolean;
+            /** Random */
+            random: number | null;
+            /** Recommended */
+            recommended: string | null;
+        };
+        /** BenchParityOut */
+        BenchParityOut: {
+            /** Alpha */
+            alpha: number;
+            /** Chunks */
+            chunks: number;
+            /** Embedder */
+            embedder: string;
+            /** Embedding Provider */
+            embedding_provider: string;
+            /** Generated At */
+            generated_at: string;
+            /** Git Sha */
+            git_sha: string | null;
+            golden_counts: components["schemas"]["BenchGoldenCounts"] | null;
+            /** In Sample */
+            in_sample: boolean | null;
+            /** Label Source */
+            label_source: string;
+            /** Llm Provider */
+            llm_provider: string | null;
+            /** Questions */
+            questions: number;
+            /** Rows */
+            rows: components["schemas"]["BenchParityRow"][];
+            /** Source */
+            source: string;
+            /** Top K */
+            top_k: number;
+        };
+        /** BenchParityRow */
+        BenchParityRow: {
+            /** Backend */
+            backend: string;
+            /** Hit At 10 */
+            hit_at_10: number;
+            /** Mrr At 10 */
+            mrr_at_10: number;
+            /** Recall At 10 */
+            recall_at_10: number;
+            /** Retriever */
+            retriever: string;
+        };
+        /**
+         * BenchReportOut
+         * @description The committed results. `holdout` and `holdout_comparison` are apart from the in-sample
+         *     `calibrations` and empty when none is committed. `unreadable` names directories and files that
+         *     could not be read.
+         */
+        BenchReportOut: {
+            /** Calibrations */
+            calibrations: components["schemas"]["BenchCalibrationOut"][];
+            /** Contextual */
+            contextual: components["schemas"]["BenchContextualOut"][];
+            /** Holdout */
+            holdout: components["schemas"]["BenchCalibrationOut"][];
+            holdout_comparison: components["schemas"]["BenchHoldoutComparisonOut"] | null;
+            /** Parity */
+            parity: components["schemas"]["BenchParityOut"][];
+            /** Sweeps */
+            sweeps: components["schemas"]["BenchSweepOut"][];
+            /** Unreadable */
+            unreadable: string[];
+        };
+        /**
          * BenchSummaryOut
          * @description The latest committed benchmark (`bench/results/default/results.json`) for the landing page.
          *     The labels are agent-curated and the providers are listed in `environment`.
@@ -1985,6 +2337,34 @@ export interface components {
             name: string;
             /** Pareto Front */
             pareto_front: string[];
+        };
+        /** BenchSweepOut */
+        BenchSweepOut: {
+            /** Cells */
+            cells: number;
+            /** Configs */
+            configs: components["schemas"]["BenchConfigSummary"][];
+            /** Embedder */
+            embedder: string;
+            /** Embedding Provider */
+            embedding_provider: string;
+            /** Failed Cells */
+            failed_cells: number;
+            /** Generated At */
+            generated_at: string;
+            /** Git Sha */
+            git_sha: string | null;
+            golden_counts: components["schemas"]["BenchGoldenCounts"] | null;
+            /** In Sample */
+            in_sample: boolean | null;
+            /** Label Source */
+            label_source: string;
+            /** Llm Provider */
+            llm_provider: string | null;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
         };
         /**
          * BenchmarkCreate
@@ -6904,6 +7284,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bench_report_api_v1_bench_report_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchReportOut"];
                 };
             };
         };
