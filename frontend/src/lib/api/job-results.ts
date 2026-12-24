@@ -2,7 +2,7 @@
  * `JobOut.result` is untyped in the contract. These check the parts the UI reads, so a result of
  * another shape is told apart from a real one instead of breaking the page.
  */
-import type { ProjectAnalysis } from "@/lib/api/types";
+import type { CorpusAnalysis, ProjectAnalysis } from "@/lib/api/types";
 
 export type ChunkRunFileStatus =
   "done" | "skipped" | "extraction_failed" | "chunking_failed";
@@ -49,13 +49,23 @@ export function isChunkRunResult(value: unknown): value is ChunkRunResult {
   );
 }
 
-/** The result of a completed `project.analyze` job: the answer of the inline analysis. */
-export function isAnalysisResult(value: unknown): value is ProjectAnalysis {
+/**
+ * The result of a completed `project.analyze` job that analysed something: the answer of the
+ * inline analysis, where the recommendation is `pipeline_recommendation`. The project's stored
+ * analysis, which calls it `recommendation`, is accepted too.
+ */
+export function isAnalysisResult(
+  value: unknown,
+): value is CorpusAnalysis | ProjectAnalysis {
+  if (
+    !isObject(value) ||
+    (value.status !== "ok" && value.status !== "partial") ||
+    typeof value.analyzed_at !== "string"
+  ) {
+    return false;
+  }
   return (
-    isObject(value) &&
-    (value.status === "ok" || value.status === "partial") &&
-    typeof value.analyzed_at === "string" &&
-    isObject(value.recommendation) &&
-    isObject(value.recommended_config)
+    (isObject(value.pipeline_recommendation) && Array.isArray(value.files)) ||
+    (isObject(value.recommendation) && isObject(value.recommended_config))
   );
 }

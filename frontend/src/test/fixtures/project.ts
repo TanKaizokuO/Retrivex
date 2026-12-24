@@ -47,8 +47,72 @@ export const vocabulary = {
       technique("retrivex-hash-768", "embedding"),
       technique("voyage-3-large", "embedding", { available: false }),
     ],
+    retrieval: [
+      technique("semantic", "retrieval", { label: "Semantic" }),
+      technique("keyword", "retrieval", { label: "Keyword" }),
+      technique("hybrid", "retrieval", { label: "Hybrid" }),
+      technique("mmr", "retrieval", { label: "MMR" }),
+      technique("hyde", "retrieval", { label: "HyDE", needs_llm: true }),
+      technique("multi_query", "retrieval", {
+        label: "Multi query",
+        needs_llm: true,
+      }),
+      technique("query_expansion", "retrieval", {
+        label: "Query expansion",
+        needs_llm: true,
+      }),
+      technique("self_query", "retrieval", {
+        label: "Self query",
+        available: false,
+        status: "deferred",
+        reason: "Not built yet",
+      }),
+      technique("graph_rag", "retrieval", {
+        label: "Graph RAG",
+        origin: "recommender",
+      }),
+    ],
   },
+  enums: {
+    priorities: ["accuracy", "speed", "cost"],
+    budgets: ["free", "low", "moderate", "high", "unlimited"],
+  },
+  llm: { configured: false, default_model: null, models: [] },
 } as unknown as Vocabulary;
+
+const rerankMethod = (name: string, over: Record<string, unknown> = {}) => ({
+  name,
+  label: name,
+  description: "",
+  aliases: [],
+  status: "available",
+  available: true,
+  reason: null,
+  implementation: name,
+  score_kind: "relevance",
+  default_model: null,
+  needs: null,
+  models: [],
+  parameters: {},
+  ...over,
+});
+
+export const rerankMethods = {
+  default_method: "bm25",
+  methods: [
+    rerankMethod("bm25", { label: "BM25" }),
+    rerankMethod("lost_in_middle", {
+      label: "Lost in the middle",
+      score_kind: "none",
+    }),
+    rerankMethod("cohere", {
+      label: "Cohere",
+      available: false,
+      status: "deferred",
+      reason: "Needs an API key",
+    }),
+  ],
+};
 
 export function detail(over: Partial<ProjectDetail> = {}): ProjectDetail {
   return {
@@ -180,6 +244,7 @@ export function projectServer() {
         server.bodies.push(await request.json().catch(() => null));
       }
       if (path === "/vocabulary") return json(vocabulary);
+      if (path === "/rerank/methods") return json(rerankMethods);
       if (path === "/jobs") {
         const status = url.searchParams.get("status");
         const items = server.jobs.filter((item) => item.status === status);
