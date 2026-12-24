@@ -370,6 +370,13 @@ def _check_structure(graph: PipelineGraph, report: ValidationReport) -> None:
             )
 
 
+def structure_errors(graph: PipelineGraph) -> list[Issue]:
+    """The structural errors of `graph` alone: no settings, no database."""
+    report = ValidationReport()
+    _check_structure(graph, report)
+    return report.errors
+
+
 # --- node checks -------------------------------------------------------------------------------
 
 
