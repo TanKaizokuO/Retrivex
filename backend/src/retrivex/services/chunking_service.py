@@ -17,6 +17,8 @@ import hashlib
 import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import anyio
@@ -40,7 +42,6 @@ from retrivex.chunking.bridges import build_context
 from retrivex.config import Settings
 from retrivex.db.models.chunk import Chunk
 from retrivex.db.models.document import Document
-from retrivex.db.models.job import Job
 from retrivex.db.models.project import Project
 from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
@@ -50,7 +51,7 @@ from retrivex.providers.allowlist import check_embedding_model
 from retrivex.providers.embeddings import catalogue
 from retrivex.providers.embeddings.base import Embedder, get_embedder
 from retrivex.providers.llm.base import LLM, get_llm
-from retrivex.services import embedding_service, project_stats
+from retrivex.services import embedding_service, index_guard, project_stats
 
 logger = logging.getLogger(__name__)
 
@@ -212,8 +213,8 @@ async def enqueue_chunk_run(
     an active job.
 
     400 for a project without documents or an unknown/unavailable method, 409 while a chunk job
-    for the project is already queued or running, `ProviderUnavailable` (503) for an embedding
-    model that cannot be used. Commits.
+    or a pipeline run for the project is already queued or running (`index_guard`),
+    `ProviderUnavailable` (503) for an embedding model that cannot be used. Commits.
     """
     await session.refresh(project, with_for_update={"key_share": True})
     count = (
@@ -230,21 +231,7 @@ async def enqueue_chunk_run(
     model_id = resolve_embedding_model(project, embedding_model, settings)
     check_embedding_model(settings, model_id)
     get_embedder(model_id, settings)  # unknown / unavailable model -> typed error before queueing
-    active = (
-        await session.execute(
-            select(Job.id).where(
-                Job.kind == JOB_KIND,
-                Job.status.in_(("queued", "running")),
-                Job.payload["project_id"].astext == str(project.id),
-            )
-        )
-    ).first()
-    if active is not None:
-        raise AppError(
-            ErrorCode.ALREADY_EXISTS,
-            "A chunking run for this project is already queued or running",
-            details={"resource": "job", "id": str(active[0])},
-        )
+    await index_guard.require_idle_index(session, project.id)
     project.corpus_config = {
         **project.corpus_config,
         "chunking": resolved.model_dump(mode="json"),
@@ -336,45 +323,53 @@ async def _replace_chunks(ctx: JobContext, document: Document, rows: list[dict[s
     return True
 
 
-@register(JOB_KIND)
-async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
-    """Payload `{project_id, config, embedding_model, force}`.
+@dataclass
+class EnsureReport:
+    """`files` has one entry per document: `{document_id, filename, chunks, status[, error,
+    context_failures]}`; `contextual` adds up the contextual statistics (None when unused)."""
 
-    Result: `{project_id, config, embedding_model, provider, total_chunks, embedded_chunks,
-    is_complete, truncated_chunks, status, files, embedding, contextual?}` where each file is
-    `{document_id, filename, chunks, status[, error, context_failures]}`. `status` is `partial`
-    when an embedding batch or a chunk context failed. `truncated_chunks` is how many of the
-    project's chunks are longer than the embedding model reads, so their vector covers only the
-    start (local models; 0 for the others, null when it could not be counted).
+    files: list[dict[str, Any]]
+    contextual: dict[str, Any] | None
+
+    @property
+    def context_failures(self) -> int:
+        return sum(f.get("context_failures", 0) for f in self.files)
+
+
+async def ensure_chunks(
+    ctx: JobContext,
+    project_id: uuid.UUID,
+    config: ChunkConfig,
+    embedder: Embedder,
+    llm: LLM | None,
+    *,
+    document_ids: Sequence[uuid.UUID] | None = None,
+    force: bool = False,
+    on_progress: Callable[[int, int], Awaitable[None]] | None = None,
+) -> EnsureReport:
+    """Give each document of the project (or each of `document_ids`) the chunks of `config`.
+
+    A document whose chunks already carry the same `config_hash` is left alone unless `force`.
+    `embedder` and `llm` are used by the strategies that need a model; nothing is embedded for
+    storage here. `on_progress(position, total)` is called before each document. Raises
+    `JobCancelledError` once the job is cancelled or its lease lost.
     """
-    project_id = uuid.UUID(str(ctx.payload["project_id"]))
-    config = stored_config(ctx.payload["config"])
-    force = bool(ctx.payload.get("force", False))
-    embedder = get_embedder(str(ctx.payload["embedding_model"]), ctx.settings)
-    spec = get_spec(config.method)
-    llm = get_llm(ctx.settings) if spec.needs_llm else None
     model_key = context_key(config, embedder, llm)
-
+    query = select(Document.id, Document.original_filename).where(Document.project_id == project_id)
+    if document_ids is not None:
+        query = query.where(Document.id.in_(document_ids))
     async with ctx.sessionmaker() as session:
         docs = (
-            await session.execute(
-                select(Document.id, Document.original_filename)
-                .where(Document.project_id == project_id)
-                .order_by(Document.original_filename, Document.id)
-            )
+            await session.execute(query.order_by(Document.original_filename, Document.id))
         ).all()
     files: list[dict[str, Any]] = []
     contextual: dict[str, Any] | None = None
     cache: dict[ContextCacheKey, ContextOutcome] = {}
-    context_failures = 0
-    total_docs = max(len(docs), 1)
 
     for position, (document_id, filename) in enumerate(docs):
         await ctx.raise_if_cancelled()
-        await ctx.set_progress(
-            int(EMBED_PROGRESS_START * position / total_docs),
-            f"Chunking {position + 1}/{len(docs)}",
-        )
+        if on_progress is not None:
+            await on_progress(position, len(docs))
         async with ctx.sessionmaker() as session:
             document = await session.get(Document, document_id)
             if document is None:
@@ -423,13 +418,42 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
             continue
         entry.update(chunks=len(chunks), status=STATUS_DONE)
         if failures:
-            context_failures += failures
             entry["context_failures"] = failures
         files.append(entry)
 
     async with ctx.sessionmaker() as session:
         await project_stats.recompute(session, project_id)
         await session.commit()
+    return EnsureReport(files=files, contextual=contextual)
+
+
+@register(JOB_KIND)
+async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
+    """Payload `{project_id, config, embedding_model, force}`.
+
+    Result: `{project_id, config, embedding_model, provider, total_chunks, embedded_chunks,
+    is_complete, truncated_chunks, status, files, embedding, contextual?}` where each file is
+    `{document_id, filename, chunks, status[, error, context_failures]}`. `status` is `partial`
+    when an embedding batch or a chunk context failed. `truncated_chunks` is how many of the
+    project's chunks are longer than the embedding model reads, so their vector covers only the
+    start (local models; 0 for the others, null when it could not be counted).
+    """
+    project_id = uuid.UUID(str(ctx.payload["project_id"]))
+    config = stored_config(ctx.payload["config"])
+    force = bool(ctx.payload.get("force", False))
+    embedder = get_embedder(str(ctx.payload["embedding_model"]), ctx.settings)
+    spec = get_spec(config.method)
+    llm = get_llm(ctx.settings) if spec.needs_llm else None
+
+    async def chunking_progress(position: int, total: int) -> None:
+        await ctx.set_progress(
+            int(EMBED_PROGRESS_START * position / max(total, 1)),
+            f"Chunking {position + 1}/{total}",
+        )
+
+    chunked = await ensure_chunks(
+        ctx, project_id, config, embedder, llm, force=force, on_progress=chunking_progress
+    )
     await ctx.raise_if_cancelled()
 
     async def progress(done: int, total: int) -> None:
@@ -449,7 +473,7 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
         total_chunks = await embedding_service.count_chunks(session, project_id)
         embedded = await embedding_service.count_embedded(session, project_id, embedder.model_id)
     truncated = await embedding_service.count_truncated(ctx.sessionmaker, project_id, embedder)
-    status = "completed" if report.failed == 0 and context_failures == 0 else "partial"
+    status = "completed" if report.failed == 0 and chunked.context_failures == 0 else "partial"
     result: dict[str, Any] = {
         "project_id": str(project_id),
         "status": status,
@@ -460,11 +484,11 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
         "embedded_chunks": embedded,
         "is_complete": total_chunks > 0 and embedded == total_chunks,
         "truncated_chunks": truncated,
-        "files": files,
+        "files": chunked.files,
         "embedding": report.as_dict(),
     }
-    if contextual is not None:
-        result["contextual"] = contextual
+    if chunked.contextual is not None:
+        result["contextual"] = chunked.contextual
         if llm is not None:
             result["context_provider"] = llm.provider
     logger.info(

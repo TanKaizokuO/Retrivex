@@ -81,8 +81,10 @@ async def generate_answer(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     context_chunks: int = DEFAULT_CONTEXT_CHUNKS,
     max_chars: int = ANSWER_PASSAGE_MAX_CHARS,
+    instructions: str | None = None,
 ) -> AnswerResult:
     """Answer `query` from the first `context_chunks` of `chunks`, each cut to `max_chars`.
+    `instructions` are added to the system prompt after its rules.
 
     `ProviderUnavailable` (no model configured) propagates; any other provider error is a
     `failed` result.
@@ -97,7 +99,9 @@ async def generate_answer(
             context_count=0,
             error="no context: retrieval returned no chunks",
         )
-    messages = build_answer_messages(query, [c.text for c in used], max_chars=max_chars)
+    messages = build_answer_messages(
+        query, [c.text for c in used], max_chars=max_chars, instructions=instructions
+    )
     try:
         result: LLMResult = await llm.complete(
             messages,

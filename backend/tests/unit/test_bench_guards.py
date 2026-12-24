@@ -23,6 +23,7 @@ from retrivex.bench.golden import (
     count_quote,
     load_corpus,
     load_golden,
+    parse_jsonl,
     resolve_items,
 )
 from retrivex.providers.errors import ProviderError
@@ -556,3 +557,11 @@ def test_labels_of_another_corpus_are_not_called_agent_curated(tmp_path: Path) -
     assert other["label_source"] == "not recorded (another corpus)"
     sample = cli._identity([], ROOT / cli.DEFAULT_CORPUS, ROOT / cli.DEFAULT_GOLDEN)
     assert "label_source" not in sample  # the sample results keep what they say
+
+
+def test_a_golden_line_full_of_unknown_keys_gives_a_short_message() -> None:
+    line = json.dumps({f"{i}" + "k" * 1000: 1 for i in range(500)})
+    with pytest.raises(GoldenError) as raised:
+        parse_jsonl(line)
+    assert str(raised.value).startswith("line 1: invalid item (")
+    assert len(str(raised.value)) < 3_000 and "more)" in str(raised.value)

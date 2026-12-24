@@ -256,3 +256,40 @@ async def test_rerank_is_rate_limited(database_url: str, tmp_path: Path) -> None
         codes = [(await rerank(client, h)).status_code for _ in range(3)]
         assert codes == [200, 200, 429]
     await app.state.engine.dispose()
+
+
+_BS = "\\"  # the JSON escape of a lone surrogate, as a client would send it
+_LONE = f"{_BS}ud800"
+_DEEP = "[" * 3000 + "]" * 3000
+
+
+@pytest.mark.parametrize(
+    ("document", "method"),
+    [
+        (f'{{"text": "a", "metadata": {{"k": "{_LONE}"}}}}', "bm25"),
+        (f'{{"text": "a", "metadata": {{"k": [{{"{_LONE}": 1}}]}}}}', "bm25"),
+        (f'{{"text": "a {_LONE}"}}', "bm25"),
+        (f'{{"text": "a {_LONE}"}}', "llm_listwise"),
+        (f'{{"text": "a", "metadata": {{"k": {_DEEP}}}}}', "bm25"),
+    ],
+    ids=["metadata-value", "metadata-key", "text", "text-to-a-model", "nested-too-deeply"],
+)
+async def test_a_document_that_cannot_be_sent_back_is_422(
+    client: httpx.AsyncClient, headers: dict[str, str], document: str, method: str
+) -> None:
+    body = f'{{"query": "a", "method": "{method}", "documents": [{{"text": "b"}}, {document}]}}'
+    resp = await client.post(
+        URL, content=body.encode(), headers={**headers, "content-type": "application/json"}
+    )
+    assert resp.status_code == 422, resp.text
+    (error,) = resp.json()["error"]["details"]["errors"]
+    assert error["loc"] == ["body", "documents", 1]
+
+
+async def test_ordinary_nested_metadata_is_sent_back(
+    client: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    metadata = {"tags": ["naïve", "😀"], "a": {"b": {"c": [1, None, True]}}}
+    resp = await rerank(client, headers, documents=[{"text": "pasta", "metadata": metadata}])
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["results"][0]["metadata"] == metadata

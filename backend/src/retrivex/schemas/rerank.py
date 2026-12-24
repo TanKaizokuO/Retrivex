@@ -1,11 +1,32 @@
 """Rerank request and response schemas (F-RRK-01)."""
 
-from typing import Any, Literal
+import re
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MAX_DOCUMENTS = 500
 MAX_QUERY_CHARS = 2000
+MAX_METADATA_DEPTH = 100
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _check_returnable(value: Any) -> None:
+    """Refuse what a reply cannot carry back: a lone surrogate has no UTF-8 form, and the JSON
+    encoder gives up on very deep nesting. Not recursive, as the input may be that deep."""
+    stack: list[tuple[int, Any]] = [(0, value)]
+    while stack:
+        depth, item = stack.pop()
+        if depth > MAX_METADATA_DEPTH:
+            raise ValueError("nested too deeply")
+        if isinstance(item, str):
+            if _LONE_SURROGATE.search(item):
+                raise ValueError("lone surrogates are not valid text")
+        elif isinstance(item, dict):
+            stack.extend((depth, key) for key in item)
+            stack.extend((depth + 1, child) for child in item.values())
+        elif isinstance(item, list):
+            stack.extend((depth + 1, child) for child in item)
 
 
 class RerankDocument(BaseModel):
@@ -17,6 +38,12 @@ class RerankDocument(BaseModel):
     id: str | None = Field(default=None, max_length=200)
     text: str | None = None
     metadata: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _returnable(self) -> Self:
+        _check_returnable(self.text)
+        _check_returnable(self.metadata)
+        return self
 
 
 class RerankRequest(BaseModel):

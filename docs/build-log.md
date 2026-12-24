@@ -1061,6 +1061,31 @@ Follow-ups, not changed here:
 - A failed call of the answer generator, the judge or an LLM reranker still adds 0 to the trace.
 - `Volume` has no document count, so contextual cost is over-estimated for many short documents.
 - The estimate API has no chunking method or reranker method fields.
+
+## P25a — Pipeline execution engine and shared services — DONE
+
+Features: F-PIP-01, F-PIP-10 (engine), F-CHK-16 (shared chunking). Nothing runs a pipeline yet: executors, the job and the run endpoints are P25b; resume, single step and `/pipeline/execute` are P25c.
+
+- `pipeline/runner.py`: `run_graph` starts a node when its own parent ends, keeps siblings going past a failure (descendants `skipped` with `blocked_by`), holds embedder, retriever, reranker and generator nodes to 5 at once, and saves all states after every change. A state change and its save are one step under one lock, so a saved `completed` node always has its checkpoint saved with it.
+- `chunking_service.ensure_chunks(ctx, project_id, config, embedder, llm, *, document_ids=None, force=False, on_progress=None)`: extracted from `run_project_chunking`, which calls it. The `project.chunk` result and progress messages are unchanged and `test_chunk_run.py` is unmodified.
+- `embedding_service`: `embed_missing`, `count_embedded`, `count_chunks` take `document_ids`.
+- `services/index_guard.require_idle_index`: one chunk or pipeline job per project.
+- `generate_answer(..., instructions=)` and the documented `answer.owner_template`.
+
+Acceptance: `make check` green (1864 backend unit tests, 2 deselected; 2 frontend tests). 274 integration tests passed in the files touching chunking, embedding, jobs, query, generation and evaluation; the whole `make test-int` suite was left to the orchestrator (shared machine).
+
+Deviations/decisions:
+- The guard locks the project row `FOR NO KEY UPDATE`, as `refuse_second_job` and the old chunk check did, not `FOR UPDATE`, which would block rows that reference the project.
+- The 409 for a chunk run keeps its message; its `details` gain `reason: "index_busy"`.
+- An `AppError` without a `details.reason` is recorded with its lower-cased error code and its own message, not as `internal_error`: the message is already written for users. Database errors are `database_error`.
+- A failed node has `cost_usd` None (unknown): it may have paid for a call before failing. A node that never ran has 0.
+- `run_graph(done=)` takes the earlier states (`{node_id: NodeState}`), not just ids, so that reused nodes keep their output.
+- Added `tests/integration/test_pipeline_services.py` (not in the plan): the document filters and the guard have no caller until P25b.
+
+Follow-ups:
+- P25b: `project_jobs.cancel_project_jobs` cancels any job whose payload has the project id, so deleting a project cancels its pipeline run (the plan expects the next node to fail with `project_missing`).
+||||||| d88907a
+
 ||||||| cf221ce
 
 ## R6b — Fix round: evaluation and judges (review A4) — DONE
@@ -1119,3 +1144,23 @@ Deviations/decisions:
 
 Follow-ups:
 - A queued analysis job's `result` is the raw dict: the same files as the inline answer, plus the corpus `profile_metrics`. `JobOut.result` is untyped, so the UI has to cast it.
+||||||| 732691a
+
+||||||| cf221ce
+
+## R6c — retrieval, benchmark and error items — DONE
+
+Features: F-RET-01, F-RET-02, F-CHK-13, F-EVL-10, F-PRJ-11, X-BEN-01. No migration, no API schema change, no new dependency.
+
+- **Vector search uses the HNSW indexes again.** The inner query orders by the distance alone (the tie-break moved outside), with the query vector as an InitPlan: under a generic plan the cast was evaluated per row (1138 ms against 30 ms on 12,000 rows). Used by `PgSearchBackend.vector_search` and similar search.
+- **What is guaranteed.** Up to 10,000 candidate chunks (and for unindexed dimensions) the ranking is exact, ties ordered by (document_id, chunk_index, id), also at the cut-off. Above that HNSW is approximate: a true top-k chunk can be missed; results repeat for an unchanged index. The index is asked for k+10 rows; if it returns fewer, or the cut falls inside a tie, the exact scan answers. A large tie group the index only partly returns may not be detected. "Shorter is the start of a longer one" holds where promised (same candidate pool), not across different `k` of `vector_search` above the threshold.
+- `hnsw.iterative_scan = relaxed_order` for the index search: filtered recall with `strict_order` was poor (0.80-0.84 at k=200 for a small share of the index, 0.95-0.99 relaxed). `ef_search` is 200.
+- `/chunks/similar` reports the search that ran (`hnsw` or `exact`). One existing assertion changed on purpose: the small project in `test_chunk_run.py` now expects `exact`. D16 has one added sentence.
+- **Parity figures do not move:** the parity command with hash and bge embeddings gives tables identical to `bench/results/parity{,_bge}`.
+- **`file_type` in benchmarks.** Corpus benchmarks now pass it; dataset benchmarks already did. `samples/corpus`: 351 document-configuration pairs, no difference with and without it, so those results stand.
+- **`/rerank`** answers 422 for text or metadata that cannot be sent back (lone surrogate, or metadata nested over 100 deep) instead of 500.
+- **Label source:** a user's dataset is `user-supplied`, `machine-generated ... (synthetic)` or both, from its items' `source`. The committed report renders byte for byte as before.
+- **422 lists** hold 20 errors plus `details.omitted`; quoted keys are cut at 100 characters and messages at 500. Rerank parameter errors and golden-line errors are bounded too.
+
+Follow-ups:
+- `samples/holdout/corpus` chunks differ with and without `file_type` (54 of 780 pairs, `contextual` and `heading_based` on `.py` files, where `#` comments were read as headings). The committed `bench/results/heldout_*` were measured without it, so a re-run at this code would chunk those cells differently. They stay as the record of what ran; the held-out test was not run.
