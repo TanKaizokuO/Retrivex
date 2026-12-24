@@ -2,7 +2,7 @@ import { Provenance } from "@/components/bench/provenance";
 import { Badge } from "@/components/ui/badge";
 import { Table, Td, Th } from "@/components/ui/table";
 import type { BenchContextual, BenchParity } from "@/lib/api/types";
-import { fixed3 } from "@/lib/bench";
+import { displayLabel, fixed3 } from "@/lib/bench";
 import { formatPercent } from "@/lib/format";
 
 function context(sources: Record<string, number>): string {
@@ -54,7 +54,7 @@ export function ContextualTable({ result }: { result: BenchContextual }) {
             <tr key={`${arm.retriever}/${arm.reranker}`}>
               <Td className="min-w-48">
                 <span className="font-mono text-xs">
-                  {arm.retriever} · {arm.reranker}
+                  {arm.retriever} · {displayLabel(arm.reranker)}
                 </span>{" "}
                 {arm.too_few_misses && (
                   <Badge tone="warn">too few misses to tell</Badge>

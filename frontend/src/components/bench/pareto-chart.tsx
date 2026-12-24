@@ -11,15 +11,23 @@ import {
   YAxis,
 } from "recharts";
 
-import { isStub } from "@/components/bench/results-table";
+import { Badge } from "@/components/ui/badge";
 import type { BenchCell } from "@/lib/api/types";
-import { costPerQuery, fixed3, metric, MRR, paretoFront } from "@/lib/bench";
+import {
+  costPerQuery,
+  displayLabel,
+  fixed3,
+  metric,
+  MRR,
+  paretoFront,
+} from "@/lib/bench";
 import { formatUsd } from "@/lib/format";
 
 interface Point {
   cost: number;
   mrr: number;
   label: string;
+  stub: boolean;
 }
 
 function point(cell: BenchCell): Point[] {
@@ -27,12 +35,12 @@ function point(cell: BenchCell): Point[] {
   const mrr = metric(cell, MRR);
   return cost === null || mrr === null
     ? []
-    : [{ cost, mrr, label: cell.label }];
+    : [{ cost, mrr, label: cell.label, stub: cell.stub_llm }];
 }
 
 const AXIS = { fill: "var(--muted)", fontSize: 12 };
 
-function PointTip({
+export function PointTip({
   active,
   payload,
 }: {
@@ -43,7 +51,8 @@ function PointTip({
   if (!active || !at) return null;
   return (
     <div className="max-w-64 rounded-sm border border-border-strong bg-surface p-2 text-xs shadow-overlay">
-      <p className="font-mono break-words">{at.label}</p>
+      <p className="font-mono break-words">{displayLabel(at.label)}</p>
+      {at.stub && <Badge tone="warn">stub LLM</Badge>}
       <p>
         MRR@10 {fixed3(at.mrr)}, {formatUsd(at.cost)} per query
       </p>
@@ -52,13 +61,7 @@ function PointTip({
 }
 
 /** MRR@10 against cost per query, with the front computed on those two axes. */
-export function ParetoChart({
-  cells,
-  llmProvider,
-}: {
-  cells: BenchCell[];
-  llmProvider: string | null;
-}) {
+export function ParetoChart({ cells }: { cells: BenchCell[] }) {
   const front = paretoFront(cells);
   const onFront = new Set(front.map((cell) => cell.id));
   const points = cells.flatMap(point);
@@ -72,7 +75,11 @@ export function ParetoChart({
         className="rounded-md border border-border bg-surface p-2"
       >
         <ResponsiveContainer width="100%" height={300}>
-          <ScatterChart margin={{ top: 8, right: 16, bottom: 20, left: 0 }}>
+          {/* Hidden from screen readers, so nothing in it may take the focus. */}
+          <ScatterChart
+            accessibilityLayer={false}
+            margin={{ top: 8, right: 16, bottom: 20, left: 0 }}
+          >
             <CartesianGrid stroke="var(--border)" />
             <XAxis
               type="number"
@@ -139,8 +146,8 @@ export function ParetoChart({
         <ul aria-label="Configurations on the Pareto front" className="text-xs">
           {front.map((cell) => (
             <li key={cell.id} className="break-words">
-              <span className="font-mono">{cell.label}</span>
-              {isStub(cell.label, llmProvider) ? " (stub LLM)" : ""}: MRR@10{" "}
+              <span className="font-mono">{displayLabel(cell.label)}</span>
+              {cell.stub_llm ? " (stub LLM)" : ""}: MRR@10{" "}
               {fixed3(cell.metrics[MRR])}, {formatUsd(costPerQuery(cell))} per
               query
             </li>

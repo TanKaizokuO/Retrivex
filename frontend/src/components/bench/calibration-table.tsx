@@ -6,7 +6,7 @@ import type {
   BenchChoice,
   BenchGroupResult,
 } from "@/lib/api/types";
-import { fixed3 } from "@/lib/bench";
+import { displayLabel, fixed3 } from "@/lib/bench";
 
 export const CHOICES: Record<BenchChoice["key"], string> = {
   recommended: "Recommender, as recommended",
@@ -41,7 +41,7 @@ function Result({
       )}
       {config && (
         <span className="block font-mono text-xs break-words text-muted">
-          {config}
+          {displayLabel(config)}
         </span>
       )}
     </Td>
@@ -102,7 +102,7 @@ export function CalibrationBlock({
         Per group: {embedder}, rules revision {revision}, {sample}. MRR@10, with
         the regret and rank below it. The grid has {calibration.cells} cells
         {calibration.excluded_rerankers.length > 0
-          ? `; it leaves out ${calibration.excluded_rerankers.join(", ")}, scored by the stub LLM`
+          ? `; it leaves out ${calibration.excluded_rerankers.map(displayLabel).join(", ")}, scored by the stub LLM`
           : ""}
         . A recommendation outside the grid is ranked beside it, so it can be
         out of one more, and above the best grid score.
