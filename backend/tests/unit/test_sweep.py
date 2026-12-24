@@ -404,3 +404,24 @@ def test_a_cap_reached_while_indexing_stops_the_sweep(corpus: list[Any], golden:
     with pytest.raises(AppError) as caught:
         run(tiny_spec(), corpus, golden, cache=_CappedCache())
     assert caught.value.details["reason"] == "daily_model_call_cap"
+
+
+def test_a_cell_records_the_providers_that_scored_it(corpus: list[Any], golden: list[Any]) -> None:
+    """Review F4: the stub mark is decided by these, not by the label."""
+    spec = tiny_spec(
+        chunkers=[{"method": "recursive", "chunk_size": 800, "overlap": 80}],
+        retrievers=[{"name": "hybrid"}],
+        rerankers=[
+            "none",
+            "bm25",
+            "cascade",
+            {"name": "lost_in_middle", "parameters": {"pre_reranker": "llm_pointwise"}},
+        ],
+    )
+    sweep = run(spec, corpus, golden)
+    assert [c.status for c in sweep.configs] == ["ok"] * 4
+    scored = [c.scored_by for c in sweep.configs]
+    assert scored == [[], ["retrivex"], ["fake"], ["fake"]]
+    cascade = sweep.configs[2]
+    assert "llm_" not in cascade.label
+    assert document(sweep)["configs"][2]["scored_by"] == ["fake"]

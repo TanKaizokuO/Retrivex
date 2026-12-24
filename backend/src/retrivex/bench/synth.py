@@ -290,7 +290,8 @@ def _keep_pairs(
         found = None
         if MIN_EVIDENCE_CHARS <= len(quote) <= MAX_QUOTE_CHARS:
             found = in_passage.resolve(quote)
-        if not question or not pair.answer.strip() or found is None:
+        unstorable = "\x00" in question + pair.answer  # an item holds no NUL
+        if not question or not pair.answer.strip() or found is None or unstorable:
             result.rejected += 1
             continue
         if question.casefold() in seen:

@@ -205,6 +205,9 @@ class ConfigResult:
     cost: dict[str, float | None] = field(default_factory=dict)
     unanswerable: dict[str, float | int | str | None] = field(default_factory=dict)
     quality: dict[str, int] = field(default_factory=dict)
+    # The providers that took part in ranking: the reranker's, and the language model's when it
+    # was called (`fake` is the stub).
+    scored_by: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -609,6 +612,7 @@ async def _run_cell(
     latencies: list[float] = []
     degraded = failed = budget_short = 0
     first_error = ""
+    scored_by: set[str] = set()
     for item in items:
         started = time.perf_counter()
         rerank_kind: str | None = None
@@ -623,6 +627,8 @@ async def _run_cell(
                 **params,
             )
             retrieved = await strategy(index.backend, request)
+            if augmenter is not None:
+                scored_by.add(llm.provider)
             ranking = list(retrieved.chunks)
             degraded += retrieved.status == "degraded"
             if reranker is not None:
@@ -630,6 +636,9 @@ async def _run_cell(
                 ranking = list(reranked.items)
                 rerank_kind = reranked.score_kind
                 degraded += reranked.status != "ok"
+                scored_by.add(reranked.provider)
+                if reranked.usage.calls:  # a model call of any stage or wrapped reranker
+                    scored_by.add(llm.provider)
             ranking = ranking[: spec.depth]
         except (RetrievalError, RerankerError, ProviderError, EmbedFailure) as exc:
             failed += 1
@@ -651,6 +660,7 @@ async def _run_cell(
         per_item.append((item, metrics))
 
     answerable = [i for i in items if i.answerable]
+    result.scored_by = sorted(scored_by)
     result.quality = {
         "answerable_items": len(answerable),
         "unreachable_items": sum(1 for i in answerable if relevant_chunks[i.id] == 0),

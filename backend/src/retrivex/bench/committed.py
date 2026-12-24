@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from retrivex.bench import report
+from retrivex.rerank import registry as rerank_registry
+from retrivex.rerank.base import RerankerError
+from retrivex.retrieval import registry as retrieval_registry
+from retrivex.retrieval.base import RetrievalError
 from retrivex.schemas.bench_report import (
     BenchAbArm,
     BenchAbSide,
@@ -38,6 +42,46 @@ HOLDOUT_PREFIX = "heldout"
 _COUNT_KEYS = ("total", "answerable", "unanswerable", "curated", "synthetic")
 # What a document of another shape raises while it is read into the schemas.
 _MISFIT = (AttributeError, IndexError, KeyError, StopIteration, TypeError, ValueError)
+
+
+def _asks_llm(spec: Any) -> bool:
+    """Whether a reranker specification (`{name|method, parameters}`, or a nested one given as a
+    name) calls the language model, itself or through the rerankers inside it."""
+    if isinstance(spec, str):
+        spec = {"method": spec}
+    name = spec.get("method") or spec.get("name")
+    parameters = spec.get("parameters") or {}
+    if not name or name == "none":
+        return False
+    try:
+        info = rerank_registry.get_info(name)
+    except RerankerError:
+        return False
+    if info.name == "cascade":
+        stages = parameters.get("stages")  # without stages the default cascade ends on the LLM
+        return stages is None or any(_asks_llm(stage) for stage in stages)
+    inner = parameters.get("base") or parameters.get("pre_reranker")
+    return info.needs == "llm" or (inner is not None and _asks_llm(inner))
+
+
+def stub_llm(config: Mapping[str, Any], llm_provider: str | None) -> bool:
+    """Whether the stub language model took part in ranking a cell of a result document.
+
+    The providers recorded with the cell decide. A document written before they were recorded is
+    read from the cell's specification and the document's language model."""
+    scored_by = config.get("scored_by")
+    if scored_by is not None:
+        return "fake" in scored_by
+    if llm_provider != "fake":
+        return False
+    retriever = (config.get("retriever") or {}).get("name")
+    if retriever:
+        try:
+            if retrieval_registry.get_info(retriever).needs_llm:
+                return True
+        except RetrievalError:
+            pass
+    return _asks_llm(config.get("reranker") or {})
 
 
 def _refuse_constant(name: str) -> None:
@@ -102,6 +146,7 @@ def _sweep(source: str, document: Mapping[str, Any]) -> BenchSweepOut:
                 metrics=c.get("metrics") or {},
                 latency_ms=c.get("latency_ms") or {},
                 cost=c.get("cost") or {},
+                stub_llm=stub_llm(c, document["environment"].get("llm_provider")),
             )
             for c in configs
         ],

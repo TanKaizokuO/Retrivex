@@ -281,7 +281,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Datasets */
+        /**
+         * List Datasets
+         * @description `project_id` lists that project's datasets; with `include_unassigned` those without a
+         *     project follow them (both can be run against it).
+         */
         get: operations["list_datasets_api_v1_datasets_get"];
         put?: never;
         /** Create Dataset */
@@ -2184,6 +2188,8 @@ export interface components {
             };
             /** Status */
             status: string;
+            /** Stub Llm */
+            stub_llm: boolean;
         };
         /**
          * BenchContextualOut
@@ -7896,6 +7902,7 @@ export interface operations {
                 page?: number;
                 per_page?: number;
                 project_id?: string | null;
+                include_unassigned?: boolean;
             };
             header?: never;
             path?: never;

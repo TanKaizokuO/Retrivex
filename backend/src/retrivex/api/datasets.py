@@ -8,18 +8,21 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
-from sqlalchemy import func, select
+from pydantic_core import to_json
+from sqlalchemy import func, or_, select
 
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
 from retrivex.bench import synth
 from retrivex.bench.golden import GoldenError, parse_jsonl
 from retrivex.body_limit import DATASET_IMPORT_MAX_BYTES as MAX_IMPORT_BYTES
+from retrivex.body_limit import MB
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.project import Project
 from retrivex.errors import AppError, ErrorCode
 from retrivex.ratelimit import limit_model_calls
 from retrivex.schemas.common import MessageOut, Page
 from retrivex.schemas.datasets import (
+    MAX_ITEMS,
     DatasetCreate,
     DatasetDetail,
     DatasetOut,
@@ -32,6 +35,9 @@ from retrivex.schemas.jobs import JobAccepted
 from retrivex.services import call_estimates, dataset_service, sample_queries
 
 router = APIRouter(tags=["datasets"], dependencies=[Depends(current_user)])
+
+# Room for an edit to grow the items before the request no longer fits.
+EDIT_MARGIN_BYTES = 64 * 1024
 
 
 def _out(dataset: TestDataset) -> DatasetOut:
@@ -83,8 +89,19 @@ async def create_dataset(
     return _detail(dataset, unresolved)
 
 
+def _check_editable(rows: list[dict[str, object]], max_json_mb: int) -> None:
+    """An edit sends every item back as one JSON request, which has its own size limit."""
+    if len(to_json({"items": rows})) > max_json_mb * MB - EDIT_MARGIN_BYTES:
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            f"The items take more than {max_json_mb} MB when sent back for an edit, so the "
+            "dataset could never be edited; split the file",
+        )
+
+
 @router.post("/datasets/import", response_model=DatasetDetail, status_code=201)
 async def import_dataset(
+    request: Request,
     user: CurrentUser,
     session: DbSession,
     file: Annotated[UploadFile, File(description="JSONL: one golden item per line")],
@@ -96,6 +113,9 @@ async def import_dataset(
     line). A bad line is a 400 naming the line and the fields; evidence quotes not found in the
     project's documents are listed in `unresolved`."""
     await _check_project(session, user, project_id)
+    for field, value in (("name", name), ("description", description)):
+        if value is not None and "\x00" in value:
+            raise AppError(ErrorCode.BAD_REQUEST, f"{field} cannot hold a NUL character")
     data = await file.read(MAX_IMPORT_BYTES + 1)
     if len(data) > MAX_IMPORT_BYTES:
         raise AppError(ErrorCode.BAD_REQUEST, "The file is larger than 10 MB")
@@ -107,7 +127,13 @@ async def import_dataset(
         raise AppError(ErrorCode.BAD_REQUEST, str(exc)) from exc
     if not items:
         raise AppError(ErrorCode.BAD_REQUEST, "The file has no items")
+    if len(items) > MAX_ITEMS:
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            f"A dataset holds at most {MAX_ITEMS} items; the file has {len(items)}",
+        )
     rows, unresolved = await dataset_service.prepare_items(session, project_id, items)
+    _check_editable(rows, request.app.state.settings.max_json_body_mb)
     dataset = TestDataset(
         owner_id=user.id,
         project_id=project_id,
@@ -128,10 +154,19 @@ async def list_datasets(
     page: Annotated[int, Query(ge=1)] = 1,
     per_page: Annotated[int, Query(ge=1, le=100)] = 20,
     project_id: uuid.UUID | None = None,
+    include_unassigned: bool = False,
 ) -> Page[DatasetOut]:
+    """`project_id` lists that project's datasets; with `include_unassigned` those without a
+    project follow them (both can be run against it)."""
     conditions = [TestDataset.owner_id == user.id]
+    order = [TestDataset.updated_at.desc(), TestDataset.id]
     if project_id is not None:
-        conditions.append(TestDataset.project_id == project_id)
+        match = TestDataset.project_id == project_id
+        if include_unassigned:
+            await _check_project(session, user, project_id)
+            match = or_(match, TestDataset.project_id.is_(None))
+            order.insert(0, TestDataset.project_id.is_(None))  # the project's own first
+        conditions.append(match)
     total = (
         await session.execute(select(func.count()).select_from(TestDataset).where(*conditions))
     ).scalar_one()
@@ -139,7 +174,7 @@ async def list_datasets(
         await session.execute(
             select(TestDataset)
             .where(*conditions)
-            .order_by(TestDataset.updated_at.desc(), TestDataset.id)
+            .order_by(*order)
             .limit(per_page)
             .offset((page - 1) * per_page)
         )

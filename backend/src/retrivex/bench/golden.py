@@ -17,9 +17,16 @@ from array import array
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 from retrivex.clip import MAX_LISTED_ERRORS, clipped
 
@@ -38,12 +45,23 @@ class GoldenError(ValueError):
     """A golden file or item that cannot be used; the message names the item, never its text."""
 
 
+def _no_nul(value: str) -> str:
+    # PostgreSQL cannot store it, so it would fail only at the commit, without naming anything.
+    if "\x00" in value:
+        raise ValueError("a NUL character cannot be stored")
+    return value
+
+
+# Text that is stored. A lone surrogate is refused by the string type itself.
+Text = Annotated[str, AfterValidator(_no_nul)]
+
+
 class Span(BaseModel):
     """A half-open character range `[start, end)` in the extracted text of `doc`."""
 
     model_config = ConfigDict(frozen=True)
 
-    doc: str
+    doc: Text
     start: int = Field(ge=0)
     end: int = Field(gt=0)
 
@@ -68,14 +86,14 @@ class GoldenItem(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    id: str = Field(min_length=1, max_length=100)
-    group: str = Field(min_length=1, max_length=50)
-    question: str = Field(min_length=1)
-    answer: str = ""
-    evidence: list[str] = Field(default_factory=list)
-    doc: str | None = None
+    id: Text = Field(min_length=1, max_length=100)
+    group: Text = Field(min_length=1, max_length=50)
+    question: Text = Field(min_length=1)
+    answer: Text = ""
+    evidence: list[Text] = Field(default_factory=list)
+    doc: Text | None = None
     source: Source = "curated"
-    kind: str | None = None
+    kind: Text | None = None
     spans: list[Span] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -279,10 +297,13 @@ def is_relevant(
 
 def parse_jsonl(content: str, *, default_source: Source = "curated") -> list[GoldenItem]:
     """Parse JSONL text into items. Blank lines are skipped; a bad line raises `GoldenError` that
-    names the line number and the invalid fields only. Ids must be unique."""
+    names the line number and the invalid fields only. Ids must be unique.
+
+    Lines end at `\n` alone (a `\r` before it is white space to the parser): JSON allows U+2028,
+    U+2029 and U+0085 unescaped inside a string, and `dump_jsonl` writes them so."""
     items: list[GoldenItem] = []
     seen: set[str] = set()
-    for number, line in enumerate(content.splitlines(), start=1):
+    for number, line in enumerate(content.split("\n"), start=1):
         if not line.strip():
             continue
         try:

@@ -5,6 +5,7 @@ covers: X-BEN-01
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -174,3 +175,62 @@ def test_corpus_manifest_matches_the_files(texts: dict[str, str]) -> None:
     total = sum(len(t) for t in texts.values())
     assert 15_000 <= total <= 40_000
     assert all(len(t) > 500 for t in texts.values())
+
+
+# -- review F4 ---------------------------------------------------------------------------------
+
+ITEM = {
+    "id": "q1",
+    "group": "technical",
+    "question": "Which port does the server use?",
+    "answer": "7420",
+    "evidence": ["The server listens on port 7420 by default"],
+    "doc": "guide.md",
+    "kind": "lookup",
+}
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085"])
+def test_a_line_separator_inside_a_text_does_not_cut_the_line(separator: str) -> None:
+    item = GoldenItem.model_validate({**ITEM, "question": f"a{separator}b"})
+    dumped = dump_jsonl([item, item.model_copy(update={"id": "q2"})])
+    assert [i.question for i in parse_jsonl(dumped)] == [f"a{separator}b"] * 2
+
+
+def test_crlf_lines_still_parse() -> None:
+    lines = [json.dumps(ITEM), "", json.dumps({**ITEM, "id": "q2"}), ""]
+    items = parse_jsonl("\r\n".join(lines))
+    assert [(i.id, i.kind) for i in items] == [("q1", "lookup"), ("q2", "lookup")]
+
+
+def test_every_committed_golden_file_parses_to_the_same_items() -> None:
+    """The reference is the old line splitting, one line at a time."""
+    files = sorted((ROOT / "samples").rglob("*.jsonl"))
+    assert GOLDEN in files and len(files) >= 3
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        reference = [
+            GoldenItem.model_validate({"source": "curated", **json.loads(line)})
+            for line in text.splitlines()
+            if line.strip()
+        ]
+        assert reference and parse_jsonl(text) == reference, path.name
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("id", "q\x00"),
+        ("group", "g\x00"),
+        ("question", "a\x00b"),
+        ("answer", "\x00"),
+        ("evidence", ["The server listens on port\x00 7420 by default"]),
+        ("doc", "guide\x00.md"),
+        ("kind", "lookup\x00"),
+        ("spans", [{"doc": "guide\x00.md", "start": 0, "end": 4}]),
+    ],
+)
+def test_a_nul_character_is_refused_and_the_line_and_field_named(field: str, value: Any) -> None:
+    content = json.dumps(ITEM) + "\n" + json.dumps({**ITEM, "id": "q2", field: value})
+    with pytest.raises(GoldenError, match=rf"line 2: invalid item \({field}"):
+        parse_jsonl(content)
