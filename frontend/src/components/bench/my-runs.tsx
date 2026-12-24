@@ -18,10 +18,16 @@ import { Field, Select } from "@/components/ui/field";
 import { Table, Td, Th } from "@/components/ui/table";
 import { $api, toApiError } from "@/lib/api/client";
 import { readRunResults } from "@/lib/bench";
+import { projectsCut } from "@/lib/projects";
 
 const LIST = "/api/v1/projects/{project_id}/benchmarks";
 const DETAIL = "/api/v1/benchmarks/{benchmark_id}";
 const ANONYMOUS = { meta: { anonymous: true } };
+const REFRESH_MS = 3000;
+
+function isUnfinished(run: { status: string }): boolean {
+  return run.status === "pending" || run.status === "running";
+}
 
 function RunDetail({ id }: { id: string }) {
   const client = useQueryClient();
@@ -51,7 +57,7 @@ function RunDetail({ id }: { id: string }) {
   }
 
   const run = query.data;
-  const unfinished = run.status === "pending" || run.status === "running";
+  const unfinished = isUnfinished(run);
   const results = readRunResults(run.results);
   return (
     <section aria-label="Selected run" className="flex min-w-0 flex-col gap-4">
@@ -105,7 +111,13 @@ export function MyRuns() {
         query: { page, per_page: 20 },
       },
     },
-    { ...ANONYMOUS, enabled: projectId !== "" },
+    {
+      ...ANONYMOUS,
+      enabled: projectId !== "",
+      // Only the selected run reports its progress. Nothing is asked while the tab is hidden.
+      refetchInterval: (query) =>
+        query.state.data?.items.some(isUnfinished) ? REFRESH_MS : false,
+    },
   );
 
   const signedOut =
@@ -147,7 +159,11 @@ export function MyRuns() {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <Field label="Project" className="w-full max-w-80">
+        <Field
+          label="Project"
+          hint={projectsCut(projects.data)}
+          className="w-full max-w-80"
+        >
           <Select
             value={projectId}
             onChange={(event) => {
@@ -243,6 +259,7 @@ export function MyRuns() {
         open={dialog}
         onOpenChange={setDialog}
         projects={list}
+        projectsNote={projectsCut(projects.data)}
         initialProject={projectId}
         onStarted={(run) => {
           setDialog(false);
