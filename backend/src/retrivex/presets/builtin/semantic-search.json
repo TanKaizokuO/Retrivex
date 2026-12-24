@@ -1,0 +1,62 @@
+{
+  "builtin_key": "semantic-search",
+  "version": 1,
+  "name": "Semantic Search Engine",
+  "category": "search",
+  "description": "Finds the 20 passages closest to the query by vector similarity, with a short answer at temperature 0.",
+  "use_cases": [
+    "Document discovery",
+    "Finding related passages",
+    "Search over a knowledge base"
+  ],
+  "document_types": [
+    "pdf",
+    "docx",
+    "txt",
+    "markdown"
+  ],
+  "tags": [
+    "search",
+    "similarity"
+  ],
+  "configuration": {
+    "chunker": {
+      "primary": "recursive",
+      "chunk_size": 500,
+      "overlap": 50
+    },
+    "embedder": {
+      "model": null
+    },
+    "retriever": {
+      "primary": "semantic",
+      "top_k": 20
+    },
+    "reranker": null,
+    "generator": {
+      "model": null,
+      "temperature": 0.0,
+      "max_tokens": 256,
+      "context_chunks": 5,
+      "context_chars": 500
+    }
+  },
+  "recommended": {
+    "embedding_model": "text-embedding-3-small",
+    "reranker": null,
+    "llm_model": "gpt-4o-mini"
+  },
+  "limitations": [
+    "Not retrieval only: a pipeline needs a generator, so an answer is written too. The ranked passages are in the run's retriever output.",
+    "The offline default embedder (retrivex-hash-384) matches shared words, not meaning.",
+    "Hybrid search ranked higher than semantic-only search in the sample-corpus benchmark; this preset stays semantic-only, as its name says."
+  ],
+  "expected_metrics": {
+    "accuracy_min": 0.8,
+    "accuracy_max": 0.88,
+    "latency_ms": 300,
+    "cost_per_1000_queries_usd": 0.015,
+    "measured": false,
+    "source": "Product spec estimate for hosted models; not measured"
+  }
+}

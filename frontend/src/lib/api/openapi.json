@@ -4490,6 +4490,55 @@
         "title": "EvaluationResultOut",
         "type": "object"
       },
+      "ExpectedMetrics": {
+        "additionalProperties": false,
+        "description": "The product spec's estimate for hosted models. Never a measurement.",
+        "properties": {
+          "accuracy_max": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Accuracy Max",
+            "type": "number"
+          },
+          "accuracy_min": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Accuracy Min",
+            "type": "number"
+          },
+          "cost_per_1000_queries_usd": {
+            "minimum": 0.0,
+            "title": "Cost Per 1000 Queries Usd",
+            "type": "number"
+          },
+          "latency_ms": {
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "measured": {
+            "const": false,
+            "title": "Measured",
+            "type": "boolean"
+          },
+          "source": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accuracy_min",
+          "accuracy_max",
+          "latency_ms",
+          "cost_per_1000_queries_usd",
+          "measured",
+          "source"
+        ],
+        "title": "ExpectedMetrics",
+        "type": "object"
+      },
       "ExplainOut": {
         "properties": {
           "explanation": {
@@ -6518,6 +6567,37 @@
         "title": "Page[PipelineSummaryOut]",
         "type": "object"
       },
+      "Page_PresetSummaryOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PresetSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "per_page": {
+            "title": "Per Page",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "per_page"
+        ],
+        "title": "Page[PresetSummaryOut]",
+        "type": "object"
+      },
       "Page_ProjectOut_": {
         "properties": {
           "items": {
@@ -8013,6 +8093,482 @@
           }
         },
         "title": "Position",
+        "type": "object"
+      },
+      "PresetApplied": {
+        "description": "The draft is saved even when `validation.valid` is false.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "pipeline_id": {
+            "format": "uuid",
+            "title": "Pipeline Id",
+            "type": "string"
+          },
+          "pipeline_name": {
+            "title": "Pipeline Name",
+            "type": "string"
+          },
+          "validation": {
+            "$ref": "#/components/schemas/ValidationOut"
+          }
+        },
+        "required": [
+          "message",
+          "pipeline_id",
+          "pipeline_name",
+          "validation"
+        ],
+        "title": "PresetApplied",
+        "type": "object"
+      },
+      "PresetApply": {
+        "additionalProperties": false,
+        "description": "`config_override` replaces the preset's whole configuration (no merge). `use_recommended`\ncannot be sent with it: which one wins would be unclear.",
+        "properties": {
+          "config_override": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetConfiguration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pipeline_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipeline Name"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "use_recommended": {
+            "default": false,
+            "title": "Use Recommended",
+            "type": "boolean"
+          }
+        },
+        "title": "PresetApply",
+        "type": "object"
+      },
+      "PresetConfiguration": {
+        "additionalProperties": false,
+        "description": "The configs of the nodes a preset sets. The source is the whole project and the vector\nstore has no options. `reranker` null: the graph has no reranker node.\n\nThe four others are required: a configuration replaces another as a whole, so a part left out\nmust not be filled with defaults.",
+        "properties": {
+          "chunker": {
+            "$ref": "#/components/schemas/ChunkerConfig"
+          },
+          "embedder": {
+            "$ref": "#/components/schemas/EmbedderConfig"
+          },
+          "generator": {
+            "$ref": "#/components/schemas/GeneratorConfig"
+          },
+          "reranker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RerankerConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retriever": {
+            "$ref": "#/components/schemas/RetrieverConfig"
+          }
+        },
+        "required": [
+          "chunker",
+          "embedder",
+          "retriever",
+          "generator"
+        ],
+        "title": "PresetConfiguration",
+        "type": "object"
+      },
+      "PresetOut": {
+        "description": "`limitations`: what the preset's name or the product spec promises and this build does not\ndo. `edited`: an admin changed it, so seeding no longer updates it.",
+        "properties": {
+          "builtin_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin Key"
+          },
+          "category": {
+            "enum": [
+              "qa",
+              "search",
+              "analysis",
+              "chatbot"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/PresetConfiguration"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "document_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Document Types",
+            "type": "array"
+          },
+          "edited": {
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "expected_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpectedMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_public": {
+            "title": "Is Public",
+            "type": "boolean"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "recommended": {
+            "$ref": "#/components/schemas/RecommendedOut"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "use_cases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Use Cases",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "builtin_key",
+          "name",
+          "category",
+          "description",
+          "tags",
+          "use_cases",
+          "thumbnail_url",
+          "expected_metrics",
+          "document_types",
+          "configuration",
+          "recommended",
+          "limitations",
+          "is_public",
+          "edited"
+        ],
+        "title": "PresetOut",
+        "type": "object"
+      },
+      "PresetSeedOut": {
+        "properties": {
+          "failed_files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Files",
+            "type": "array"
+          },
+          "inserted": {
+            "title": "Inserted",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "message",
+          "inserted",
+          "updated",
+          "unchanged",
+          "failed_files"
+        ],
+        "title": "PresetSeedOut",
+        "type": "object"
+      },
+      "PresetSummaryOut": {
+        "description": "`builtin_key` is null for a preset that is not builtin. `expected_metrics` is an estimate\nfrom the product spec (`measured` is always false): never show it as a result.",
+        "properties": {
+          "builtin_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin Key"
+          },
+          "category": {
+            "enum": [
+              "qa",
+              "search",
+              "analysis",
+              "chatbot"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "expected_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpectedMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "use_cases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Use Cases",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "builtin_key",
+          "name",
+          "category",
+          "description",
+          "tags",
+          "use_cases",
+          "thumbnail_url",
+          "expected_metrics"
+        ],
+        "title": "PresetSummaryOut",
+        "type": "object"
+      },
+      "PresetUpdate": {
+        "additionalProperties": false,
+        "description": "An admin's edit of a builtin. Only what is sent changes; only `description` can be\ncleared with null. `configuration` replaces the whole configuration.",
+        "properties": {
+          "configuration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetConfiguration"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "document_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 30,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Types"
+          },
+          "is_public": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Public"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 30,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "use_cases": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 30,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Cases"
+          }
+        },
+        "title": "PresetUpdate",
         "type": "object"
       },
       "PreviewChunk": {
@@ -9832,6 +10388,108 @@
           "rule_id"
         ],
         "title": "RecommendedConfig",
+        "type": "object"
+      },
+      "RecommendedModelOut": {
+        "description": "`reason`: why it cannot be used on this server (null when it can).",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "model",
+          "available",
+          "reason"
+        ],
+        "title": "RecommendedModelOut",
+        "type": "object"
+      },
+      "RecommendedOut": {
+        "description": "The real-model choice. `use_recommended` applies the embedder and the reranker;\n`llm_model` is for display and is never applied.",
+        "properties": {
+          "embedding_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecommendedModelOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "llm_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecommendedModelOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reranker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecommendedRerankerOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "embedding_model",
+          "reranker",
+          "llm_model"
+        ],
+        "title": "RecommendedOut",
+        "type": "object"
+      },
+      "RecommendedRerankerOut": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "config": {
+            "$ref": "#/components/schemas/RerankerConfig"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "config",
+          "available",
+          "reason"
+        ],
+        "title": "RecommendedRerankerOut",
         "type": "object"
       },
       "RerankDocument": {
@@ -17212,6 +17870,253 @@
         "summary": "Get Version",
         "tags": [
           "pipelines"
+        ]
+      }
+    },
+    "/api/v1/presets": {
+      "get": {
+        "description": "By category, then name.",
+        "operationId": "list_presets_api_v1_presets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "qa",
+                    "search",
+                    "analysis",
+                    "chatbot"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PresetSummaryOut_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Presets",
+        "tags": [
+          "presets"
+        ]
+      }
+    },
+    "/api/v1/presets/initialize": {
+      "post": {
+        "description": "Insert the builtins, and update those nobody edited from a newer version.",
+        "operationId": "initialize_presets_api_v1_presets_initialize_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetSeedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Initialize Presets",
+        "tags": [
+          "presets"
+        ]
+      }
+    },
+    "/api/v1/presets/{preset_id}": {
+      "get": {
+        "operationId": "get_preset_api_v1_presets__preset_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Preset",
+        "tags": [
+          "presets"
+        ]
+      },
+      "patch": {
+        "description": "Edit a builtin. Seeding keeps the edit.",
+        "operationId": "update_preset_api_v1_presets__preset_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Preset",
+        "tags": [
+          "presets"
+        ]
+      }
+    },
+    "/api/v1/presets/{preset_id}/apply": {
+      "post": {
+        "description": "Create a draft pipeline from the preset. Nothing runs and no model is called.",
+        "operationId": "apply_preset_api_v1_presets__preset_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "title": "Preset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetApply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetApplied"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Preset",
+        "tags": [
+          "presets"
         ]
       }
     },

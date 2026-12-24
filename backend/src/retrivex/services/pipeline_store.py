@@ -78,14 +78,16 @@ async def create(
     graph: PipelineGraph,
     description: str | None = None,
     project_id: uuid.UUID | None = None,
+    preset_id: uuid.UUID | None = None,
 ) -> Pipeline:
-    """A `draft` at version 1. Commits."""
+    """A `draft` at version 1. `preset_id` names the preset it was made from. Commits."""
     if project_id is not None:
         await check_project(session, user, project_id)
     pipeline = Pipeline(
         id=uuid.uuid4(),
         owner_id=user.id,
         project_id=project_id,
+        preset_id=preset_id,
         name=name,
         description=description,
         version=1,
