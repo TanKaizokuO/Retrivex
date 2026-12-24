@@ -69,7 +69,8 @@ export function HitKChart({
               }}
               formatter={(value) => fixed3(Number(value))}
             />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
+            {/* Unsorted, or "hit@10" would sit between 1 and 3. */}
+            <Legend itemSorter={null} wrapperStyle={{ fontSize: 12 }} />
             {CUTOFFS.map((k, index) => (
               <Bar
                 key={k}
