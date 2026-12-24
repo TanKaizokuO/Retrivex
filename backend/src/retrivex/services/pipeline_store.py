@@ -156,6 +156,11 @@ async def delete(session: AsyncSession, pipeline: Pipeline) -> None:
     ).scalars()
     for job in jobs.all():
         await queue.cancel(session, job)
+    # Run rows before the pipeline row, the order a resume locks them in: the cascade alone would
+    # take them the other way round and could deadlock with it.
+    await session.execute(
+        select(PipelineRun.id).where(PipelineRun.pipeline_id == pipeline.id).with_for_update()
+    )
     await session.delete(pipeline)
     await session.commit()
 

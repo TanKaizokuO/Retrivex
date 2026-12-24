@@ -869,6 +869,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pipeline/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Execute Pipeline
+         * @description Run a graph that is not stored. The job result is `{status, results, errors}` by node id;
+         *     no pipeline or run is written.
+         */
+        post: operations["execute_pipeline_api_v1_pipeline_execute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pipelines": {
         parameters: {
             query?: never;
@@ -953,6 +974,27 @@ export interface paths {
         patch: operations["update_pipeline_api_v1_pipelines__pipeline_id__patch"];
         trace?: never;
     };
+    "/api/v1/pipelines/{pipeline_id}/nodes/{node_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Node
+         * @description Queue a run of one node of the current version with its ancestors, as a run of mode
+         *     `node`. A `query` is needed only from the retriever on.
+         */
+        post: operations["run_node_api_v1_pipelines__pipeline_id__nodes__node_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pipelines/{pipeline_id}/runs": {
         parameters: {
             query?: never;
@@ -990,6 +1032,27 @@ export interface paths {
         get: operations["get_run_api_v1_pipelines__pipeline_id__runs__run_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pipelines/{pipeline_id}/runs/{run_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Run
+         * @description Run what a failed or cancelled run did not finish, as a new job on the same run. 409 for a
+         *     run in any other state, or while the project is being chunked or run.
+         */
+        post: operations["resume_run_api_v1_pipelines__pipeline_id__runs__run_id__resume_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4099,6 +4162,28 @@ export interface components {
             settings?: components["schemas"]["PipelineSettings"];
         };
         /**
+         * PipelineExecuteConfig
+         * @description A missing or blank `query` is 400 `query_required`.
+         */
+        PipelineExecuteConfig: {
+            /** Query */
+            query?: string | null;
+        };
+        /**
+         * PipelineExecuteRequest
+         * @description A graph that is not stored. Nodes are read as `/pipelines/validate` reads them and must
+         *     pass validation for a run (400 `invalid_pipeline`).
+         */
+        PipelineExecuteRequest: {
+            config?: components["schemas"]["PipelineExecuteConfig"];
+            /** Edges */
+            edges: unknown[];
+            /** Nodes */
+            nodes: unknown[];
+            /** Project Id */
+            project_id?: string | null;
+        };
+        /**
          * PipelineGeneration
          * @description Answer generation. Defaults: the configured model, temperature 0.7, 512 output tokens, the
          *     top 5 chunks cut to 600 characters each.
@@ -5572,7 +5657,8 @@ export interface components {
         };
         /**
          * RunResultOut
-         * @description `total_cost_usd` is null when any part of it is unknown.
+         * @description `total_cost_usd` is null when any part of it is unknown. It includes what earlier attempts
+         *     of a resumed run spent, so it can exceed the sum over the nodes.
          */
         RunResultOut: {
             /** Answers */
@@ -8262,6 +8348,39 @@ export interface operations {
             };
         };
     };
+    execute_pipeline_api_v1_pipeline_execute_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineExecuteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_pipelines_api_v1_pipelines_get: {
         parameters: {
             query?: {
@@ -8479,6 +8598,42 @@ export interface operations {
             };
         };
     };
+    run_node_api_v1_pipelines__pipeline_id__nodes__node_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipeline_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRunAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_runs_api_v1_pipelines__pipeline_id__runs_get: {
         parameters: {
             query?: {
@@ -8567,6 +8722,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PipelineRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_run_api_v1_pipelines__pipeline_id__runs__run_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pipeline_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineRunAccepted"];
                 };
             };
             /** @description Validation Error */

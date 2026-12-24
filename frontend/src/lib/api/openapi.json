@@ -6760,6 +6760,65 @@
         "title": "PipelineCreate",
         "type": "object"
       },
+      "PipelineExecuteConfig": {
+        "additionalProperties": false,
+        "description": "A missing or blank `query` is 400 `query_required`.",
+        "properties": {
+          "query": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "title": "PipelineExecuteConfig",
+        "type": "object"
+      },
+      "PipelineExecuteRequest": {
+        "additionalProperties": false,
+        "description": "A graph that is not stored. Nodes are read as `/pipelines/validate` reads them and must\npass validation for a run (400 `invalid_pipeline`).",
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/PipelineExecuteConfig"
+          },
+          "edges": {
+            "items": {},
+            "maxItems": 400,
+            "title": "Edges",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {},
+            "maxItems": 200,
+            "title": "Nodes",
+            "type": "array"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "title": "PipelineExecuteRequest",
+        "type": "object"
+      },
       "PipelineGeneration": {
         "additionalProperties": false,
         "description": "Answer generation. Defaults: the configured model, temperature 0.7, 512 output tokens, the\ntop 5 chunks cut to 600 characters each.",
@@ -10938,7 +10997,7 @@
         "type": "object"
       },
       "RunResultOut": {
-        "description": "`total_cost_usd` is null when any part of it is unknown.",
+        "description": "`total_cost_usd` is null when any part of it is unknown. It includes what earlier attempts\nof a resumed run spent, so it can exceed the sum over the nodes.",
         "properties": {
           "answers": {
             "items": {
@@ -16252,6 +16311,48 @@
         ]
       }
     },
+    "/api/v1/pipeline/execute": {
+      "post": {
+        "description": "Run a graph that is not stored. The job result is `{status, results, errors}` by node id;\nno pipeline or run is written.",
+        "operationId": "execute_pipeline_api_v1_pipeline_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineExecuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute Pipeline",
+        "tags": [
+          "pipelines"
+        ]
+      }
+    },
     "/api/v1/pipelines": {
       "get": {
         "description": "The caller's pipelines, newest first by `updated_at`.",
@@ -16587,6 +16688,70 @@
         ]
       }
     },
+    "/api/v1/pipelines/{pipeline_id}/nodes/{node_id}/run": {
+      "post": {
+        "description": "Queue a run of one node of the current version with its ancestors, as a run of mode\n`node`. A `query` is needed only from the retriever on.",
+        "operationId": "run_node_api_v1_pipelines__pipeline_id__nodes__node_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipeline_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pipeline Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRunAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Node",
+        "tags": [
+          "pipelines"
+        ]
+      }
+    },
     "/api/v1/pipelines/{pipeline_id}/runs": {
       "get": {
         "description": "Newest first.",
@@ -16754,6 +16919,60 @@
           }
         },
         "summary": "Get Run",
+        "tags": [
+          "pipelines"
+        ]
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/runs/{run_id}/resume": {
+      "post": {
+        "description": "Run what a failed or cancelled run did not finish, as a new job on the same run. 409 for a\nrun in any other state, or while the project is being chunked or run.",
+        "operationId": "resume_run_api_v1_pipelines__pipeline_id__runs__run_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipeline_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pipeline Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRunAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Run",
         "tags": [
           "pipelines"
         ]

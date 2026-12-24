@@ -1,24 +1,31 @@
-"""Pipeline runs: queueing, the `pipeline.run` job and reading them back (F-PRJ-08, F-PIP-01).
+"""Pipeline runs: queueing, resuming, the `pipeline.run` and `pipeline.execute` jobs, and reading
+runs back (F-PRJ-07..09, F-PIP-01, F-PIP-09).
 
-A run executes the graph of one stored pipeline version. Its row holds the state of every node,
-written after each change under the job's lease, and the checkpoints a resume starts from. The run
-never stays `running`: the handler ends it, or the queue's hook does when the job ends without the
-handler (cancelled, or its worker stopped).
+A run executes the graph of one stored pipeline version, all of it (`full`) or one node with its
+ancestors (`node`). Its row holds the state of every node, written after each change under the
+job's lease, and the checkpoints a resume starts from. The run never stays `running`: the handler
+ends it, or the queue's hook does when the job ends without the handler (cancelled, or its worker
+stopped). A resume gives the same row a new job; only that job may write it from then on. A
+`node` run never changes the status of its pipeline: it says nothing of the whole graph.
 
-Lock order: job, run, pipeline; `start_run` takes project, then pipeline, and no job row.
-Execution logs and the application log hold ids, codes, counts and timings, never the query,
-chunk text or answers.
+`pipeline.execute` runs a graph that is not stored: it lives in the job payload, and the job's
+result is all that is left of it.
+
+Lock order: job, run, pipeline. `start_run` takes project, then pipeline; `resume_run` takes
+project, then run, then pipeline; neither takes a job row. Execution logs and the application log
+hold ids, codes, counts and timings, never the query, chunk text or answers.
 """
 
 import logging
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from retrivex.config import Settings
 from retrivex.db.models.chunk import Chunk, ChunkEmbedding
@@ -30,10 +37,24 @@ from retrivex.errors import AppError, ErrorCode
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobCancelledError, JobContext, register
 from retrivex.pipeline import nodes
-from retrivex.pipeline.runner import ENDED, NodeState, RunContext, run_graph
-from retrivex.pipeline.schema import Node, PipelineGraph, SourceNode
+from retrivex.pipeline.runner import (
+    ENDED,
+    Execute,
+    NodeResult,
+    NodeState,
+    RunContext,
+    run_graph,
+)
+from retrivex.pipeline.schema import (
+    ChunkerNode,
+    Node,
+    PipelineGraph,
+    SourceNode,
+)
+from retrivex.pipeline.validate import ValidationReport
 from retrivex.recommend.vocabulary import NODE_TYPES
 from retrivex.schemas.pipelines import (
+    PipelineExecuteRequest,
     PipelineRunOut,
     PipelineRunRequest,
     PipelineRunSummaryOut,
@@ -45,7 +66,12 @@ from retrivex.usage import UsageLedger
 logger = logging.getLogger(__name__)
 
 RUN_KIND = index_guard.PIPELINE_RUN_KIND
+EXECUTE_KIND = index_guard.PIPELINE_EXECUTE_KIND
 ACTIVE_RUN_STATUSES = ("pending", "running")
+RESUMABLE_STATUSES = ("failed", "cancelled")
+# node types that read the query; a single step that runs none of them needs none
+QUERY_NODE_TYPES = frozenset({"retriever", "reranker", "generator"})
+CHANGED_SINCE = "Documents or chunks changed since the last attempt: nothing is reused"
 MAX_LOGS = 100
 MAX_ERROR_CHARS = 2000
 INTERRUPTED = "The job stopped before the run finished"
@@ -94,16 +120,23 @@ def _set_pipeline_status(run: PipelineRun, status: str) -> Any:
 
 
 async def document_facts(
-    session: AsyncSession, user_id: uuid.UUID, project_id: uuid.UUID, graph: PipelineGraph
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    project_id: uuid.UUID,
+    graph: PipelineGraph,
+    document_ids: Sequence[uuid.UUID] | None = None,
 ) -> list[call_estimates.DocumentFacts]:
-    """What the estimate needs to know of the documents the source node selects."""
+    """What the estimate needs to know of the documents the source node selects, or of
+    `document_ids`, those a resumed run selected before."""
     source = next(n for n in graph.nodes if isinstance(n, SourceNode))
     stmt = select(Document.id, func.char_length(func.coalesce(Document.extracted_text, ""))).where(
         Document.project_id == project_id,
         Document.owner_id == user_id,
         Document.status == "ready",
     )
-    if source.config.mode == "documents":
+    if document_ids is not None:
+        stmt = stmt.where(Document.id.in_(document_ids))
+    elif source.config.mode == "documents":
         stmt = stmt.where(Document.id.in_(source.config.document_ids))
     chars = {row[0]: row[1] for row in await session.execute(stmt)}
 
@@ -146,51 +179,51 @@ async def document_facts(
     ]
 
 
-async def start_run(
-    session: AsyncSession,
-    settings: Settings,
-    ledger: UsageLedger,
-    user: User,
-    pipeline: Pipeline,
-    body: PipelineRunRequest,
-) -> PipelineRun:
-    """Queue a run of the pipeline's current version; the run and its job commit together.
+def _ancestry(graph: PipelineGraph, node_id: str) -> set[str]:
+    """`node_id` and every node upstream of it (a valid graph gives a node one input)."""
+    parent = {e.target: e.source for e in graph.edges}
+    found = {node_id}
+    while node_id in parent and parent[node_id] not in found:
+        node_id = parent[node_id]
+        found.add(node_id)
+    return found
 
-    404 for a project that is not the caller's, 400 `invalid_pipeline` or `query_required`, the
-    cap's errors when the estimate cannot fit today, 409 `index_busy` or `run_active`.
-    """
-    project: Project | None = None
-    project_id = body.project_id or pipeline.project_id
-    if project_id is not None:
-        project = await pipeline_store.check_project(session, user, project_id)
-        # Project first, then pipeline: from here to the commit neither can change under us.
-        await index_guard.require_idle_index(session, project.id)
-    pipeline = await pipeline_store.get_pipeline(session, user, pipeline.id, lock=True)
-    await session.refresh(pipeline)
 
-    raw = {key: getattr(pipeline, key) for key in pipeline_store.GRAPH_KEYS}
-    report = await pipeline_store.validate(session, settings, user, raw, project_id, for_run=True)
+def _runnable(
+    report: ValidationReport, project: Project | None, raw: Mapping[str, Any]
+) -> tuple[Project, PipelineGraph]:
+    """The project and graph to run, or 400 `invalid_pipeline` with the report's errors."""
     if not report.valid or project is None:
         raise AppError(
             ErrorCode.BAD_REQUEST,
             "The pipeline cannot run",
             details={"reason": "invalid_pipeline", "errors": report.as_dict()["errors"]},
         )
-    graph = PipelineGraph.model_validate(raw)
-    query = (body.query or "").strip()
-    if not query:
+    return project, PipelineGraph.model_validate(raw)
+
+
+def _query_for(
+    graph: PipelineGraph, scope: Collection[str] | None, query: str | None
+) -> str | None:
+    """The stripped query, or None; 400 `query_required` when a node to run reads it."""
+    query = (query or "").strip() or None
+    reads = any(
+        n.type in QUERY_NODE_TYPES and (scope is None or n.id in scope) for n in graph.nodes
+    )
+    if query is None and reads:
         raise AppError(
             ErrorCode.BAD_REQUEST, "A query is needed", details={"reason": "query_required"}
         )
-    facts = await document_facts(session, user.id, project.id, graph)
-    calls = call_estimates.pipeline_calls(settings, project, graph, facts)
-    await ledger.require(user.id, calls)
+    return query
 
+
+async def _require_no_active_run(session: AsyncSession, pipeline_id: uuid.UUID) -> None:
+    """409 `run_active`. The caller holds the pipeline's row lock."""
     active = (
         await session.execute(
             select(PipelineRun.id)
             .where(
-                PipelineRun.pipeline_id == pipeline.id,
+                PipelineRun.pipeline_id == pipeline_id,
                 PipelineRun.status.in_(ACTIVE_RUN_STATUSES),
             )
             .limit(1)
@@ -202,6 +235,65 @@ async def start_run(
             "This pipeline is already queued or running",
             details={"reason": "run_active", "resource": "pipeline_run", "id": str(active)},
         )
+
+
+async def _enqueue(
+    session: AsyncSession, user: User, kind: str, payload: dict[str, Any]
+) -> uuid.UUID:
+    """Add the job to the caller's transaction."""
+    job = await queue.enqueue(
+        session,
+        owner_id=user.id,
+        kind=kind,
+        payload=payload,
+        max_attempts=1,  # a crash never spends again on its own: the user resumes
+        commit=False,
+    )
+    return job.id
+
+
+async def start_run(
+    session: AsyncSession,
+    settings: Settings,
+    ledger: UsageLedger,
+    user: User,
+    pipeline: Pipeline,
+    body: PipelineRunRequest,
+    *,
+    node_id: str | None = None,
+) -> PipelineRun:
+    """Queue a run of the pipeline's current version, or with `node_id` of that node and its
+    ancestors; the run and its job commit together.
+
+    404 for a project that is not the caller's or an unknown node, 400 `invalid_pipeline` (the
+    whole graph must be valid) or `query_required`, the cap's errors when the estimate cannot fit
+    today, 409 `index_busy` or `run_active`.
+    """
+    project: Project | None = None
+    project_id = body.project_id or pipeline.project_id
+    if project_id is not None:
+        project = await pipeline_store.check_project(session, user, project_id)
+        # Project first, then pipeline: from here to the commit neither can change under us.
+        await index_guard.require_idle_index(session, project.id)
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline.id, lock=True)
+    await session.refresh(pipeline)
+
+    raw = {key: getattr(pipeline, key) for key in pipeline_store.GRAPH_KEYS}
+    if node_id is not None and node_id not in [n.get("id") for n in pipeline.nodes]:
+        raise AppError(
+            ErrorCode.NOT_FOUND,
+            "Node not found",
+            details={"resource": "pipeline_node", "id": node_id},
+        )
+    report = await pipeline_store.validate(session, settings, user, raw, project_id, for_run=True)
+    project, graph = _runnable(report, project, raw)
+    scope = None if node_id is None else _ancestry(graph, node_id)
+    query = _query_for(graph, scope, body.query)
+    facts = await document_facts(session, user.id, project.id, graph)
+    calls = call_estimates.pipeline_calls(settings, project, graph, facts, scope)
+    await ledger.require(user.id, calls)
+
+    await _require_no_active_run(session, pipeline.id)
     version_id = (
         await session.execute(
             select(PipelineVersion.id).where(
@@ -212,30 +304,243 @@ async def start_run(
     ).scalar_one()
 
     run_id = uuid.uuid4()
-    job = await queue.enqueue(
-        session,
-        owner_id=user.id,
-        kind=RUN_KIND,
-        payload={"run_id": str(run_id), "project_id": str(project.id)},
-        max_attempts=1,  # a crash never spends again on its own: the user resumes
-        commit=False,
-    )
+    payload = {"run_id": str(run_id), "project_id": str(project.id)}
+    job_id = await _enqueue(session, user, RUN_KIND, payload)
     run = PipelineRun(
         id=run_id,
         owner_id=user.id,
         pipeline_id=pipeline.id,
         pipeline_version_id=version_id,
         project_id=project.id,
-        job_id=job.id,
+        job_id=job_id,
+        mode="full" if node_id is None else "node",
+        target_node_id=node_id,
         input={"query": query},
-        node_states={n.id: NodeState(type=n.type).as_dict() for n in graph.nodes},
+        node_states={
+            n.id: NodeState(type=n.type).as_dict()
+            for n in graph.nodes
+            if scope is None or n.id in scope
+        },
     )
     session.add(run)
     await session.flush()
-    session.add(_log(run, "Pipeline run queued", job_id=str(job.id)))
-    pipeline.status = "running"
+    session.add(_log(run, "Pipeline run queued", job_id=str(job_id)))
+    if node_id is None:
+        pipeline.status = "running"
     await session.commit()
     return run
+
+
+# -- resume ---------------------------------------------------------------------------------------
+
+
+def _add_costs(earlier: float | None, states: Iterable[Mapping[str, Any]]) -> float | None:
+    """`earlier` plus the cost of these node states; None (unknown) as soon as one part is."""
+    costs = [earlier, *(state["cost_usd"] for state in states)]
+    return None if any(c is None for c in costs) else sum(c for c in costs if c is not None)
+
+
+def _earlier_cost(run: PipelineRun) -> float | None:
+    """What the attempts before this one spent on work that is no longer in `node_states`."""
+    cost: float | None = run.input.get("earlier_cost_usd", 0.0)
+    return cost
+
+
+async def _sources_changed(
+    session: AsyncSession, run: PipelineRun, graph: PipelineGraph, done: Collection[str]
+) -> bool:
+    """Whether what the completed nodes were computed from is gone: a selected document is no
+    longer ready, or the chunk ids differ from the chunker's fingerprint."""
+    source = next(n for n in graph.nodes if isinstance(n, SourceNode))
+    if source.id not in done or run.project_id is None:
+        return False
+    ids = nodes.load_value("source", run.checkpoints[source.id])
+    ready = (
+        await session.execute(
+            select(func.count())
+            .select_from(Document)
+            .where(
+                Document.id.in_(ids),
+                Document.project_id == run.project_id,
+                Document.owner_id == run.owner_id,
+                Document.status == "ready",
+            )
+        )
+    ).scalar_one()
+    if ready != len(ids):
+        return True
+    chunker = next(n for n in graph.nodes if isinstance(n, ChunkerNode))
+    if chunker.id not in done:
+        return False
+    fingerprint = await nodes.index_fingerprint(session, run.project_id, ids)
+    return bool(fingerprint != run.checkpoints[chunker.id]["value"])
+
+
+async def _reusable(
+    session: AsyncSession, run: PipelineRun, graph: PipelineGraph
+) -> tuple[dict[str, NodeState], bool]:
+    """(the completed nodes a new attempt keeps, marked `reused`; whether it keeps none because
+    the documents or chunks changed). `run.checkpoints` must be loaded."""
+    done = {
+        node_id: NodeState(**{**state, "reused": True})
+        for node_id, state in run.node_states.items()
+        if state["status"] == "completed" and node_id in run.checkpoints
+    }
+    parent = {e.target: e.source for e in graph.edges}
+    while orphans := [i for i in done if i in parent and parent[i] not in done]:
+        for node_id in orphans:
+            del done[node_id]
+    if done and await _sources_changed(session, run, graph, done):
+        return {}, True
+    return done, False
+
+
+def _reset(run: PipelineRun, done: Mapping[str, NodeState]) -> None:
+    """Every node not in `done` is `pending` again and loses its checkpoint. What those nodes
+    spent, or may have spent, stays in the run's total."""
+    dropped = [state for node_id, state in run.node_states.items() if node_id not in done]
+    run.input = {**run.input, "earlier_cost_usd": _add_costs(_earlier_cost(run), dropped)}
+    run.node_states = {
+        node_id: (done[node_id] if node_id in done else NodeState(type=state["type"])).as_dict()
+        for node_id, state in run.node_states.items()
+    }
+    run.checkpoints = {i: c for i, c in run.checkpoints.items() if i in done}
+
+
+def _log_changed(session: AsyncSession, run: PipelineRun) -> None:
+    session.add(_log(run, CHANGED_SINCE, level="warning"))
+    logger.warning(CHANGED_SINCE, extra={"run_id": str(run.id)})
+
+
+async def _own_run(
+    session: AsyncSession, pipeline: Pipeline, run_id: uuid.UUID, *, lock: bool = False
+) -> PipelineRun:
+    """This pipeline's run, or 404. `lock` also loads the checkpoints."""
+    stmt = select(PipelineRun).where(
+        PipelineRun.id == run_id,
+        PipelineRun.pipeline_id == pipeline.id,
+        PipelineRun.owner_id == pipeline.owner_id,
+    )
+    if lock:
+        stmt = (
+            stmt.options(undefer(PipelineRun.checkpoints))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    run = (await session.execute(stmt)).scalar_one_or_none()
+    if run is None:
+        raise _run_not_found(run_id)
+    return run
+
+
+def _require_resumable(run: PipelineRun) -> None:
+    if run.status not in RESUMABLE_STATUSES:
+        raise AppError(
+            ErrorCode.ALREADY_EXISTS,
+            "Only a failed or cancelled run can be resumed",
+            details={"reason": "run_not_resumable", "status": run.status},
+        )
+
+
+async def resume_run(
+    session: AsyncSession,
+    settings: Settings,
+    ledger: UsageLedger,
+    user: User,
+    pipeline: Pipeline,
+    run_id: uuid.UUID,
+) -> PipelineRun:
+    """Queue another attempt at a failed or cancelled run, with the graph of the run's version.
+    Completed nodes are reused unless the documents or chunks changed; the rest run again.
+
+    404 for a run that is not this pipeline's, 409 `run_not_resumable`, `index_busy` or
+    `run_active`, 400 `invalid_pipeline` when the version can no longer run, the cap's errors when
+    what is left cannot fit today.
+    """
+    run = await _own_run(session, pipeline, run_id)
+    _require_resumable(run)
+    project: Project | None = None
+    if run.project_id is not None:
+        project = await pipeline_store.check_project(session, user, run.project_id)
+        await index_guard.require_idle_index(session, project.id)
+    run = await _own_run(session, pipeline, run_id, lock=True)
+    _require_resumable(run)  # another resume may have come first
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline.id, lock=True)
+    await session.refresh(pipeline)
+
+    version = await session.get_one(PipelineVersion, run.pipeline_version_id)
+    report = await pipeline_store.validate(
+        session, settings, user, version.config, run.project_id, for_run=True
+    )
+    project, graph = _runnable(report, project, version.config)
+    await _require_no_active_run(session, pipeline.id)
+
+    done, changed = await _reusable(session, run, graph)
+    remaining = [node_id for node_id in run.node_states if node_id not in done]
+    source = next(n for n in graph.nodes if isinstance(n, SourceNode))
+    selected = nodes.load_value("source", run.checkpoints[source.id]) if source.id in done else None
+    facts = await document_facts(session, user.id, project.id, graph, selected)
+    calls = call_estimates.pipeline_calls(settings, project, graph, facts, remaining)
+    await ledger.require(user.id, calls)
+
+    payload = {"run_id": str(run.id), "project_id": str(project.id)}
+    job_id = await _enqueue(session, user, RUN_KIND, payload)
+    _reset(run, done)
+    run.job_id = job_id
+    run.status = "pending"
+    run.error = run.output = None
+    run.started_at = run.completed_at = None
+    run.resumes += 1
+    if changed:
+        _log_changed(session, run)
+    session.add(
+        _log(
+            run,
+            "Pipeline run resumed",
+            job_id=str(job_id),
+            reused=len(done),
+            to_run=len(remaining),
+        )
+    )
+    # An older version's run says nothing of the pipeline as it is now.
+    if run.mode == "full" and version.version_number == pipeline.version:
+        pipeline.status = "running"
+    await session.commit()
+    return run
+
+
+# -- the stateless execute ------------------------------------------------------------------------
+
+
+async def queue_execute(
+    session: AsyncSession,
+    settings: Settings,
+    ledger: UsageLedger,
+    user: User,
+    body: PipelineExecuteRequest,
+) -> uuid.UUID:
+    """Queue `pipeline.execute` for a graph that is not stored; returns the job id. Refused as
+    `start_run` would refuse it. No pipeline or run row is written."""
+    project: Project | None = None
+    if body.project_id is not None:
+        project = await pipeline_store.check_project(session, user, body.project_id)
+        await index_guard.require_idle_index(session, project.id)
+    raw = {"nodes": body.nodes, "edges": body.edges}
+    report = await pipeline_store.validate(
+        session, settings, user, raw, body.project_id, for_run=True
+    )
+    project, graph = _runnable(report, project, raw)
+    query = _query_for(graph, None, body.config.query)
+    facts = await document_facts(session, user.id, project.id, graph)
+    await ledger.require(user.id, call_estimates.pipeline_calls(settings, project, graph, facts))
+    job_id = await _enqueue(
+        session,
+        user,
+        EXECUTE_KIND,
+        {"project_id": str(project.id), "query": query, "graph": graph.model_dump(mode="json")},
+    )
+    await session.commit()
+    return job_id
 
 
 # -- the job --------------------------------------------------------------------------------------
@@ -250,6 +555,18 @@ def _node_labels(graph: PipelineGraph) -> dict[str, str]:
         node_id: f"{label} [{node_id}]" if shared.count(label) > 1 else label
         for node_id, label in labels.items()
     }
+
+
+async def _report_progress(
+    job: JobContext, labels: Mapping[str, str], states: Mapping[str, NodeState], node_id: str
+) -> None:
+    ended = sum(s.status in ENDED for s in states.values())
+    status = states[node_id].status
+    word = "done" if status == "completed" else status
+    await job.set_progress(
+        min(99, 100 * ended // len(states)),
+        f"{labels[node_id]}: {word} ({ended}/{len(states)})",
+    )
 
 
 class DbRunStore:
@@ -289,14 +606,7 @@ class DbRunStore:
                 session.add(self._node_log(changed_id, state))
             await session.commit()
         self.seen.update({i: s.status for i, s in changed.items()})
-
-        ended = sum(s.status in ENDED for s in states.values())
-        status = states[node_id].status
-        word = "done" if status == "completed" else status
-        await self.job.set_progress(
-            min(99, 100 * ended // len(states)),
-            f"{self.labels[node_id]}: {word} ({ended}/{len(states)})",
-        )
+        await _report_progress(self.job, self.labels, states, node_id)
 
     def _node_log(self, node_id: str, state: NodeState) -> ExecutionLog:
         message = {"running": "Node started"}.get(state.status, f"Node {state.status}")
@@ -314,10 +624,12 @@ class DbRunStore:
 
 
 def run_output(
-    states: Mapping[str, Mapping[str, Any]], order: Sequence[str] | None = None
+    states: Mapping[str, Mapping[str, Any]],
+    order: Sequence[str] | None = None,
+    earlier_cost: float | None = 0.0,
 ) -> dict[str, Any]:
     """`pipeline_runs.output` from stored node states: the answers, in `order`, and the total
-    cost, which is None as soon as one part of it is unknown."""
+    cost with `earlier_cost`, which is None as soon as one part of it is unknown."""
     answers = []
     for node_id in order if order is not None else sorted(states):
         state = states[node_id]
@@ -330,9 +642,7 @@ def run_output(
                 **{k: out[k] for k in ("status", "text", "citations", "provider", "model")},
             }
         )
-    costs = [state["cost_usd"] for state in states.values()]
-    total = None if any(c is None for c in costs) else sum(costs)
-    return {"answers": answers, "total_cost_usd": total}
+    return {"answers": answers, "total_cost_usd": _add_costs(earlier_cost, states.values())}
 
 
 async def _finish(
@@ -346,58 +656,137 @@ async def _finish(
             .where(PipelineRun.id == run.id)
             .values(status=status, error=error, output=output, completed_at=_now())
         )
-        await session.execute(_set_pipeline_status(run, status))
+        if run.mode == "full":
+            await session.execute(_set_pipeline_status(run, status))
         level = "info" if status == "completed" else "error"
         session.add(_log(run, f"Pipeline run {status}", level=level))
         await session.commit()
     logger.info("pipeline run ended", extra={"run_id": str(run.id), "status": status})
 
 
+def _executor(job: JobContext) -> Execute:
+    async def execute(node: Node, run_context: RunContext) -> NodeResult:
+        return await nodes.execute(node, run_context, job)
+
+    return execute
+
+
+def _failure(states: Mapping[str, NodeState], order: Sequence[str]) -> str | None:
+    failed = [i for i in order if states[i].status == "failed"]
+    if not failed:
+        return None
+    first = states[failed[0]].error or {}
+    return f"{len(failed)} node(s) failed; first: {failed[0]} ({first.get('code')})"
+
+
 @register(RUN_KIND)
 async def run_pipeline(ctx: JobContext) -> dict[str, Any] | None:
     """Payload `{run_id, project_id}`. Result `{run_id, status}`; a run with a failed node raises,
     so its job is `failed` too. A cancelled or lost job writes nothing here: the queue's hook, or
-    the next claimant, owns the run."""
+    the next claimant, owns the run. Nodes already `completed` on the row are not run again."""
     run_id = uuid.UUID(str(ctx.payload["run_id"]))
     project_id = uuid.UUID(str(ctx.payload["project_id"]))
     async with ctx.sessionmaker() as session:
         if not await queue.lock_lease(session, ctx.job_id, ctx.lease):
             raise JobCancelledError(str(ctx.job_id))
-        run = await session.get(PipelineRun, run_id)
+        run = await session.get(
+            PipelineRun,
+            run_id,
+            options=[undefer(PipelineRun.checkpoints)],
+            with_for_update=True,
+        )
         if run is None or run.status not in ACTIVE_RUN_STATUSES:
             return {"run_id": str(run_id), "status": "missing" if run is None else run.status}
+        if run.job_id != ctx.job_id:  # resumed since: another job's run now
+            return {"run_id": str(run_id), "status": "superseded"}
         version = await session.get_one(PipelineVersion, run.pipeline_version_id)
+        graph = PipelineGraph.model_validate(version.config)
+        # again: a document may have gone while the job was queued
+        done, changed = await _reusable(session, run, graph)
+        if changed:
+            _reset(run, done)
+            _log_changed(session, run)
+        values = {
+            node.id: nodes.load_value(node.type, run.checkpoints[node.id])
+            for node in graph.nodes
+            if node.id in done
+        }
         run.status = "running"
         run.started_at = run.started_at or _now()
         await session.commit()
-    graph = PipelineGraph.model_validate(version.config)
-
-    async def execute(node: Node, run_context: RunContext) -> Any:
-        return await nodes.execute(node, run_context, ctx)
 
     states = await run_graph(
         graph,
         RunContext(
-            query=run.input.get("query"), project_id=project_id, owner_id=ctx.owner_id, graph=graph
+            query=run.input.get("query"),
+            project_id=project_id,
+            owner_id=ctx.owner_id,
+            graph=graph,
+            values=values,
         ),
-        execute,
-        DbRunStore(ctx, run, graph),
+        _executor(ctx),
+        DbRunStore(ctx, run, graph, {node_id: "completed" for node_id in done}),
+        only=None if run.target_node_id is None else _ancestry(graph, run.target_node_id),
+        done=done,
         check=ctx.raise_if_cancelled,
         poll_seconds=ctx.settings.job_poll_interval_seconds,
     )
 
-    order = [n.id for n in graph.nodes]
-    failed = [i for i in order if states[i].status == "failed"]
-    error = None
-    if failed:
-        first = states[failed[0]].error or {}
-        error = f"{len(failed)} node(s) failed; first: {failed[0]} ({first.get('code')})"
-    status = "failed" if failed else "completed"
-    output = run_output({i: s.as_dict() for i, s in states.items()}, order)
+    order = [n.id for n in graph.nodes if n.id in states]
+    error = _failure(states, order)
+    status = "failed" if error else "completed"
+    output = run_output(
+        {i: s.as_dict() for i, s in states.items()}, order, earlier_cost=_earlier_cost(run)
+    )
     await _finish(ctx, run, status, error, output)
     if error is not None:
         raise AppError(ErrorCode.INTERNAL_ERROR, error, details={"reason": "run_failed"})
     return {"run_id": str(run_id), "status": status}
+
+
+class MemoryRunStore:
+    """The `RunStore` of a `pipeline.execute` job: the states stay in memory, so only the job's
+    progress is written. A cancelled job starts no further node."""
+
+    def __init__(self, job: JobContext, graph: PipelineGraph) -> None:
+        self.job = job
+        self.labels = _node_labels(graph)
+
+    async def save(
+        self,
+        states: Mapping[str, NodeState],
+        node_id: str,
+        checkpoint: dict[str, Any] | None,
+    ) -> None:
+        await self.job.raise_if_cancelled()
+        await _report_progress(self.job, self.labels, states, node_id)
+
+
+@register(EXECUTE_KIND)
+async def execute_pipeline(ctx: JobContext) -> dict[str, Any] | None:
+    """Payload `{project_id, query, graph}`. Result `{status, results: {node_id: output},
+    errors: {node_id: {code, message}}}`; the job completes even when a node failed, because
+    `jobs.error` could not carry the results. A skipped node is in neither."""
+    graph = PipelineGraph.model_validate(ctx.payload["graph"])
+    states = await run_graph(
+        graph,
+        RunContext(
+            query=ctx.payload["query"],
+            project_id=uuid.UUID(str(ctx.payload["project_id"])),
+            owner_id=ctx.owner_id,
+            graph=graph,
+        ),
+        _executor(ctx),
+        MemoryRunStore(ctx, graph),
+        check=ctx.raise_if_cancelled,
+        poll_seconds=ctx.settings.job_poll_interval_seconds,
+    )
+    errors = {i: s.error for i, s in states.items() if s.status == "failed"}
+    return {
+        "status": "failed" if errors else "success",
+        "results": {i: s.output for i, s in states.items() if s.status == "completed"},
+        "errors": errors,
+    }
 
 
 @queue.on_abandoned(RUN_KIND)
@@ -405,7 +794,8 @@ async def _settle_run(
     session: AsyncSession, job_id: uuid.UUID, payload: dict[str, Any], reason: str
 ) -> None:
     """The job ended without the handler: no run and no node may stay `running`. Completed nodes
-    and checkpoints stay, so the run can be resumed."""
+    and checkpoints stay, so the run can be resumed. A run that has since been resumed belongs to
+    another job and is left alone."""
     try:
         run_id = uuid.UUID(str(payload["run_id"]))
     except (KeyError, ValueError):
@@ -413,7 +803,11 @@ async def _settle_run(
     run = (
         await session.execute(
             select(PipelineRun)
-            .where(PipelineRun.id == run_id, PipelineRun.status.in_(ACTIVE_RUN_STATUSES))
+            .where(
+                PipelineRun.id == run_id,
+                PipelineRun.job_id == job_id,
+                PipelineRun.status.in_(ACTIVE_RUN_STATUSES),
+            )
             .with_for_update()
             .execution_options(populate_existing=True)
         )
@@ -436,9 +830,10 @@ async def _settle_run(
     run.node_states = states
     run.status = status
     run.error = "Cancelled" if reason == "cancelled" else INTERRUPTED
-    run.output = run_output(states)
+    run.output = run_output(states, earlier_cost=_earlier_cost(run))
     run.completed_at = _now()
-    await session.execute(_set_pipeline_status(run, "failed"))
+    if run.mode == "full":
+        await session.execute(_set_pipeline_status(run, "failed"))
     session.add(_log(run, f"Pipeline run {status}", level="warning", reason=reason))
 
 
@@ -498,15 +893,19 @@ async def list_runs(
     return [PipelineRunSummaryOut.model_validate(_summary(*row)) for row in rows], total
 
 
+def _run_not_found(run_id: uuid.UUID) -> AppError:
+    return AppError(
+        ErrorCode.NOT_FOUND,
+        "Run not found",
+        details={"resource": "pipeline_run", "id": str(run_id)},
+    )
+
+
 async def get_run(session: AsyncSession, pipeline: Pipeline, run_id: uuid.UUID) -> PipelineRunOut:
     """The run with its node states and last logs; 404 unless it is this pipeline's."""
     row = (await session.execute(_runs(pipeline).where(PipelineRun.id == run_id))).first()
     if row is None:
-        raise AppError(
-            ErrorCode.NOT_FOUND,
-            "Run not found",
-            details={"resource": "pipeline_run", "id": str(run_id)},
-        )
+        raise _run_not_found(run_id)
     run, version = row
     logs = (
         await session.execute(
