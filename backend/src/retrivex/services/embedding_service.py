@@ -86,20 +86,43 @@ def batch_size_for(embedder: Embedder) -> int:
     return max(1, min(embedder.batch_size, MAX_BATCH))
 
 
-async def count_embedded(session: AsyncSession, project_id: uuid.UUID, model_id: str) -> int:
+def _in_documents(document_ids: Sequence[uuid.UUID] | None, params: dict[str, Any]) -> str:
+    """SQL limiting `chunks c` to these documents (none of them: no row); "" for None."""
+    if document_ids is None:
+        return ""
+    params["docs"] = list(document_ids)
+    return "AND c.document_id = ANY(CAST(:docs AS uuid[])) "
+
+
+async def count_embedded(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    model_id: str,
+    *,
+    document_ids: Sequence[uuid.UUID] | None = None,
+) -> int:
+    params: dict[str, Any] = {"p": project_id, "m": model_id}
+    within = _in_documents(document_ids, params)
     row = await session.execute(
         text(
-            "SELECT count(*) FROM chunks c WHERE c.project_id = :p AND EXISTS "
+            f"SELECT count(*) FROM chunks c WHERE c.project_id = :p {within}AND EXISTS "
             "(SELECT 1 FROM chunk_embeddings e WHERE e.chunk_id = c.id AND e.model_id = :m)"
         ),
-        {"p": project_id, "m": model_id},
+        params,
     )
     return int(row.scalar_one())
 
 
-async def count_chunks(session: AsyncSession, project_id: uuid.UUID) -> int:
+async def count_chunks(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    document_ids: Sequence[uuid.UUID] | None = None,
+) -> int:
+    params: dict[str, Any] = {"p": project_id}
+    within = _in_documents(document_ids, params)
     row = await session.execute(
-        text("SELECT count(*) FROM chunks WHERE project_id = :p"), {"p": project_id}
+        text(f"SELECT count(*) FROM chunks c WHERE c.project_id = :p {within}"), params
     )
     return int(row.scalar_one())
 
@@ -157,8 +180,10 @@ async def embed_missing(
     *,
     check_cancel: Callable[[], Any] | None = None,
     on_progress: Callable[[int, int], Any] | None = None,
+    document_ids: Sequence[uuid.UUID] | None = None,
 ) -> EmbedReport:
     """Embed the project's chunks that have no vector for `embedder.model_id`, in batches.
+    `document_ids` limits it to the chunks of those documents.
 
     A batch that still fails after a retry is recorded (with its chunk ids) in the report and its
     chunks stay unembedded; the other batches continue. `ProviderUnavailable` (no key, extra not
@@ -167,7 +192,7 @@ async def embed_missing(
     report = EmbedReport(embedder.model_id, embedder.provider, embedder.dim)
     size = batch_size_for(embedder)
     async with sessionmaker() as session:
-        total = await _count_missing(session, project_id, embedder.model_id)
+        total = await _count_missing(session, project_id, embedder.model_id, document_ids)
     done = 0
     last_id: uuid.UUID | None = None
     while True:
@@ -177,12 +202,13 @@ async def embed_missing(
         params: dict[str, Any] = {"p": project_id, "m": embedder.model_id, "n": size}
         if last_id is not None:
             params["last"] = last_id
+        within = _in_documents(document_ids, params)
         async with sessionmaker() as session:
             rows = (
                 await session.execute(
                     text(
                         "SELECT c.id, coalesce(c.embed_text, c.text) AS body FROM chunks c "
-                        f"WHERE c.project_id = :p {keyset}"
+                        f"WHERE c.project_id = :p {keyset}{within}"
                         "AND NOT EXISTS (SELECT 1 FROM chunk_embeddings e "
                         "WHERE e.chunk_id = c.id AND e.model_id = :m) "
                         "ORDER BY c.id LIMIT :n"
@@ -254,13 +280,20 @@ async def count_truncated(
             return None
 
 
-async def _count_missing(session: AsyncSession, project_id: uuid.UUID, model_id: str) -> int:
+async def _count_missing(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    model_id: str,
+    document_ids: Sequence[uuid.UUID] | None = None,
+) -> int:
+    params: dict[str, Any] = {"p": project_id, "m": model_id}
+    within = _in_documents(document_ids, params)
     row = await session.execute(
         text(
-            "SELECT count(*) FROM chunks c WHERE c.project_id = :p AND NOT EXISTS "
+            f"SELECT count(*) FROM chunks c WHERE c.project_id = :p {within}AND NOT EXISTS "
             "(SELECT 1 FROM chunk_embeddings e WHERE e.chunk_id = c.id AND e.model_id = :m)"
         ),
-        {"p": project_id, "m": model_id},
+        params,
     )
     return int(row.scalar_one())
 

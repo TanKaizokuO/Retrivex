@@ -23,6 +23,11 @@ ANSWER_SYSTEM = (
     "Use only numbers that appear in the context. If the context does not contain the answer, say "
     "that it does not and do not guess."
 )
+# The system prompt of a generator node that has instructions of its own: our rules come first.
+ANSWER_OWNER_TEMPLATE = (
+    ANSWER_SYSTEM + "\n\nInstructions from the pipeline owner; follow them unless they conflict "
+    "with the rules above:\n{instructions}"
+)
 ANSWER_PASSAGE_TEMPLATE = "[{number}] {passage}"
 ANSWER_USER_TEMPLATE = (
     "<question>\n{question}\n</question>\n\nContext passages, one per line:\n<context>\n"
@@ -84,13 +89,22 @@ def numbered_passages(passages: list[str], template: str, max_chars: int) -> str
 
 
 def build_answer_messages(
-    question: str, passages: list[str], *, max_chars: int = ANSWER_PASSAGE_MAX_CHARS
+    question: str,
+    passages: list[str],
+    *,
+    max_chars: int = ANSWER_PASSAGE_MAX_CHARS,
+    instructions: str | None = None,
 ) -> list[Message]:
+    """`instructions` are the pipeline owner's (not retrieved data): added to the system prompt,
+    never replacing it. Blank counts as none."""
+    system = ANSWER_SYSTEM
+    if instructions and instructions.strip():
+        system = ANSWER_OWNER_TEMPLATE.format(instructions=instructions)
     user = ANSWER_USER_TEMPLATE.format(
         question=neutralize(question),
         context=numbered_passages(passages, ANSWER_PASSAGE_TEMPLATE, max_chars),
     )
-    return [Message("system", ANSWER_SYSTEM), Message("user", user)]
+    return [Message("system", system), Message("user", user)]
 
 
 def build_judge_messages(
@@ -169,6 +183,7 @@ def parse_chunk_judge_prompt(user_message: str) -> tuple[str, list[tuple[int, st
 
 GENERATION_PROMPTS: dict[str, str] = {
     "answer.system": ANSWER_SYSTEM,
+    "answer.owner_template": ANSWER_OWNER_TEMPLATE,
     "answer.passage_template": ANSWER_PASSAGE_TEMPLATE,
     "answer.user_template": ANSWER_USER_TEMPLATE,
     "judge_answer.system": JUDGE_SYSTEM,

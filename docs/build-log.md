@@ -1061,6 +1061,31 @@ Follow-ups, not changed here:
 - A failed call of the answer generator, the judge or an LLM reranker still adds 0 to the trace.
 - `Volume` has no document count, so contextual cost is over-estimated for many short documents.
 - The estimate API has no chunking method or reranker method fields.
+
+## P25a — Pipeline execution engine and shared services — DONE
+
+Features: F-PIP-01, F-PIP-10 (engine), F-CHK-16 (shared chunking). Nothing runs a pipeline yet: executors, the job and the run endpoints are P25b; resume, single step and `/pipeline/execute` are P25c.
+
+- `pipeline/runner.py`: `run_graph` starts a node when its own parent ends, keeps siblings going past a failure (descendants `skipped` with `blocked_by`), holds embedder, retriever, reranker and generator nodes to 5 at once, and saves all states after every change. A state change and its save are one step under one lock, so a saved `completed` node always has its checkpoint saved with it.
+- `chunking_service.ensure_chunks(ctx, project_id, config, embedder, llm, *, document_ids=None, force=False, on_progress=None)`: extracted from `run_project_chunking`, which calls it. The `project.chunk` result and progress messages are unchanged and `test_chunk_run.py` is unmodified.
+- `embedding_service`: `embed_missing`, `count_embedded`, `count_chunks` take `document_ids`.
+- `services/index_guard.require_idle_index`: one chunk or pipeline job per project.
+- `generate_answer(..., instructions=)` and the documented `answer.owner_template`.
+
+Acceptance: `make check` green (1864 backend unit tests, 2 deselected; 2 frontend tests). 274 integration tests passed in the files touching chunking, embedding, jobs, query, generation and evaluation; the whole `make test-int` suite was left to the orchestrator (shared machine).
+
+Deviations/decisions:
+- The guard locks the project row `FOR NO KEY UPDATE`, as `refuse_second_job` and the old chunk check did, not `FOR UPDATE`, which would block rows that reference the project.
+- The 409 for a chunk run keeps its message; its `details` gain `reason: "index_busy"`.
+- An `AppError` without a `details.reason` is recorded with its lower-cased error code and its own message, not as `internal_error`: the message is already written for users. Database errors are `database_error`.
+- A failed node has `cost_usd` None (unknown): it may have paid for a call before failing. A node that never ran has 0.
+- `run_graph(done=)` takes the earlier states (`{node_id: NodeState}`), not just ids, so that reused nodes keep their output.
+- Added `tests/integration/test_pipeline_services.py` (not in the plan): the document filters and the guard have no caller until P25b.
+
+Follow-ups:
+- P25b: `project_jobs.cancel_project_jobs` cancels any job whose payload has the project id, so deleting a project cancels its pipeline run (the plan expects the next node to fail with `project_missing`).
+||||||| d88907a
+
 ||||||| cf221ce
 
 ## R6b — Fix round: evaluation and judges (review A4) — DONE
