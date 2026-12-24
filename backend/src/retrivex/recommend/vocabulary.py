@@ -22,6 +22,7 @@ from retrivex.analysis.classify import DOC_TYPES
 from retrivex.chunking import registry as chunking_registry
 from retrivex.chunking.base import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
 from retrivex.config import Settings
+from retrivex.pipeline.schema import CONFIG_MODELS
 from retrivex.providers.embeddings.catalogue import (
     UNSUPPORTED_MODELS,
     canonical,
@@ -135,9 +136,15 @@ class Vocabulary:
         return {
             "stages": {s: [t.as_dict() for t in self.stage(s)] for s in STAGES},
             "node_types": [
-                {"type": name, "label": label, "config_schema": None} for name, label in NODE_TYPES
+                {
+                    "type": name,
+                    "label": label,
+                    "config_schema": CONFIG_MODELS[name].model_json_schema(),
+                }
+                for name, label in NODE_TYPES
             ],
-            "node_types_note": "Per-node config schemas are added by the pipeline builder phase.",
+            "node_types_note": "Config schemas per node type; connection rules are at "
+            "GET /pipelines/rules.",
             "enums": {
                 "doc_types": list(DOC_TYPES),
                 "priorities": list(PRIORITIES),

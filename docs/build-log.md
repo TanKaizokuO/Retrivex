@@ -941,3 +941,16 @@ The plan does not cover these; each is in `bench/heldout.py` and its tests.
 - Changed tests: `test_embeddings.py` and `test_augment.py` expected the provider's text in the error; they now expect the status and not the text.
 - Not changed: in a benchmark, a cap reached while a cell is chunked or indexed still shows as failed cells (`bench/` was frozen).
 - Acceptance: `make check` exit 0 (1599 backend unit tests, 2 frontend). Integration on a separate database: 379 of 380 passed; the one failure was `test_query_api.py`, which also expected the provider's text, updated in the same way; that file then passed (14). 22 new tests (12 unit, 10 integration), all failing before the fix.
+
+## P24a — pipeline graph schema, validation, cost view, linear builder — DONE
+
+- Features: F-PIP-08, F-CST-05, F-UI-38 (pure part). New package `retrivex.pipeline`; `GET /vocabulary` now carries the 7 node config schemas. No route, database or migration change (P24b).
+- Acceptance: ruff, mypy and `make check` pass (1726 backend unit tests, 72 new; 2 frontend). No integration run: no database or route changed.
+- Deviations/decisions (all additive to the plan's contract):
+  - The chunker follows `ChunkConfig`'s rule (overlap at most half of `chunk_size`), not the plan's "< size".
+  - `none` is refused in a reranker config; the way to have no reranker is to leave the node out. Values JSONB cannot store (the plan's NUL and surrogates, also non-finite numbers and nesting past 64 levels) are refused.
+  - `validate_graph` also takes `parse_graph`'s issues and accepts `graph=None` (too large), so it returns the whole pure report. `parse_graph` replaces an invalid config with the defaults so the structure and the other nodes are still checked; that graph is for checking only.
+  - `Issue.field` is relative to `config` (`invalid_config` and node checks), to the node (`invalid_node`), or starts with `settings`.
+  - `estimated_cost` also has `prices_verified`.
+  - `cost_view` passes `top_k` = the passages that reach the prompt (retriever, reranker `top_k`, generator `context_chunks`) and `avg_chunk_tokens` = min(`chunk_size`, `context_chars`) / 4, because the estimate uses both only for the generation input. It spells every technique the estimate's way: `pipeline_graph_cost` silently ignores what it does not recognise. `cost/estimate.py` is unchanged.
+- Follow-ups: P24b adds the database findings (`project_required`, documents, `replaces_project_chunks`) to the report's `errors` and `warnings`. `parent_document` can send passages longer than `chunk_size`, so its generation cost is estimated low. P25 should take the retriever's effective `top_k` from `top_k` null = 5, or the reranker's `top_n`.
