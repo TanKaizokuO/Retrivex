@@ -319,8 +319,8 @@ def dump_jsonl(items: Iterable[GoldenItem]) -> str:
 
 @dataclass(frozen=True)
 class CorpusDoc:
-    """One extracted corpus document: filename, manifest group and title, text and the
-    extractor's structure metadata (headings, pages) that chunkers may use."""
+    """One extracted corpus document: filename, manifest group and title, text and the metadata
+    chunkers may use (the extractor's headings and pages, and the file type)."""
 
     name: str
     group: str
@@ -331,7 +331,7 @@ class CorpusDoc:
 
 def load_corpus(corpus_dir: Path) -> list[CorpusDoc]:
     """Extract every document of the corpus manifest once, in manifest order, with the same
-    extractor the API uses."""
+    extractor the API uses. The metadata has the file type, as a project run's chunkers get it."""
     from retrivex.ingest.extraction import extract_file
     from retrivex.ingest.validation import detect_file_type
 
@@ -346,7 +346,7 @@ def load_corpus(corpus_dir: Path) -> list[CorpusDoc]:
                 group=str(entry["group"]),
                 title=str(entry.get("title") or name),
                 text=extraction.text,
-                metadata=dict(extraction.metadata),
+                metadata={**extraction.metadata, "file_type": detect_file_type(name)},
             )
         )
     return docs
