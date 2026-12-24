@@ -13,7 +13,12 @@ import {
   vi,
 } from "vitest";
 
-import { proxyRequest, UPLOAD_INTERRUPTED, type ProxyEnv } from "./api-proxy";
+import {
+  proxyRequest,
+  REQUEST_INTERRUPTED,
+  UPLOAD_INTERRUPTED,
+  type ProxyEnv,
+} from "./api-proxy";
 
 const WEB = "http://web.test";
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
@@ -216,6 +221,19 @@ describe("request headers", () => {
     });
     expect(seen[0]!.headers.cookie).toBe("retrivex_session=tok.en=1");
     expect(seen[1]!.headers.cookie).toBeUndefined();
+  });
+
+  it("sends no session when two cookies disagree: one of them was planted", async () => {
+    await call("/api/v1/auth/me", {
+      headers: {
+        cookie: "retrivex_session=attacker; theme=dark; retrivex_session=victim",
+      },
+    });
+    await call("/api/v1/auth/me", {
+      headers: { cookie: "retrivex_session=same; retrivex_session=same" },
+    });
+    expect(seen[0]!.headers.cookie).toBeUndefined();
+    expect(seen[1]!.headers.cookie).toBe("retrivex_session=same");
   });
 
   it("sends no X-Forwarded-For by default", async () => {
@@ -438,6 +456,56 @@ describe("request bodies", () => {
     expect(asked[0]!["content-type"]).toBeUndefined();
     expect(asked[0]!["content-length"]).toBeUndefined();
   });
+
+  const json = () =>
+    call("/api/v1/auth/login", {
+      method: "POST",
+      headers: { ...SAME_ORIGIN, "content-type": "application/json" },
+      body: chunked(big),
+    });
+
+  it.each([200, 401])(
+    "says nothing about a file when a JSON request is cut (session %i)",
+    async (status) => {
+      dropUploads(status);
+      const response = await json();
+      expect(response.status).toBe(502);
+      await expectNoLeak(response);
+      const { message } = await errorOf(response);
+      expect(message).toBe(REQUEST_INTERRUPTED);
+      expect(message).not.toMatch(/file|upload/i);
+    },
+  );
+
+  it.each([
+    ["an upload", "multipart/form-data; boundary=x"],
+    ["a JSON request", "application/json"],
+  ])(
+    "says the API could not be reached when it dies during %s",
+    async (_, type) => {
+      const dying = http.createServer((request) => {
+        request.once("data", () => {
+          dying.close();
+          dying.closeAllConnections();
+        });
+      });
+      await new Promise<void>((done) => dying.listen(0, "127.0.0.1", done));
+      const { port } = dying.address() as AddressInfo;
+      const response = await call(
+        "/api/v1/documents",
+        {
+          method: "POST",
+          headers: { ...SAME_ORIGIN, "content-type": type },
+          body: chunked(big),
+        },
+        { RETRIVEX_API_URL: `http://127.0.0.1:${port}` },
+      );
+      expect(response.status).toBe(502);
+      expect((await errorOf(response)).message).toBe(
+        "The API could not be reached.",
+      );
+    },
+  );
 });
 
 describe("responses", () => {

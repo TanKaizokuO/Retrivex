@@ -1217,6 +1217,36 @@ Follow-ups:
 - Without `RETRIVEX_WEB_TRUSTED_PROXY`, all visitors share one login throttle (note for P38).
 - Next itself answers 500 for a path with a bad escape (`/api/v1/x/%zz`) before any handler runs; the body says only "Internal Server Error". Next also rewrites `%20` in a query string as `+`, which the API reads the same.
 
+## F1 — fixes: proxy and API client (review F1) — DONE
+
+Findings 1, 2, 4, 5, 6, 7 and part of 8 of the frontend-base review. Finding 3 belongs to P28c, finding 9 to P38. No backend, schema, contract or dependency change.
+
+- **Uploads longer than 5 minutes (1).** Node's HTTP server limits the time to receive a whole request (300 s) and `next start` has no option for it. `frontend/server-preload.mjs` raises it to 1 hour (a 500 MB batch at 2 Mbit/s takes about 35 minutes) and leaves the 60 s header limit; `pnpm start` loads it with `node --import`. New setting `RETRIVEX_WEB_REQUEST_TIMEOUT_SECONDS` (default 3600, in `.env.example`; process environment only; 0 or nonsense gives the default). This corrects the P28b statement that slow uploads are not cut.
+- **Event streams (2).** At most 2 open streams per tab. Further jobs are polled every 3 s (`connected: false`; not while the tab is hidden) and take over a stream when one frees. Hooks on one job share it. Many tabs can still use up the browser's six connections: HTTP/2 in production (P38).
+- **API away (4).** `useJobEvents` no longer gives up: it waits 2, 4, 8, 16, then 30 s, tries at once on `online` or when the tab is shown, and clears the error on recovery. It stops on 401, 403 and 404. This replaces P28b's limit of 5 attempts.
+- **Retries (5).** `ApiError` has `method`; only GET and HEAD are sent again, never an unknown method.
+- **Cut request bodies (6).** A JSON request is told "The request was interrupted. It may be over the size limit.", an upload keeps its wording, and both get "The API could not be reached." when the follow-up question gets no answer. Only an upload is given the recovered 401. A body shorter than its `Content-Length` gets "The request was cut short.".
+- **Cut answers (7).** JSON answers are read in the client's middleware: a cut one is `NETWORK` (so a GET is retried), an unreadable one an `ApiError`. Other `parseAs` values and event streams are not read ahead.
+- **Two session cookies (8, part).** Two that differ are not sent at all. So a planted cookie now makes sign-in bounce back to the login page instead of working in the attacker's account.
+
+Acceptance: `make check` green (1937 backend unit, 219 frontend tests); `pnpm build`. The new behaviour tests failed on the old code first. By hand on the production build, against a fake upstream without a request limit:
+- 345 s upload, default settings: `next start` without the preload 408 at 329 s; `pnpm start` 201 at 347 s.
+- 45 s upload, `pnpm start`: limit 2 s gives 408 at 29 s (Node checks every 30 s), limit 120 s gives 201.
+- The same pair against a standalone build (`NEXT_PRIVATE_STANDALONE=true pnpm build`, `node --import ./server-preload.mjs server.js`): 408 at 29 s and 201.
+
+One `make check` run failed on `test_large_input_is_fast` (`semantic took 2.24s`) at a load average of about 24 on 16 cores; the file passed alone and the second full run was green.
+
+Changed expectations in existing tests: in `sse.test.tsx` the reconnect test now expects 4 streams, not 6 (and is renamed), and hooks are unmounted after each test; in `query-client.test.ts` the error helper now sets `method: "GET"`.
+
+Not verified: no real browser (the hook ran only against a fake `EventSource` in jsdom); no upload near 500 MB or near the hour; no reverse proxy, TLS or HTTP/2; `make test-int` not run.
+
+Follow-ups:
+- P38: copy `frontend/server-preload.mjs` next to the standalone `server.js` (the standalone output does not include it) and start with `node --import ./server-preload.mjs server.js`. Without it uploads are cut again after 5 minutes.
+- P38: the reverse proxy needs its own limits for uploads that allow them, and an idle timeout for request bodies (a stalled one may now hold a connection for an hour); HTTP/2; refuse absolute-form requests (9).
+- P38 or a backend phase: name the cookie `__Host-retrivex_session` when `Secure` (API, proxy and `src/proxy.ts`).
+- Tests that render `useJobEvents` must call Testing Library's `cleanup()` after each test (`globals: false` gives no automatic one), because streams are shared across hooks.
+- `next dev` keeps the 300 s limit.
+
 ## P28c — Design system, shell and auth pages — DONE
 
 Features: F-UI-01, F-UI-02, F-UI-03, login and register; X-CT-01 complete. Phase plan `P28.md` section 4 "P28c" and section 10. No backend, schema or contract change.

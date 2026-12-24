@@ -20,11 +20,15 @@ declare module "@tanstack/react-query" {
 
 const RETRIED_STATUSES = new Set([502, 503, 504]);
 
-/** Two more tries, and only when the server may simply not have been reachable. */
+/**
+ * Two more tries, and only when the server may simply not have been reachable. A query may be a
+ * POST, which may be a paid model call that is still running: only a GET or HEAD is sent again.
+ */
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   return (
     failureCount < 2 &&
     error instanceof ApiError &&
+    (error.method === "GET" || error.method === "HEAD") &&
     (error.code === "NETWORK" || RETRIED_STATUSES.has(error.status))
   );
 }

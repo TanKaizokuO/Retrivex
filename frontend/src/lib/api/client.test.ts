@@ -84,4 +84,84 @@ describe("the client", () => {
     fetchMock.mockRejectedValue(abort);
     expect(await failure()).toBe(abort);
   });
+
+  it("notes the method on the error", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 503 }));
+    expect(await failure()).toMatchObject({ method: "GET" });
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+    await expect(api.POST("/api/v1/auth/logout")).rejects.toMatchObject({
+      code: "NETWORK",
+      method: "POST",
+    });
+  });
+});
+
+/** A 200 whose body gives one chunk and then fails with `error`. */
+function cut(error: unknown) {
+  let pulls = 0;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls++ === 0) {
+          controller.enqueue(new TextEncoder().encode('{"id":'));
+        } else {
+          controller.error(error);
+        }
+      },
+    }),
+    { headers: { "content-type": "application/json" } },
+  );
+}
+
+/** A 200 whose body never ends. */
+const endless = (type: string) =>
+  new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+    headers: { "content-type": type },
+  });
+
+describe("a successful answer", () => {
+  it("that is cut in the middle is a network error", async () => {
+    fetchMock.mockResolvedValue(cut(new TypeError("network error")));
+    const error = await failure();
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 0, code: "NETWORK", method: "GET" });
+  });
+
+  it("keeps an abort during the body an abort", async () => {
+    const abort = new DOMException("aborted", "AbortError");
+    fetchMock.mockResolvedValue(cut(abort));
+    expect(await failure()).toBe(abort);
+  });
+
+  it("that is not JSON is an ApiError", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("<html>internal.host</html>", {
+        headers: { "x-request-id": "req-3" },
+      }),
+    );
+    const error = await failure();
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: 200,
+      code: "UNKNOWN",
+      requestId: "req-3",
+    });
+    expect((error as ApiError).message).not.toContain("internal.host");
+  });
+
+  it("that is empty has no data", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    expect((await api.GET("/api/v1/auth/me")).data).toBeUndefined();
+    fetchMock.mockResolvedValue(new Response(""));
+    expect((await api.GET("/api/v1/auth/me")).data).toBeUndefined();
+  });
+
+  it("is not read ahead for a download or an event stream", async () => {
+    fetchMock.mockResolvedValueOnce(endless("application/json"));
+    const download = await api.GET("/api/v1/auth/me", { parseAs: "stream" });
+    expect(download.data).toBeInstanceOf(ReadableStream);
+    fetchMock.mockResolvedValueOnce(endless("text/event-stream"));
+    const events = await api.GET("/api/v1/auth/me", { parseAs: "stream" });
+    expect(events.data).toBeInstanceOf(ReadableStream);
+  });
 });

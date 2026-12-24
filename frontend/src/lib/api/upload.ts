@@ -100,8 +100,11 @@ export function uploadFiles<P extends UploadPath>(
     xhr.onload = () => {
       settle();
       const failure = () =>
-        errorFromResponse(xhr.status, xhr.responseText, (name) =>
-          xhr.getResponseHeader(name),
+        errorFromResponse(
+          xhr.status,
+          xhr.responseText,
+          (name) => xhr.getResponseHeader(name),
+          "POST",
         );
       if (xhr.status < 200 || xhr.status >= 300) {
         reject(failure());
@@ -115,7 +118,7 @@ export function uploadFiles<P extends UploadPath>(
     };
     xhr.onerror = () => {
       settle();
-      reject(networkError());
+      reject(networkError("POST"));
     };
     xhr.onabort = () => {
       settle();

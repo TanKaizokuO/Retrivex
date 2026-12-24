@@ -8,6 +8,8 @@ export class ApiError extends Error {
   readonly details: Record<string, unknown>;
   /** Seconds to wait, from `Retry-After`. */
   readonly retryAfter: number | null;
+  /** The request's method, when known. Only a GET or HEAD is sent again. */
+  readonly method: string | null;
 
   constructor(init: {
     status: number;
@@ -16,6 +18,7 @@ export class ApiError extends Error {
     requestId?: string | null;
     details?: Record<string, unknown>;
     retryAfter?: number | null;
+    method?: string | null;
   }) {
     super(init.message);
     this.name = "ApiError";
@@ -24,11 +27,13 @@ export class ApiError extends Error {
     this.requestId = init.requestId ?? null;
     this.details = init.details ?? {};
     this.retryAfter = init.retryAfter ?? null;
+    this.method = init.method ?? null;
   }
 }
 
-export function networkError(): ApiError {
+export function networkError(method?: string): ApiError {
   return new ApiError({
+    method,
     status: 0,
     code: "NETWORK",
     message:
@@ -45,9 +50,11 @@ export function errorFromResponse(
   status: number,
   body: string,
   header: (name: string) => string | null,
+  method?: string,
 ): ApiError {
   const wait = Number(header("retry-after") ?? Number.NaN);
   const common = {
+    method,
     status,
     requestId: header("x-request-id"),
     retryAfter: Number.isFinite(wait) && wait >= 0 ? wait : null,
