@@ -1,0 +1,89 @@
+"""The index: one file holding the vectors and, as UTF-8 JSON, the documents and chunks.
+
+It is read with `allow_pickle=False`, so loading it cannot run code, and replaced in one step, so
+a reader never sees half of it.
+"""
+
+import json
+import os
+import tempfile
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+
+class StoreError(Exception):
+    """The index cannot be used; the message says what to do."""
+
+
+class StoreMissing(StoreError):
+    pass
+
+
+class StoreOutdated(StoreError):
+    pass
+
+
+def index_path() -> Path:
+    return Path(os.environ.get("RAG_INDEX_DIR", "").strip() or ".rag_index") / "index.npz"
+
+
+@dataclass
+class Index:
+    key: str  # of the chunker and embedder settings it was built with
+    documents: dict[str, dict[str, Any]]  # document id -> name, file_type, text, created_at
+    chunks: list[dict[str, Any]]
+    vectors: np.ndarray  # one row per chunk
+
+    @classmethod
+    def empty(cls, key: str, dim: int) -> "Index":
+        return cls(key, {}, [], np.empty((0, dim), dtype=np.float32))
+
+    def replace(
+        self,
+        document_id: str,
+        document: dict[str, Any],
+        chunks: list[dict[str, Any]],
+        vectors: list[list[float]],
+    ) -> None:
+        keep = [i for i, c in enumerate(self.chunks) if c["document_id"] != document_id]
+        added = np.asarray(vectors, dtype=np.float32).reshape(len(chunks), self.vectors.shape[1])
+        self.vectors = np.vstack([self.vectors[keep], added])
+        self.chunks = [self.chunks[i] for i in keep]
+        self.chunks += [{**chunk, "document_id": document_id} for chunk in chunks]
+        self.documents[document_id] = document
+
+
+def save(index: Index) -> None:
+    path = index_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = {"key": index.key, "documents": index.documents, "chunks": index.chunks}
+    data = np.frombuffer(json.dumps(records).encode("utf-8"), dtype=np.uint8)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            np.savez(out, vectors=index.vectors, records=data)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def load(key: str, dim: int) -> Index:
+    path = index_path()
+    if not path.exists():
+        raise StoreMissing("nothing has been ingested yet: run `python app.py ingest <path>`")
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            vectors = data["vectors"]
+            records = json.loads(data["records"].tobytes().decode("utf-8"))
+        index = Index(records["key"], records["documents"], records["chunks"], vectors)
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+        raise StoreError(f"the index cannot be read: delete {path} and ingest again") from exc
+    if index.key != key or vectors.ndim != 2 or vectors.shape != (len(index.chunks), dim):
+        raise StoreOutdated(
+            "the index was built with other chunking or embedding settings: run ingest again"
+        )
+    return index

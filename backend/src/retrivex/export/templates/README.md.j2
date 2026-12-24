@@ -1,0 +1,87 @@
+# RAG pipeline
+
+A small question answering app over your own documents. It runs one pipeline, described in
+`pipeline.json`: chunking, embedding, retrieval{% if has_reranker %}, reranking{% endif %} and answering. The code is in
+`ragcore/`.
+
+Without any key the answers are **extractive and offline**: sentences picked from your documents,
+no language model. The output says so (`Provider: fake`).
+
+## Install
+
+Python 3.12:
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+```
+{% if needs_torch %}
+
+This pipeline runs a local model, so the install includes `sentence-transformers` (with PyTorch,
+a large download). The model is downloaded from Hugging Face on first use.
+{% endif %}
+
+## Settings
+
+The app reads environment variables; `.env.example` lists them. To use a `.env` file:
+
+```sh
+cp .env.example .env    # then edit it
+set -a; . ./.env; set +a
+```
+{% if needs_hosted %}
+
+The embedding model is hosted: set {% if needs_cohere %}`COHERE_API_KEY` (and `OPENAI_API_KEY` if pipeline.json
+names an OpenAI model){% else %}`OPENAI_API_KEY`{% endif %} before ingesting. Ingesting and asking then cost money
+and send your text to that provider.
+{% endif %}
+
+## Use
+
+Put your files (text, Markdown, PDF, DOCX, code) in a folder, here `documents/`:
+
+```sh
+python app.py ingest documents
+python app.py query "What are these documents about?"
+```
+
+Ingesting a file of the same name again replaces it. Hidden files, symbolic links, ZIP files,
+unknown types and files over 50 MB are skipped. After changing the chunker or the embedder in
+`pipeline.json`, delete `.rag_index/` and ingest again.
+
+## HTTP API
+
+```sh
+export APP_API_KEY=choose-a-long-secret
+python app.py serve            # http://127.0.0.1:8000, documentation at /docs
+```
+
+In another terminal, with the same `APP_API_KEY`:
+
+```sh
+curl http://127.0.0.1:8000/health
+curl -H "X-API-Key: $APP_API_KEY" -F "file=@documents/notes.md" http://127.0.0.1:8000/ingest
+curl -H "X-API-Key: $APP_API_KEY" -H "Content-Type: application/json" \
+  -d '{"question": "What are these documents about?"}' http://127.0.0.1:8000/query
+```
+
+`POST /ingest` is off until `APP_API_KEY` is set, and takes at most 20 MB. `POST /query` takes
+`question` (up to 2000 characters) and optionally `top_k` (1-50).
+
+Before putting this on a network, set `APP_API_KEY` and put it behind HTTPS. There is no rate
+limit, and files are parsed inside the server process.
+
+## Docker
+
+```sh
+cp .env.example .env    # set APP_API_KEY to use /ingest
+docker compose up --build
+```
+
+Needs Docker Compose 2.24 or newer. The port is open to this machine only. The index is kept in a volume. To ingest a folder without
+the HTTP API:
+
+```sh
+docker compose run --rm -v ./documents:/documents:ro app python app.py ingest /documents
+```

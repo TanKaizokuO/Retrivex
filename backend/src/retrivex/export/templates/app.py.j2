@@ -1,0 +1,525 @@
+"""Ingest documents and answer questions about them.
+
+    python app.py ingest <file or folder>
+    python app.py query "<question>"
+    python app.py serve
+
+The pipeline is in pipeline.json; the code it runs is in ragcore/. No document text, question or
+answer is logged.
+"""
+
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import tempfile
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Any
+
+import anyio
+import typer
+import uvicorn
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import UploadFile
+
+import providers
+import store
+from ragcore.chunking.base import ChunkConfig, ChunkingContext, ChunkingError
+from ragcore.chunking.bridges import build_context
+from ragcore.chunking.registry import chunk_text, get_spec
+from ragcore.errors import AppError
+from ragcore.generation.answer import generate_answer
+from ragcore.ingest.extraction import ExtractionError, extract_file
+from ragcore.ingest.validation import detect_file_type, sanitize_filename
+from ragcore.providers.errors import ProviderError
+from ragcore.retrieval import registry
+from ragcore.retrieval.augment import AUGMENTED_STRATEGIES, Augmenter, run_augmented
+from ragcore.retrieval.base import EmbedFailure, RetrievalError, RetrievalFilters, RetrievalRequest
+from ragcore.retrieval.memory_backend import MemoryChunk, MemorySearchBackend
+
+CONFIG = providers.CONFIG
+MAX_FILE_BYTES = 50 * 1024 * 1024  # ingest from disk
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # POST /ingest
+MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 64 * 1024  # the file and its multipart framing
+MAX_QUESTION_CHARS = 2000
+MAX_TOP_K = 50
+PROJECT_ID = uuid.uuid5(uuid.NAMESPACE_URL, "local-index")
+
+
+class SkipFile(Exception):
+    """A file that is left out; the message says why."""
+
+
+class AnswerFailed(Exception):
+    """The language model call failed; the message carries the reason only."""
+
+
+EXPECTED_ERRORS: tuple[type[Exception], ...] = (
+    store.StoreError,
+    AppError,
+    RetrievalError,
+    ChunkingError,
+    AnswerFailed,
+    *providers.RERANK_ERRORS,
+)
+
+
+def index_key() -> str:
+    """Changes when the chunker or the embedder does: an index built otherwise is not reused."""
+    settings = {"chunker": CONFIG["chunker"], "embedder": CONFIG["embedder"]}
+    return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+
+def load_index() -> store.Index:
+    return store.load(index_key(), CONFIG["embedder"]["dim"])
+
+
+# --- ingest -------------------------------------------------------------------------------------
+
+
+async def process(name: str, path: Path) -> tuple[dict[str, Any], list[dict[str, Any]], list, int]:
+    """(document, chunks, vectors, chunks whose context could not be written) for one file."""
+    file_type = detect_file_type(name)
+    if file_type in ("unknown", "zip"):
+        raise SkipFile("unsupported file type")
+    if path.stat().st_size > MAX_FILE_BYTES:
+        raise SkipFile("larger than 50 MB")
+    extraction = await anyio.to_thread.run_sync(extract_file, path, file_type, name)
+    text = extraction.text
+    if not text.strip():
+        raise SkipFile("no text could be read from it")
+
+    config = ChunkConfig(**CONFIG["chunker"])
+    spec = get_spec(config.method)
+    base = get_spec(config.base_method) if config.method == "contextual" else None
+    needs_embedder = spec.needs_embedder or (base is not None and base.needs_embedder)
+    title = extraction.metadata.get("title") or name
+    if spec.needs_llm or needs_embedder:
+        context = build_context(
+            embedder=providers.get_embedder() if needs_embedder else None,
+            llm=providers.get_llm() if spec.needs_llm else None,
+            title=title,
+        )
+    else:
+        context = ChunkingContext(title=title)
+    context.metadata = {**extraction.metadata, "file_type": file_type}
+    context.doc_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    chunks = await anyio.to_thread.run_sync(chunk_text, text, config, context)
+    if not chunks:
+        raise SkipFile("no text could be read from it")
+    failures = context.stats.get("contextual", {}).get("failures", 0)
+
+    created = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    records, to_embed = [], []
+    for chunk in chunks:
+        metadata = dict(chunk.metadata)
+        embed_text = metadata.pop("embed_text", None)
+        to_embed.append(embed_text or chunk.text)
+        records.append(
+            {
+                "chunk_index": chunk.index,
+                "text": chunk.text,
+                "embed_text": embed_text,
+                "start_char": chunk.start_char,
+                "end_char": chunk.end_char,
+                "metadata": metadata,
+            }
+        )
+    vectors = await providers.get_embedder().embed_documents(to_embed)
+    document = {"name": name, "file_type": file_type, "text": text, "created_at": created}
+    return document, records, vectors, failures
+
+
+async def ingest_files(files: Sequence[tuple[str, Path]]) -> dict[str, Any]:
+    """Add `(name, path)` files to the index; a file of the same name replaces the earlier one."""
+    report: dict[str, Any] = {"ingested": [], "skipped": [], "failed": [], "notes": []}
+    dim = CONFIG["embedder"]["dim"]
+    try:
+        index = load_index()
+    except store.StoreMissing:
+        index = store.Index.empty(index_key(), dim)
+    except store.StoreOutdated:
+        index = store.Index.empty(index_key(), dim)
+        report["notes"].append(
+            "the old index was built with other settings: it is replaced, so ingest its files again"
+        )
+    for name, path in files:
+        try:
+            document, records, vectors, failures = await process(name, path)
+        except SkipFile as exc:
+            report["skipped"].append({"name": name, "reason": str(exc)})
+            continue
+        except ProviderError as exc:
+            report["failed"].append({"name": name, "reason": f"provider error: {exc.reason}"})
+            continue
+        except (ExtractionError, ChunkingError, OSError, ValueError, KeyError, RuntimeError) as exc:
+            reason = str(exc) if isinstance(exc, ExtractionError) else type(exc).__name__
+            report["failed"].append({"name": name, "reason": reason})
+            continue
+        index.replace(str(uuid.uuid5(uuid.NAMESPACE_URL, name)), document, records, vectors)
+        report["ingested"].append({"name": name, "chunks": len(records)})
+        if failures:
+            report["notes"].append(
+                f"{name}: the model wrote no context for {failures} chunks; "
+                "a plain one was used instead"
+            )
+    if report["ingested"]:
+        store.save(index)
+    return report
+
+
+def find_files(root: Path) -> tuple[list[tuple[str, Path]], list[tuple[str, str]]]:
+    """([(name, path)], [(name, why it was left out)]) for a file or a folder."""
+    if root.is_file():
+        return [(root.name, root)], []
+    files: list[tuple[str, Path]] = []
+    skipped: list[tuple[str, str]] = []
+    for folder, folders, names in os.walk(root, followlinks=False):
+        here = Path(folder)
+        entered = []
+        for child in sorted(folders):
+            name = (here / child).relative_to(root).as_posix() + "/"
+            if child.startswith("."):
+                skipped.append((name, "hidden"))
+            elif (here / child).is_symlink():
+                skipped.append((name, "a symbolic link"))
+            else:
+                entered.append(child)
+        folders[:] = entered
+        for child in names:
+            path = here / child
+            name = path.relative_to(root).as_posix()
+            if child.startswith("."):
+                skipped.append((name, "hidden"))
+            elif path.is_symlink():
+                skipped.append((name, "a symbolic link"))
+            elif path.is_file():
+                files.append((name, path))
+    return sorted(files), sorted(skipped)
+
+
+# --- query --------------------------------------------------------------------------------------
+
+
+async def answer(question: str, top_k: int | None = None) -> dict[str, Any]:
+    """Answer from the index. `top_k` overrides how many passages the answer is written from."""
+    index = load_index()
+    retriever = CONFIG["retriever"]
+    generator = CONFIG["generator"]
+    reranking = CONFIG["reranker"]
+    reranker = providers.get_reranker()  # first: a missing key or extra fails before any call
+
+    depth = retriever["top_k"]
+    context_chunks = generator["context_chunks"]
+    keep = reranking["top_k"] if reranking else 0
+    top_n = reranking["top_n"] if reranking else 0
+    if top_k is not None:
+        context_chunks = top_k
+        if reranking:
+            keep, top_n, depth = top_k, max(top_n, top_k), max(depth, top_k)
+        else:
+            depth = top_k
+
+    method = retriever["method"]
+    implied = AUGMENTED_STRATEGIES.get(method)
+    kind = implied or retriever["augmentation"]
+    base_name = "hybrid" if implied else method
+    embedder = providers.get_embedder()
+    llm = providers.get_llm()
+    augmenter = Augmenter(llm) if kind else None
+
+    async def embed(texts: Sequence[str]) -> list[list[float]]:
+        try:
+            return await embedder.embed_documents(list(texts))
+        except ProviderError as exc:
+            raise EmbedFailure(exc.reason) from exc
+
+    filters = retriever["filters"]
+    request = RetrievalRequest(
+        query=question,
+        query_vector=await embedder.embed_query(question),
+        top_k=depth,
+        fetch_k=retriever["fetch_k"],
+        alpha=retriever["alpha"],
+        mmr_lambda=retriever["mmr_lambda"],
+        filters=RetrievalFilters(**filters) if filters else None,
+        parent_size=retriever["parent_size"],
+        window=retriever["window"],
+        variants=retriever["variants"],
+        children=tuple(retriever["children"]) if retriever["children"] else None,
+        rrf_k=retriever["rrf_k"],
+        base_method=base_name,
+        embed=embed,
+        augmenter=augmenter,
+    )
+    chunks = [
+        MemoryChunk(
+            chunk_id=uuid.uuid5(uuid.UUID(c["document_id"]), str(c["chunk_index"])),
+            project_id=PROJECT_ID,
+            document_id=uuid.UUID(c["document_id"]),
+            vector=vector,
+            file_type=index.documents[c["document_id"]]["file_type"],
+            created_at=index.documents[c["document_id"]]["created_at"],
+            **{k: v for k, v in c.items() if k != "document_id"},
+        )
+        for c, vector in zip(index.chunks, index.vectors, strict=True)
+    ]
+    texts = {uuid.UUID(key): value["text"] for key, value in index.documents.items()}
+    backend = MemorySearchBackend(chunks, PROJECT_ID, documents=texts)
+
+    notes: list[str] = []
+    if augmenter is not None:
+        augmentation = await augmenter.generate(kind, question, retriever["variants"])
+        base = registry.get_strategy(base_name)
+        result = await run_augmented(backend, request, augmentation, base, stage=method)
+    else:
+        result = await registry.get_strategy(method)(backend, request)
+    degraded = result.status != "ok"
+    notes.extend(result.notes)
+    passages = result.chunks
+    if reranker is not None:
+        reranked = await reranker.rerank(question, passages[:top_n], keep)
+        passages = reranked.items
+        notes.extend(reranked.notes)
+        if reranked.status != "ok":
+            degraded = True
+            notes.append(f"reranking {reranked.status}: {reranked.error}")
+
+    written = await generate_answer(
+        llm,
+        question,
+        passages,
+        temperature=generator["temperature"],
+        max_tokens=generator["max_tokens"],
+        context_chunks=context_chunks,
+        max_chars=generator["context_chars"],
+        instructions=generator["system_prompt"],
+    )
+    if written.status == "failed":
+        reason = (written.error or "unknown").split(":")[0]
+        raise AnswerFailed(f"the language model call failed: {reason}")
+    status = "degraded" if degraded else "ok"
+    if written.status == "skipped":
+        status = "no_context"
+    sources = [
+        {
+            "n": number,
+            "document": index.documents[str(chunk.document_id)]["name"],
+            "chunk_id": str(chunk.chunk_id),
+            "score": round(chunk.score, 4),
+            "text": chunk.text,
+        }
+        for number, chunk in enumerate(passages[:context_chunks], start=1)
+    ]
+    return {
+        "answer": written.text,
+        "sources": sources,
+        "provider": llm.provider,
+        "model": written.model or llm.default_model,
+        "status": status,
+        "notes": [*notes, *written.notes],
+    }
+
+
+# --- HTTP ---------------------------------------------------------------------------------------
+
+
+class LimitBody:
+    """Stops reading a request body past `MAX_BODY_BYTES`."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        total = 0
+
+        async def limited() -> Any:
+            nonlocal total
+            message = await receive()
+            total += len(message.get("body", b""))
+            if total > MAX_BODY_BYTES:
+                raise HTTPException(413, "the request body is too large")
+            return message
+
+        await self.app(scope, limited if scope["type"] == "http" else receive, send)
+
+
+api = FastAPI(title="RAG pipeline")
+api.add_middleware(LimitBody)
+ingest_lock = asyncio.Lock()
+
+
+class Question(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
+    top_k: int | None = Field(default=None, ge=1, le=MAX_TOP_K)
+
+
+def api_key() -> str | None:
+    return os.environ.get("APP_API_KEY", "").strip() or None
+
+
+def check_key(given: str | None, expected: str) -> None:
+    if given is None or not hmac.compare_digest(given.encode(), expected.encode()):
+        raise HTTPException(401, "a valid X-API-Key header is required")
+
+
+@api.exception_handler(AppError)
+@api.exception_handler(store.StoreError)
+@api.exception_handler(RetrievalError)
+@api.exception_handler(ChunkingError)
+@api.exception_handler(AnswerFailed)
+async def expected_error(request: Request, exc: Exception) -> JSONResponse:
+    return error_response(exc)
+
+
+for error_type in providers.RERANK_ERRORS:
+    api.add_exception_handler(error_type, expected_error)
+
+
+def error_response(exc: Exception) -> JSONResponse:
+    if isinstance(exc, ProviderError):  # the reason only, never what the provider replied
+        return JSONResponse({"detail": f"provider error: {exc.reason}"}, status_code=502)
+    if isinstance(exc, store.StoreError):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+    if isinstance(exc, AnswerFailed):
+        return JSONResponse({"detail": str(exc)}, status_code=502)
+    status = getattr(exc, "status_code", 400)
+    return JSONResponse({"detail": str(exc)}, status_code=status)
+
+
+@api.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@api.post("/query")
+async def query_route(
+    body: Question, x_api_key: Annotated[str | None, Header()] = None
+) -> dict[str, Any]:
+    expected = api_key()
+    if expected is not None:
+        check_key(x_api_key, expected)
+    return await answer(body.question, body.top_k)
+
+
+async def save_uploads(
+    uploads: Sequence[UploadFile], folder: Path
+) -> tuple[list[tuple[str, Path]], list[dict[str, str]]]:
+    """Each upload under a random name in `folder`: the client's name is never a path."""
+    files: list[tuple[str, Path]] = []
+    skipped: list[dict[str, str]] = []
+    total = 0
+    for upload in uploads:
+        name = sanitize_filename(upload.filename)
+        if name is None:
+            skipped.append({"name": "", "reason": "no file name"})
+            continue
+        target = folder / uuid.uuid4().hex
+        with target.open("wb") as out:
+            while block := await upload.read(1024 * 1024):
+                total += len(block)
+                if total > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, "the upload is larger than 20 MB")
+                out.write(block)
+        files.append((name, target))
+    return files, skipped
+
+
+@api.post("/ingest")
+async def ingest_route(
+    request: Request, x_api_key: Annotated[str | None, Header()] = None
+) -> JSONResponse:
+    expected = api_key()
+    if expected is None:
+        raise HTTPException(503, "ingestion over HTTP is off: set APP_API_KEY to turn it on")
+    check_key(x_api_key, expected)  # before the body is read
+    async with request.form() as form:
+        uploads = [value for _, value in form.multi_items() if isinstance(value, UploadFile)]
+        if not uploads:
+            raise HTTPException(422, "send the files as multipart/form-data")
+        with tempfile.TemporaryDirectory() as folder:
+            files, skipped = await save_uploads(uploads, Path(folder))
+            async with ingest_lock:
+                report = await ingest_files(files)
+    report["skipped"].extend(skipped)
+    return JSONResponse(report, status_code=200 if report["ingested"] else 422)
+
+
+# --- command line -------------------------------------------------------------------------------
+
+cli = typer.Typer(add_completion=False, no_args_is_help=True, pretty_exceptions_enable=False)
+
+
+def fail(message: str) -> None:
+    typer.echo(f"error: {message}", err=True)
+    raise typer.Exit(1)
+
+
+@cli.command()
+def ingest(path: Annotated[Path, typer.Argument(help="A file or a folder.")]) -> None:
+    """Read documents into the index."""
+    if not path.exists():
+        fail(f"no such file or folder: {path}")
+    files, left_out = find_files(path)
+    for name, reason in left_out:
+        typer.echo(f"skipped {name}: {reason}")
+    try:
+        report = asyncio.run(ingest_files(files))
+    except EXPECTED_ERRORS as exc:
+        fail(str(exc))
+    for entry in report["ingested"]:
+        typer.echo(f"ingested {entry['name']} ({entry['chunks']} chunks)")
+    for entry in report["skipped"]:
+        typer.echo(f"skipped {entry['name']}: {entry['reason']}")
+    for entry in report["failed"]:
+        typer.echo(f"failed {entry['name']}: {entry['reason']}", err=True)
+    for note in report["notes"]:
+        typer.echo(f"note: {note}")
+    if not report["ingested"]:
+        fail("nothing was ingested")
+    typer.echo(f"index: {store.index_path()}")
+
+
+@cli.command()
+def query(
+    question: str,
+    top_k: Annotated[int | None, typer.Option(min=1, max=MAX_TOP_K)] = None,
+) -> None:
+    """Answer a question from the ingested documents."""
+    if not 1 <= len(question) <= MAX_QUESTION_CHARS:
+        fail(f"a question has 1-{MAX_QUESTION_CHARS} characters")
+    try:
+        result = asyncio.run(answer(question, top_k))
+    except EXPECTED_ERRORS as exc:
+        fail(str(exc))
+    typer.echo(result["answer"] or "No passage matched, so there is no answer.")
+    if result["sources"]:
+        typer.echo("\nSources:")
+        for source in result["sources"]:
+            typer.echo(f"[{source['n']}] {source['document']} (score {source['score']})")
+    provider = result["provider"]
+    if provider == "fake":
+        provider += " (offline extractive answer, no language model)"
+    typer.echo(f"\nProvider: {provider}\nStatus: {result['status']}")
+    for note in result["notes"]:
+        typer.echo(f"note: {note}")
+
+
+@cli.command()
+def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Serve the HTTP API."""
+    if api_key() is None:
+        typer.echo("APP_API_KEY is not set: /ingest is off and /query needs no key.")
+    uvicorn.run(api, host=host, port=port)
+
+
+if __name__ == "__main__":
+    cli()
