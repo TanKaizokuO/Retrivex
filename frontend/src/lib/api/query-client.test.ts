@@ -1,6 +1,8 @@
 import { MutationObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { $api } from "./client";
+
 import { toast } from "@/components/ui/toast";
 
 import { ApiError } from "./errors";
@@ -10,8 +12,8 @@ vi.mock("@/components/ui/toast", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-const failing = (status: number, code: string) =>
-  new ApiError({ status, code, message: code });
+const failing = (status: number, code: string, method: string | null = "GET") =>
+  new ApiError({ status, code, message: code, method });
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -60,6 +62,32 @@ describe("retries", () => {
 
   it.each([400, 401, 404, 422, 429, 500])("does not retry %i", (status) => {
     expect(shouldRetry(0, failing(status, "X"))).toBe(false);
+  });
+
+  it.each(["POST", "PUT", "PATCH", "DELETE", null])(
+    "does not retry the method %s",
+    (method) => {
+      expect(shouldRetry(0, failing(504, "X", method))).toBe(false);
+      expect(shouldRetry(0, failing(0, "NETWORK", method))).toBe(false);
+    },
+  );
+
+  it.each([
+    ["post", "/api/v1/auth/logout", 1],
+    ["get", "/api/v1/auth/me", 3],
+  ] as const)("sends a %s query's request %s %i times on 504", async (...args) => {
+    const [method, path, times] = args;
+    const fetchMock = vi.fn(async () => new Response("", { status: 504 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const options =
+      method === "post"
+        ? $api.queryOptions("post", path as "/api/v1/auth/logout")
+        : $api.queryOptions("get", path as "/api/v1/auth/me");
+    await expect(
+      makeQueryClient().fetchQuery({ ...options, retryDelay: 0 } as never),
+    ).rejects.toMatchObject({ status: 504 });
+    expect(fetchMock).toHaveBeenCalledTimes(times);
+    vi.unstubAllGlobals();
   });
 
   it("never retries a mutation", async () => {
