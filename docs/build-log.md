@@ -1484,3 +1484,68 @@ Follow-ups:
 - P36: see the routes above; the dialog should say that `system_prompt` and metadata filters are exported as text.
 - The exported server checks no `Host` header (DNS rebinding can reach a keyless local app) and parses files in its
   own process.
+
+## P30a and P30b — pipeline graph helper; project page, files and chunking — DONE
+
+Features: F-UI-10, F-UI-11, F-UI-12, F-UI-17, F-UI-19 (page states), and the graph half of F-UI-15. Commits: P30a,
+a P29 fix, P30b. No migration, no new dependency, no route or schema change.
+
+- P30a: `lib/pipeline-graph.ts` (`buildLinearGraph`, `graphFromChoices`; the only graph builder in the frontend, to
+  be extended by P31, P33, P34 and P36), `lib/use-create-pipeline.ts`, `lib/features.ts` (`BUILDER_READY = false`).
+  `pipeline-graph.fixtures.json` is compared with `pipeline/build.py` by a unit test and posted to `POST /pipelines`
+  by an integration test.
+- P30b: `/projects/[id]`; `components/project/` (`project-view`, `header`, `upload-panel`, `file-list`,
+  `chunk-run-panel`, `corpus-config`, `use-project-job`), `lib/api/job-results.ts`.
+- P30c mounts in `project-view.tsx`, at the comment between `ChunkRunPanel` and `CorpusConfig`; `useProjectJob`
+  follows its jobs and `isAnalysisResult` guards their results.
+
+Acceptance: `test_pipeline_graph_fixtures.py` passes (unit; integration on `rtx_p28_1`); `make check` green (2030 backend unit, 361 frontend);
+`pnpm build` green. Checked by hand on the production build in headless Chrome against the real API with the stub
+model, light and dark, 360 and 1280 px: upload of the sample corpus with a `.doc` refused in the browser and an
+unreadable PDF failing on the server, a chunk run, a reload during a second run (9,302 chunks) that showed its
+progress again, the replace confirmation, removal of a file, archive and unarchive, deletion of the project, the
+not-found page. No page scrolled sideways. The console showed the 401 of the signed-out session check, 404s for
+pages not built yet and the expected 404 and 422 of the missing project.
+
+Deviations and decisions:
+- Overlap is at most half the chunk size, as the API has it, not merely below the size as the plan says.
+- Two backend test files are new; no backend code changed.
+- The page reads the id with `useParams` inside `<Suspense>`, as the dataset page does. An id that is not a UUID is
+  422 and shows an error with Retry, not "Project not found", which is kept for a 404.
+- On an archived project Reprocess and Remove are disabled too. Run is disabled while files are processing.
+  Reprocess asks first when the file has chunks. A failed row also has a visible Reprocess button.
+- While a deletion is in progress the panels are hidden, so nothing of the project is requested.
+- P29's `UploadZone` now says how many refused files are beyond the 200 rows it shows.
+- No frozen file changed. `lib/api/job-results.ts` is new beside the client, as the plan names it.
+
+Not verified: the whole `make test-int` (left to the orchestrator); a 409 in a real browser (unit test only); a
+folder or ZIP upload on this page by hand; paging past 100 files by hand; keyboard-only use; a screen reader;
+browsers other than Chrome; any paid provider.
+
+Follow-ups:
+- `PipelineOut` nodes have optional `config` and `position` in the contract, so P34 must map a stored pipeline to
+  `PipelineGraph`.
+- A run that finished while nobody was on the page leaves no result to show; only running jobs are picked up.
+- The result of a run stays as it was when a file is removed afterwards, until dismissed.
+
+## P32 — Strategy guide pages — DONE
+
+Features: F-UI-25, F-UI-26 (UI half). Phase plan `P32.md`. No backend, schema, contract or dependency change, and no frozen file.
+
+- **`/guide`:** public; tabs for chunking, retrieval and reranking with counts, search and four filters, comparison of up to 3 (across tabs). `?category=` picks the tab, `?category=&strategy=` opens the drawer.
+- **For P34:** `components/guide/strategy-drawer.tsx`, `StrategyDrawer({strategy, onClose, onSelect})`; `strategy.id` is any registry id or alias of the category; it needs only the query client. `lib/guide.ts` has `StrategyRef`, the labels and `DEFAULT_STRATEGY` (what a node with no method opens). `onSelect` is a paired strategy: pass it back as `strategy`.
+
+Acceptance: `make check` and `pnpm build`. By hand on the production build (web 3132, API 8132, database `rtx_p37_1`) in headless Chrome, signed out and signed in: each tab, filters combined and the empty result, 3 compared and a refused 4th, the table and its scrolling by keyboard at 360 px, the drawer by keyboard (focus kept inside, Escape, focus back on the card), a paired strategy with Back and Forward, Copy, shared links with ids and aliases, unknown ids and categories, leaving with the drawer open, a slow network, a blocked API with Retry, light and dark at 360 and 1280 px. The only call that answers 401 is the navigation's `/auth/me`, which does not redirect.
+
+Deviations and decisions:
+- **History:** opening or switching the drawer adds an entry; closing goes back past all of them, so Back after closing does not reopen it. A shared link has nothing to go back to: closing rewrites it to `?category=`. Changing tab replaces the entry.
+- The tab behind the drawer does not change when a paired strategy is in another category, so the card that opened it can take the focus back.
+- A `strategy` without a valid `category` is ignored: an id alone does not name a strategy. An id with other characters than letters, digits, `_` and `-` is "not in the guide" without a request (`..` in a path would reach another route).
+- The drawer also shows the entry's `guidance`; the page says that the ratings are advice, not measurements.
+- The plan assumed an app that was still a scaffold (section 2); the code on main was used. `Strategy` was already in `types.ts`.
+
+Not verified: a screen reader; Firefox and Safari (the table's keyboard scrolling relies on the browser making a scroll box focusable); a real touch device. "Copy failed" only in the unit test.
+
+Follow-ups:
+- `Tabs` with a count has the accessible name "Chunking8", without a space.
+- Unrelated to this page: with no `local` extra, the default reranker (`cross_encoder`) is listed as unavailable.
