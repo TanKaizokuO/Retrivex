@@ -1246,3 +1246,77 @@ Follow-ups:
 - P38 or a backend phase: name the cookie `__Host-retrivex_session` when `Secure` (API, proxy and `src/proxy.ts`).
 - Tests that render `useJobEvents` must call Testing Library's `cleanup()` after each test (`globals: false` gives no automatic one), because streams are shared across hooks.
 - `next dev` keeps the 300 s limit.
+
+## P28c — Design system, shell and auth pages — DONE
+
+Features: F-UI-01, F-UI-02, F-UI-03, login and register; X-CT-01 complete. Phase plan `P28.md` section 4 "P28c" and section 10. No backend, schema or contract change.
+
+- **Tokens:** `app/globals.css`, light and dark through `light-dark()`; Tailwind's default palette is removed, so only the tokens exist. `page` (1200 px column) and `link` utilities.
+- **Components:** every name and prop of the section 10 tables, in `components/ui/` and `components/`; `lib/format.ts`; `lib/theme.ts`.
+- **Shell:** layout (Geist from the `geist` package, theme script, skip link, navigation, toasts, query provider), `not-found`, `error`, `global-error`, `/`, `/login`, `/register`. Scaffold SVGs deleted.
+- **Headers:** CSP without a nonce, `nosniff`, `Referrer-Policy: same-origin`, no `X-Powered-By`.
+- **After sign-out (review F1):** sign-out clears the query cache, and a page restored from the back/forward cache is loaded again.
+- **New runtime dependencies** (all of the P28c list, so later phases do not touch the lockfile): `radix-ui`, `lucide-react`, `geist`, `fflate`, `@xyflow/react`, `zustand`, `recharts`, `react-is`.
+
+Acceptance: `make check` green (backend 1933 passed, 2 deselected; frontend 209 passed in 16 files); `pnpm build`. By hand on the production build (web 3128, API 8128, database `rtx_p28_1`): with curl through the web port, register 201, sign-in with the cookie, `/auth/me` 200, a 12,150,000-byte text upload 201 with the same SHA-256, a POST without `Origin` 403, a chunk job's events arriving one by one with `curl -N` and gzip offered (queued, running, completed; a second job cancelled), the security headers, `/`, `/login`, `/register`, a 404, and `/dashboard` and `/projects/abc?x=1&y=2` redirecting to `/login?next=...`. These curl checks ran before the last component fixes, which touch no server code. In headless Chrome: screenshots of `/`, `/login`, `/register`, not-found and a temporary page with every component (not committed), light and dark at 360 and 1280 px, no horizontal page scroll, no CSP violation; skip link and Tab order; theme chosen by keyboard, kept over a reload with `data-theme` set before `<body>`; register then sign-in to `next`; dialog, drawer, confirm and menu focus and Escape; Back after sign-out (restored from the cache, reloaded, no account shown). `make test-int` was not run (no API change).
+
+Not verified: a screen reader; Firefox and Safari; `global-error` and `error` in a browser; a real touch device.
+
+Deviations/decisions:
+- Registering signs in straight away and goes to `next` (the API's register does not sign in).
+- `Button` is `type="button"` unless told otherwise. A loading button uses `aria-disabled`, so it keeps the focus.
+- `ScoreBar` takes a score from 0 to 1; its default bands are the spec's (0.8 high, 0.6 medium).
+- `Th` takes `sort` as `ascending | descending | none`, and `numeric` to stand right-aligned above numeric cells (otherwise left; browsers centre heads by default). `LoadingState` is three skeleton lines with a screen-reader label.
+- Besides the listed files: `components/ui/overlay.ts` (close on hide, focus return), `components/theme-script.tsx`, `lib/theme.ts`. `vitest.setup.ts` now unmounts after each test.
+- The title is "Retrivex - RAG Visualization" by default and "%s | Retrivex" per page. No page transition.
+- No P28b behaviour changed; only the comment in `lib/session.ts` was corrected.
+
+Follow-ups for later phases:
+- Wrap a page in `<div className="page">` and start it with `PageHeader`; the builder leaves `page` out. `main` is in the layout.
+- `cn` does not merge classes: a `className` must not repeat a property the component already sets.
+- A mutation whose error is shown in place (including `ConfirmDialog`'s `onConfirm`) needs `meta: { silent: true }`, or it also toasts.
+- A `Tooltip` child and a `Menu` trigger must be one element that takes a ref. Give every `Table` an `aria-label` or a caption.
+- Overlays close themselves when their page is hidden; page state survives, so effects must be safe to run twice.
+- Until the other pages exist, the navigation's links prefetch them and get 404 (visible in the browser console only).
+- `favicon.ico` is still the scaffold's.
+- A page restored by Back may show for an instant before it reloads.
+- `make check` type-checks without a build, so Next's generated helpers (`LayoutProps`, `PageProps`, `RouteContext`) fail in a clean checkout: type props by hand (the scaffold layout used one; replaced).
+
+## P25c — resume, single step and stateless execute — DONE
+
+Features: F-PRJ-07, F-PRJ-09, F-PIP-09, F-PIP-10. No migration, no new dependency; API contract regenerated.
+Routes (all 202, all `limit_model_calls`): `POST /pipelines/{id}/runs/{run_id}/resume`,
+`POST /pipelines/{id}/nodes/{node_id}/run`, `POST /pipeline/execute` (job `pipeline.execute`).
+
+- `services/pipeline_service.py`: `resume_run`, `start_run(..., node_id=)`, `queue_execute`, the `pipeline.execute`
+  job with an in-memory `RunStore`. `run_pipeline` now starts from the nodes already `completed` on the run row.
+
+Acceptance: `tests/integration/test_pipeline_resume.py` (new) and the pipeline, chunk, project and job integration
+files pass; `make check` green.
+
+Deviations and decisions:
+- **Total cost of a resumed run** includes what earlier attempts spent on nodes that were run again or dropped
+  (kept in `pipeline_runs.input.earlier_cost_usd`), so it can exceed the sum over `node_states`. A failed or
+  interrupted node may have paid, so after resuming one the total stays null even when the retry succeeds.
+- **Nothing is reused** if a selected document is no longer ready or the chunk ids changed. This is checked when the
+  resume is queued and again when its job starts. A resume keeps the run's document selection: documents added
+  since are left out.
+- **A `node` run never changes the pipeline's status**: it says nothing of the whole graph. A resume of a `full` run
+  of an older version does not change it either.
+- Only the job named on the run row may write or settle it (`run.job_id`, besides the lease).
+- A resumed run clears `error`, `output`, `started_at` and `completed_at`; `started_at` is that of the latest attempt.
+- A resume of a run that is pending, running or completed is 409 `run_not_resumable`; of two resumes at once the
+  loser gets that or 409 `index_busy`.
+  A resume sent after the run ended but before its job did is also 409 `index_busy`.
+- A single step needs the whole graph to be valid, and a `query` only if it runs a retriever, reranker or generator.
+- `/pipeline/execute` results hold completed nodes, errors hold failed ones; a skipped node is in neither.
+  `project_id` missing is 400 `invalid_pipeline` (`project_required`). Its job payload holds the query and graph,
+  which `GET /jobs` shows to the owner.
+- `pipeline_store.delete` locks the run rows before the pipeline row, the order a resume takes them in.
+
+Not verified: the whole `make test-int` (left to the orchestrator); any real paid provider (stubs only); the
+delete-versus-resume lock order under load.
+
+Follow-ups:
+- A single step on the chunker that re-chunks leaves those chunks without vectors until an embedder node runs.
+- There is no "cancel" or "resume" for `pipeline.execute` beyond `POST /jobs/{id}/cancel`.
