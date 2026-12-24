@@ -16,8 +16,10 @@ export function isSignedOut(error: unknown): boolean {
 }
 
 /**
- * On such an error, leave for the login page with a full load (it drops the query cache and the
- * hidden pages) and come back afterwards. Does nothing on the sign-in pages themselves.
+ * On such an error, leave for the login page with a full load, which starts with an empty query
+ * cache and no hidden pages, and come back afterwards. The page that was left may be kept by the
+ * browser for the Back button; `app/providers.tsx` loads it again if it comes back. Does nothing
+ * on the sign-in pages themselves.
  */
 export function redirectIfSignedOut(
   error: unknown,

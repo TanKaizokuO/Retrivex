@@ -1188,3 +1188,38 @@ Follow-ups:
 - P28c: the error type of `$api` hooks is the contract's 422 body; narrow with `toApiError`. Read `GET /auth/me` with `meta: { anonymous: true }`. Run `uploadFiles` inside `useMutation`, so a 401 leads to the login page.
 - Without `RETRIVEX_WEB_TRUSTED_PROXY`, all visitors share one login throttle (note for P38).
 - Next itself answers 500 for a path with a bad escape (`/api/v1/x/%zz`) before any handler runs; the body says only "Internal Server Error". Next also rewrites `%20` in a query string as `+`, which the API reads the same.
+
+## P28c — Design system, shell and auth pages — DONE
+
+Features: F-UI-01, F-UI-02, F-UI-03, login and register; X-CT-01 complete. Phase plan `P28.md` section 4 "P28c" and section 10. No backend, schema or contract change.
+
+- **Tokens:** `app/globals.css`, light and dark through `light-dark()`; Tailwind's default palette is removed, so only the tokens exist. `page` (1200 px column) and `link` utilities.
+- **Components:** every name and prop of the section 10 tables, in `components/ui/` and `components/`; `lib/format.ts`; `lib/theme.ts`.
+- **Shell:** layout (Geist from the `geist` package, theme script, skip link, navigation, toasts, query provider), `not-found`, `error`, `global-error`, `/`, `/login`, `/register`. Scaffold SVGs deleted.
+- **Headers:** CSP without a nonce, `nosniff`, `Referrer-Policy: same-origin`, no `X-Powered-By`.
+- **After sign-out (review F1):** sign-out clears the query cache, and a page restored from the back/forward cache is loaded again.
+- **New runtime dependencies** (all of the P28c list, so later phases do not touch the lockfile): `radix-ui`, `lucide-react`, `geist`, `fflate`, `@xyflow/react`, `zustand`, `recharts`, `react-is`.
+
+Acceptance: `make check` green (backend 1933 passed, 2 deselected; frontend 209 passed in 16 files); `pnpm build`. By hand on the production build (web 3128, API 8128, database `rtx_p28_1`): with curl through the web port, register 201, sign-in with the cookie, `/auth/me` 200, a 12,150,000-byte text upload 201 with the same SHA-256, a POST without `Origin` 403, a chunk job's events arriving one by one with `curl -N` and gzip offered (queued, running, completed; a second job cancelled), the security headers, `/`, `/login`, `/register`, a 404, and `/dashboard` and `/projects/abc?x=1&y=2` redirecting to `/login?next=...`. These curl checks ran before the last component fixes, which touch no server code. In headless Chrome: screenshots of `/`, `/login`, `/register`, not-found and a temporary page with every component (not committed), light and dark at 360 and 1280 px, no horizontal page scroll, no CSP violation; skip link and Tab order; theme chosen by keyboard, kept over a reload with `data-theme` set before `<body>`; register then sign-in to `next`; dialog, drawer, confirm and menu focus and Escape; Back after sign-out (restored from the cache, reloaded, no account shown). `make test-int` was not run (no API change).
+
+Not verified: a screen reader; Firefox and Safari; `global-error` and `error` in a browser; a real touch device.
+
+Deviations/decisions:
+- Registering signs in straight away and goes to `next` (the API's register does not sign in).
+- `Button` is `type="button"` unless told otherwise. A loading button uses `aria-disabled`, so it keeps the focus.
+- `ScoreBar` takes a score from 0 to 1; its default bands are the spec's (0.8 high, 0.6 medium).
+- `Th` takes `sort` as `ascending | descending | none`. `LoadingState` is three skeleton lines with a screen-reader label.
+- Besides the listed files: `components/ui/overlay.ts` (close on hide, focus return), `components/theme-script.tsx`, `lib/theme.ts`. `vitest.setup.ts` now unmounts after each test.
+- The title is "Retrivex - RAG Visualization" by default and "%s | Retrivex" per page. No page transition.
+- No P28b behaviour changed; only the comment in `lib/session.ts` was corrected.
+
+Follow-ups for later phases:
+- Wrap a page in `<div className="page">` and start it with `PageHeader`; the builder leaves `page` out. `main` is in the layout.
+- `cn` does not merge classes: a `className` must not repeat a property the component already sets.
+- A mutation whose error is shown in place (including `ConfirmDialog`'s `onConfirm`) needs `meta: { silent: true }`, or it also toasts.
+- A `Tooltip` child and a `Menu` trigger must be one element that takes a ref. Give every `Table` an `aria-label` or a caption.
+- Overlays close themselves when their page is hidden; page state survives, so effects must be safe to run twice.
+- Until the other pages exist, the navigation's links prefetch them and get 404 (visible in the browser console only).
+- `favicon.ico` is still the scaffold's.
+- A page restored by Back may show for an instant before it reloads.
+- `make check` type-checks without a build, so Next's generated helpers (`LayoutProps`, `PageProps`, `RouteContext`) fail in a clean checkout: type props by hand (the scaffold layout used one; replaced).
