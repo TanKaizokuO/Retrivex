@@ -1,9 +1,17 @@
 """Postgres `SearchBackend` (the product backend).
 
 * Every statement is scoped by `chunks.project_id` and, for vectors, `model_id` + `dim`.
-* Vector search orders by `e.embedding::vector(N) <=> CAST(:q AS vector(N))` with `e.dim = N`, the
-  exact expression and predicate of the partial HNSW index for that dimension (D16). Dimensions
-  without an index (above 2000) fall back to an exact scan with the same SQL.
+* Vector search orders by `e.embedding::vector(N) <=> <query>` with `e.dim = N`, the exact
+  expression and predicate of the partial HNSW index for that dimension (D16). The query vector is
+  a sub-select, so it is parsed once and not once per row.
+* Up to `EXACT_SCAN_MAX_ROWS` chunks pass the project and the filters (and always for a dimension
+  without an index, above 2000): an exact scan. The ranking is complete and ties are ordered by
+  position, also at the cut-off.
+* Above that the inner query is ordered by the distance alone, which the HNSW index can serve
+  (PostgreSQL 16 cannot use it when a tie-break column follows), and ties are ordered outside it.
+  HNSW is approximate: a chunk among the true top `k` can be missed, and a repeat of the query on
+  an unchanged index gives the same answer. When the cut falls inside a tie among the fetched
+  rows, or the index returns fewer rows than asked, the exact scan answers instead.
 * Keyword search matches a chunk that has **any** of the query's terms (as BM25 does), ranked by
   `ts_rank_cd` on the generated `chunks.tsv`. The terms are the lexemes `to_tsvector('english', :q)`
   extracts, and the parts of punctuated tokens (`client.connect` also searches `client` and
@@ -12,7 +20,7 @@
   matches nothing.
 * Equal scores are ordered by (`document_id`, `chunk_index`), not by the random chunk id.
 * Metadata filters are WHERE conditions, so they apply before ranking. With HNSW, pgvector's
-  iterative scan (0.8+) keeps scanning until `k` rows pass the filters.
+  iterative scan (0.8+) keeps scanning until enough rows pass the project, model and filters.
 All values are bound parameters; only integers (dimension) are formatted into the SQL.
 """
 
@@ -27,6 +35,7 @@ from typing import Any
 from sqlalchemy import ARRAY, Uuid, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from retrivex.db.models.chunk import INDEXED_DIMENSIONS
 from retrivex.retrieval.base import (
     RetrievalFilters,
     RetrievedChunk,
@@ -52,6 +61,15 @@ _CHUNK_COLUMNS = (
     "c.end_char AS end_char, c.metadata AS meta, c.embed_text AS index_text, "
     "c.chunk_index AS chunk_index"
 )
+
+
+# Above this many candidate chunks the HNSW index is used; up to it the exact scan is fast
+# (tens of milliseconds at 384 dimensions) and loses nothing.
+EXACT_SCAN_MAX_ROWS = 10_000
+# Candidates an HNSW pass keeps (pgvector's default is 40). The same for every `k`.
+HNSW_EF_SEARCH = 200
+# Rows the index query fetches beyond `k`, to see a tie that crosses the cut.
+TIE_SLACK = 10
 
 
 def _vector_literal(vector: Sequence[float]) -> str:
@@ -153,33 +171,74 @@ class PgSearchBackend:
         *,
         with_vectors: bool = False,
     ) -> list[RetrievedChunk]:
+        hits, _ = await self.nearest(vector, k, filters, with_vectors=with_vectors)
+        return hits
+
+    async def nearest(
+        self,
+        vector: Sequence[float],
+        k: int,
+        filters: RetrievalFilters | None = None,
+        *,
+        with_vectors: bool = False,
+        report_index: bool = False,
+    ) -> tuple[list[RetrievedChunk], bool]:
+        """`vector_search`, and whether the HNSW index served it. That is only looked up (from
+        the query plan) with `report_index`; without it the second value is False."""
         if k < 1:
-            return []
+            return [], False
         if len(vector) != self.dim:
             raise VectorShapeError(len(vector), self.dim)
         check_finite(vector)
         if is_zero_vector(vector):
-            return []
+            return [], False
         n = self.dim
         params: dict[str, Any] = {
             "q": _vector_literal(vector),
             "p": self.project_id,
             "m": self.model_id,
-            "k": k,
         }
         joins, where, arrays = _filter_sql(filters, params)
         column = f"e.embedding::vector({n})"
-        cast = f"CAST(CAST(:q AS text) AS vector({n}))"
-        extra = f", ({column})::text AS emb" if with_vectors else ""
-        sql = (
-            f"SELECT {_CHUNK_COLUMNS}, 1 - ({column} <=> {cast}) AS score{extra} "
+        query = f"(SELECT CAST(CAST(:q AS text) AS vector({n})))"
+        source = (
             f"FROM chunk_embeddings e JOIN chunks c ON c.id = e.chunk_id {joins} "
-            f"WHERE c.project_id = :p AND e.model_id = :m AND e.dim = {n}{where} "
-            f"ORDER BY {column} <=> {cast}, c.document_id, c.chunk_index, c.id LIMIT :k"
+            f"WHERE c.project_id = :p AND e.model_id = :m AND e.dim = {n}{where}"
         )
-        statement = text(sql).bindparams(*arrays)
         await self._enable_iterative_scan()
-        rows = (await self.session.execute(statement, params)).all()
+        rows = None
+        used_index = False
+        if await self._is_large(joins, where, arrays, params):
+            fetch = k + TIE_SLACK
+            extra = f", ({column})::text AS emb" if with_vectors else ""
+            vectors_join = (
+                "JOIN chunk_embeddings e ON e.chunk_id = c.id AND e.model_id = :m "
+                if with_vectors
+                else ""
+            )
+            sql = (
+                "WITH nearest AS MATERIALIZED ("
+                f"SELECT c.id AS chunk_id, {column} <=> {query} AS distance {source} "
+                f"ORDER BY {column} <=> {query} LIMIT :fetch) "
+                f"SELECT {_CHUNK_COLUMNS}, 1 - x.distance AS score, x.distance AS distance{extra} "
+                f"FROM nearest x JOIN chunks c ON c.id = x.chunk_id {vectors_join}"
+                "ORDER BY x.distance, c.document_id, c.chunk_index, c.id"
+            )
+            found, used_index = await self._index_scan(
+                sql, arrays, {**params, "fetch": fetch}, report_index
+            )
+            cut_in_a_tie = len(found) > k and found[k - 1].distance == found[k].distance
+            if len(found) == fetch and not cut_in_a_tie:
+                rows = found[:k]
+        if rows is None:
+            used_index = False
+            extra = f", ({column})::text AS emb" if with_vectors else ""
+            sql = (
+                f"SELECT {_CHUNK_COLUMNS}, 1 - ({column} <=> {query}) AS score{extra} {source} "
+                f"ORDER BY {column} <=> {query}, c.document_id, c.chunk_index, c.id LIMIT :k"
+            )
+            statement = text(sql).bindparams(*arrays)
+            rows = (await self.session.execute(statement, {**params, "k": k})).all()
         out: list[RetrievedChunk] = []
         for row in rows:
             score = float(row.score)
@@ -189,7 +248,41 @@ class PgSearchBackend:
             if with_vectors:
                 hit = hit.with_(vector=tuple(json.loads(row.emb)))
             out.append(hit)
-        return out
+        return out, used_index
+
+    async def _is_large(
+        self, joins: str, where: str, arrays: list[Any], params: dict[str, Any]
+    ) -> bool:
+        """Whether more than `EXACT_SCAN_MAX_ROWS` chunks pass the project and the filters, at a
+        dimension that has an index. Counts no further than that."""
+        if self.dim not in INDEXED_DIMENSIONS:
+            return False
+        statement = text(
+            f"SELECT count(*) FROM (SELECT 1 FROM chunks c {joins} "
+            f"WHERE c.project_id = :p{where} LIMIT :cap) capped"
+        ).bindparams(*arrays)
+        cap = EXACT_SCAN_MAX_ROWS + 1
+        count = (await self.session.execute(statement, {**params, "cap": cap})).scalar_one()
+        return int(count) >= cap
+
+    async def _index_scan(
+        self, sql: str, arrays: list[Any], params: dict[str, Any], report_index: bool
+    ) -> tuple[Sequence[Any], bool]:
+        """Run the distance-ordered query. `relaxed_order` finds more of the true neighbours than
+        `strict_order` (the rows are re-ordered outside it). The plan is made for these values, so
+        that EXPLAIN shows the plan that runs."""
+        if self._iterative_scan:
+            await self.session.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        await self.session.execute(text(f"SET LOCAL hnsw.ef_search = {int(HNSW_EF_SEARCH)}"))
+        await self.session.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
+        used_index = False
+        if report_index:
+            explain = text(f"EXPLAIN (FORMAT JSON) {sql}").bindparams(*arrays)
+            plan = (await self.session.execute(explain, params)).scalar_one()
+            used_index = f"ix_chunk_embeddings_hnsw_{self.dim}" in str(plan)
+        rows = (await self.session.execute(text(sql).bindparams(*arrays), params)).all()
+        await self.session.execute(text("SET LOCAL plan_cache_mode TO DEFAULT"))
+        return rows, used_index
 
     async def keyword_search(
         self, query: str, k: int, filters: RetrievalFilters | None = None

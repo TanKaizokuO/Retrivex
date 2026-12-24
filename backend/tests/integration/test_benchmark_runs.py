@@ -94,7 +94,7 @@ async def test_benchmark_run_stores_the_results_document(
         assert cell["status"] == "ok"
         assert 0.0 <= cell["metrics"]["mrr@10"] <= 1.0 and cell["metrics"]["hit@5"] > 0.3
     env_doc = doc["environment"]
-    assert env_doc["llm_provider"] == "fake" and "agent-curated" in env_doc["label_source"]
+    assert env_doc["llm_provider"] == "fake" and env_doc["label_source"] == "user-supplied"
     assert env_doc["golden_counts"]["total"] == evalkit.ITEMS_USED + 1
     assert len(env_doc["documents"]) == 9
     summary = run["summary"]

@@ -209,3 +209,53 @@ def test_surrogates_are_replaced_anywhere_in_an_error_response() -> None:
     body = json.loads(resp.body)["error"]
     assert body["message"] == "bad \ufffd"
     assert body["details"] == {"\ufffd": ["a\ufffd", ["\ufffd"], 1]}
+
+
+# -- a validation error stays small however large the request is (R6c) ----------------------------
+
+
+async def test_a_body_full_of_unknown_keys_gets_a_capped_error_list(
+    client: httpx.AsyncClient,
+) -> None:
+    body = {"name": "x", "size": 1, **{f"k{i}": 1 for i in range(5000)}}
+    resp = await client.post("/items", json=body)
+    err = assert_envelope(resp, 422, "VALIDATION_ERROR")
+    details = err["details"]
+    assert isinstance(details, dict)
+    assert len(details["errors"]) == 20 and details["omitted"] == 4980
+    assert len(resp.content) < 5_000
+
+
+async def test_a_short_error_list_is_given_whole(client: httpx.AsyncClient) -> None:
+    resp = await client.post("/items", json={"name": "x", "size": 1, "k": 1})
+    err = assert_envelope(resp, 422, "VALIDATION_ERROR")
+    assert err["details"] == {
+        "errors": [
+            {
+                "loc": ["body", "k"],
+                "msg": "Extra inputs are not permitted",
+                "type": "extra_forbidden",
+            }
+        ]
+    }
+
+
+async def test_a_huge_unknown_key_is_echoed_cut(client: httpx.AsyncClient) -> None:
+    resp = await client.post("/items", json={"name": "x", "size": 1, "k" * 100_000: 1})
+    err = assert_envelope(resp, 422, "VALIDATION_ERROR")
+    details = err["details"]
+    assert isinstance(details, dict)
+    assert details["errors"][0]["loc"] == ["body", "k" * 100 + "..."]
+    assert len(resp.content) < 1_000
+
+
+async def test_huge_rerank_parameter_keys_are_echoed_cut(signed_in: httpx.AsyncClient) -> None:
+    body = {
+        "query": "q",
+        "documents": [{"text": "a"}],
+        "method": "bm25",
+        "parameters": {f"{i}" + "k" * 100_000: 1 for i in range(30)},
+    }
+    resp = await signed_in.post("/api/v1/rerank", json=body)
+    assert resp.status_code == 400
+    assert len(resp.content) < 5_000

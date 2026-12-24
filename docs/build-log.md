@@ -1095,3 +1095,21 @@ Follow-ups:
 - A failed or cancelled run still shows `total_cost_usd` 0: the column is not nullable and is written when the run
   completes.
 - Dataset upload accepts items longer than the metrics take; it could refuse them there.
+||||||| cf221ce
+
+## R6c — retrieval, benchmark and error items — DONE
+
+Features: F-RET-01, F-RET-02, F-CHK-13, F-EVL-10, F-PRJ-11, X-BEN-01. No migration, no API schema change, no new dependency.
+
+- **Vector search uses the HNSW indexes again.** The inner query orders by the distance alone (the tie-break moved outside), with the query vector as an InitPlan: under a generic plan the cast was evaluated per row (1138 ms against 30 ms on 12,000 rows). Used by `PgSearchBackend.vector_search` and similar search.
+- **What is guaranteed.** Up to 10,000 candidate chunks (and for unindexed dimensions) the ranking is exact, ties ordered by (document_id, chunk_index, id), also at the cut-off. Above that HNSW is approximate: a true top-k chunk can be missed; results repeat for an unchanged index. The index is asked for k+10 rows; if it returns fewer, or the cut falls inside a tie, the exact scan answers. A large tie group the index only partly returns may not be detected. "Shorter is the start of a longer one" holds where promised (same candidate pool), not across different `k` of `vector_search` above the threshold.
+- `hnsw.iterative_scan = relaxed_order` for the index search: filtered recall with `strict_order` was poor (0.80-0.84 at k=200 for a small share of the index, 0.95-0.99 relaxed). `ef_search` is 200.
+- `/chunks/similar` reports the search that ran (`hnsw` or `exact`). One existing assertion changed on purpose: the small project in `test_chunk_run.py` now expects `exact`. D16 has one added sentence.
+- **Parity figures do not move:** the parity command with hash and bge embeddings gives tables identical to `bench/results/parity{,_bge}`.
+- **`file_type` in benchmarks.** Corpus benchmarks now pass it; dataset benchmarks already did. `samples/corpus`: 351 document-configuration pairs, no difference with and without it, so those results stand.
+- **`/rerank`** answers 422 for text or metadata that cannot be sent back (lone surrogate, or metadata nested over 100 deep) instead of 500.
+- **Label source:** a user's dataset is `user-supplied`, `machine-generated ... (synthetic)` or both, from its items' `source`. The committed report renders byte for byte as before.
+- **422 lists** hold 20 errors plus `details.omitted`; quoted keys are cut at 100 characters and messages at 500. Rerank parameter errors and golden-line errors are bounded too.
+
+Follow-ups:
+- `samples/holdout/corpus` chunks differ with and without `file_type` (54 of 780 pairs, `contextual` and `heading_based` on `.py` files, where `#` comments were read as headings). The committed `bench/results/heldout_*` were measured without it, so a re-run at this code would chunk those cells differently. They stay as the record of what ran; the held-out test was not run.

@@ -89,5 +89,5 @@ class SimilarOut(BaseModel):
     embedding_model: str
     provider: str | None  # the embedder's provider for a text query; null for a raw vector
     dim: int
-    index: str  # "hnsw" or "exact" (dimensions over 2000 are scanned exactly, D16)
+    index: str  # the search that ran: "hnsw", or "exact" (small or unindexed, pg_backend)
     items: list[SimilarHitOut]
