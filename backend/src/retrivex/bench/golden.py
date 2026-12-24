@@ -21,6 +21,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from retrivex.clip import MAX_LISTED_ERRORS, clipped
+
 MIN_EVIDENCE_CHARS = 25
 # Limits on what the API accepts. Datasets already stored are not held to them.
 MAX_EVIDENCE_QUOTES = 20  # per item
@@ -293,9 +295,10 @@ def parse_jsonl(content: str, *, default_source: Source = "curated") -> list[Gol
         try:
             item = GoldenItem.model_validate(data)
         except ValidationError as exc:
-            fields = ", ".join(
-                sorted({".".join(str(p) for p in e["loc"]) or "item" for e in exc.errors()})
-            )
+            names = sorted({".".join(str(p) for p in e["loc"]) or "item" for e in exc.errors()})
+            fields = ", ".join(clipped(name) for name in names[:MAX_LISTED_ERRORS])
+            if len(names) > MAX_LISTED_ERRORS:
+                fields += f", and {len(names) - MAX_LISTED_ERRORS} more"
             raise GoldenError(f"line {number}: invalid item ({fields})") from exc
         if item.id in seen:
             raise GoldenError(f"line {number}: duplicate id {item.id!r}")
