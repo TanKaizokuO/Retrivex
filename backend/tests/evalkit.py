@@ -55,6 +55,7 @@ def make_worker(app: FastAPI, settings: Settings) -> Worker:
             validate.JOB_KIND: validate.validate_project_job,
             dataset_service.JOB_KIND: dataset_service.synthesize_dataset,
             index_guard.PIPELINE_RUN_KIND: pipeline_service.run_pipeline,
+            index_guard.PIPELINE_EXECUTE_KIND: pipeline_service.execute_pipeline,
         },
     )
 
