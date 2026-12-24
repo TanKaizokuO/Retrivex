@@ -197,7 +197,8 @@ describe("ProjectsView", () => {
   it("deletes only after confirming", async () => {
     renderWithClient(<ProjectsView />);
     let actor = await menu("Alpha", "Delete");
-    const dialog = screen.getByRole("alertdialog");
+    // The menu runs its choice a tick after it has closed.
+    const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("all its files and chunks");
     await actor.click(
       within(dialog).getByRole("button", { name: "Cancel" }),
@@ -206,7 +207,7 @@ describe("ProjectsView", () => {
 
     actor = await menu("Alpha", "Delete");
     await actor.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
         name: "Delete project",
       }),
     );
@@ -222,7 +223,9 @@ describe("ProjectsView", () => {
     renderWithClient(<ProjectsView />);
     const actor = await menu("Alpha", "Delete");
     refuse = failure(500, "INTERNAL_ERROR", "It broke");
-    await actor.click(screen.getByRole("button", { name: "Delete project" }));
+    await actor.click(
+      await screen.findByRole("button", { name: "Delete project" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent("It broke");
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(toasts.error).not.toHaveBeenCalled();

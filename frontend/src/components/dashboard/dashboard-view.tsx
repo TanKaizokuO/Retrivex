@@ -121,7 +121,9 @@ function Recent({ onCreate }: { onCreate: () => void }) {
                     {project.name}
                   </Link>
                 </Td>
-                <Td>{project.dominant_doc_type ?? "Not available"}</Td>
+                <Td className="whitespace-nowrap">
+                  {project.dominant_doc_type ?? "Not available"}
+                </Td>
                 <Td numeric>{formatCount(project.total_files)}</Td>
                 <Td numeric>{formatCount(project.total_chunks)}</Td>
                 <Td className="whitespace-nowrap">

@@ -26,7 +26,8 @@ export function ProjectCard({ project, onAction, now }: ProjectCardProps) {
         <h2 className="min-w-0 text-base font-semibold wrap-anywhere">
           <Link
             href={`/projects/${project.id}`}
-            className="after:absolute after:inset-0 after:rounded-md"
+            title={project.name}
+            className="line-clamp-3 after:absolute after:inset-0 after:rounded-md"
           >
             {project.name}
           </Link>
