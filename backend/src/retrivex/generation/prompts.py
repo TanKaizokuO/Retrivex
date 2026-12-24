@@ -70,10 +70,15 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def passage_as_sent(text: str, max_chars: int) -> str:
+    """A passage exactly as a prompt carries it: one line, neutralised and cut to `max_chars`."""
+    return neutralize(one_line(text))[:max_chars]
+
+
 def numbered_passages(passages: list[str], template: str, max_chars: int) -> str:
-    """`[1] text` lines: each passage collapsed to one line, neutralised and cut to `max_chars`."""
+    """`[1] text` lines, each passage `passage_as_sent`."""
     return "\n".join(
-        template.format(number=i, passage=neutralize(one_line(p))[:max_chars])
+        template.format(number=i, passage=passage_as_sent(p, max_chars))
         for i, p in enumerate(passages, start=1)
     )
 

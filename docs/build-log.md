@@ -1039,3 +1039,36 @@ Regenerated `contextual_ab` and `contextual_ab_bge` (`retrivex bench ab`, at d6d
 Follow-ups:
 - **Vector search does not use the HNSW indexes on PostgreSQL 16** (found while testing A2-4, not changed): an `ORDER BY` with a tie-break column after the distance cannot use an HNSW scan there, so `search_similar` and `PgSearchBackend.vector_search` sort every matching row. Results are exact, the cost grows with the project, and `/chunks/similar` still answers `index: "hnsw"`.
 - Benchmark sweeps and dataset benchmarks still do not pass `file_type` to the chunkers, so for the A2-7 cases their `code_aware` chunks differ from a project run's.
+
+## R6b — Fix round: evaluation and judges (review A4) — DONE
+
+Features: F-EVL-01, F-EVL-02, F-EVL-03, F-EVL-04, F-EVL-09 (fixes). Findings A4-1 to A4-11 are fixed, each with a
+test in `tests/unit/test_eval_judges.py` or `tests/integration/test_eval_judges.py` that fails on the code before it.
+
+Acceptance: `make check` green (1853 backend unit, 2 frontend); 212 integration tests in the 12 affected files pass on
+the final code. The full integration suite and the held-out test were not run. No migration. There is no committed API client to regenerate. No published figure can move:
+the metric functions the benchmark imports are unchanged.
+
+Deviations/decisions:
+- **One grader per run** (A4-1, A4-4): claims and the judge use the server's configured language model, or the new
+  optional `grader_model` of `POST /evaluations` (422 without a generation section). Answer relevancy uses the
+  project's embedding model, whatever a side retrieves with. `summary.grading` records both; rows record the
+  providers. `/pipeline-test` and `/evaluate` are unchanged.
+- **Verdicts** (A4-2) are yes, no or unknown; one unknown verdict makes that item's metric `error`. A verdict call may
+  now use 512 tokens, so a model that thinks first can finish.
+- **Cost** (A4-5): item and run cost include the claim and relevancy calls. An unknown cost makes the item's cost
+  null and the run's `total_cost_usd` null (now nullable); `summary.priced_cost_usd` is the known part.
+- **Means** (A4-6): `aggregate_scores` cover answerable items; unanswerable ones are in
+  `summary.unanswerable_scores`. Runs stored before this round averaged both.
+- **Depth** (A4-7): ten results are ranked for scoring where that leaves the returned ones as they are: semantic,
+  keyword, hybrid, metadata_filter, parent_document (also with hyde or query expansion), mmr with fetch_k >= 20,
+  ensemble with fetch_k >= 10, and rerankers over their own candidates. Not for multi-query, sentence_window or
+  lost_in_middle: metrics deeper than their ranking are omitted. The answer model still gets the configured results;
+  a parent_document result now carries `metadata.first_child_rank`, which says where that list ends.
+  `summary.ranked_depth` is the shallowest depth of a side.
+- **Over-long items** (A4-11) are item errors, found before retrieval and generation, at cost 0.
+
+Follow-ups:
+- A failed or cancelled run still shows `total_cost_usd` 0: the column is not nullable and is written when the run
+  completes.
+- Dataset upload accepts items longer than the metrics take; it could refuse them there.

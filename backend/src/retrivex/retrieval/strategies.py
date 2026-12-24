@@ -298,7 +298,7 @@ async def parent_document(backend: SearchBackend, request: RetrievalRequest) -> 
     hits = await backend.vector_search(request.query_vector, 2 * request.top_k, request.filters)
     parents: list[RetrievedChunk] = []
     spans: list[tuple[uuid.UUID, int, int]] = []
-    for hit in hits:  # best child first
+    for position, hit in enumerate(hits, start=1):  # best child first
         if len(parents) >= request.top_k:
             break
         window = await _expand_parent(backend, hit, request.parent_size)
@@ -328,6 +328,7 @@ async def parent_document(backend: SearchBackend, request: RetrievalRequest) -> 
                 metadata={
                     **hit.metadata,
                     "child_chunk_ids": [str(hit.chunk_id)],
+                    "first_child_rank": position,
                     "window_chunk_ids": [str(c.chunk_id) for c in window],
                     "parent_expansion": "neighbours",
                 },

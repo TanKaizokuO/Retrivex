@@ -18,6 +18,7 @@ from retrivex.db.models.evaluation import Evaluation, EvaluationResult
 from retrivex.db.models.project import Project
 from retrivex.errors import AppError, ErrorCode
 from retrivex.evaluation import runner
+from retrivex.providers.allowlist import check_llm_model
 from retrivex.ratelimit import limit_model_calls
 from retrivex.schemas.common import MessageOut, Page
 from retrivex.schemas.evaluations import (
@@ -34,6 +35,8 @@ router = APIRouter(tags=["evaluations"], dependencies=[Depends(current_user)])
 
 def evaluation_out(run: Evaluation) -> EvaluationOut:
     out = EvaluationOut.model_validate(run)
+    if run.summary.get("unpriced_items"):
+        out.total_cost_usd = None  # the column holds the sum of the known costs only
     if run.comparison_scores is not None:
         out.delta = runner.delta(run.aggregate_scores, run.comparison_scores)
     return out
@@ -67,6 +70,7 @@ async def create_evaluation(
     dataset = await owned_or_404(session, TestDataset, body.dataset_id, user, resource="dataset")
     settings: Settings = request.app.state.settings
     calls = 0
+    check_llm_model(settings, body.grader_model)
     for config in (body.config, body.comparison_config):
         if config is not None:
             evaluation_runs.check_run_models(settings, config)

@@ -23,11 +23,16 @@ from retrivex.errors import AppError, is_spending_limit
 from retrivex.evaluation.prompts import build_extract_claims_messages, build_verify_claim_messages
 from retrivex.evaluation.schemas import MetricResult, errored, ok, skipped
 from retrivex.providers.embeddings.base import Embedder
+from retrivex.providers.errors import EmptyReplyError
 from retrivex.providers.llm.base import LLM, LLMResult, LLMTask, parse_json_reply
+from retrivex.providers.metering import is_paid
 
 DEFAULT_TOP_K = 5
 CLAIMS_MAX_TOKENS = 2048
-VERDICT_MAX_TOKENS = 8
+# Room for a model that thinks first: with a tiny cap its <think> block never closes. A model that
+# answers as asked stops after one word.
+VERDICT_MAX_TOKENS = 512
+APPROX_CHARS_PER_TOKEN = 4  # embedding cost estimate, as in the query trace
 MAX_CLAIMS = 40  # a text with more claims is cut here and the result says so
 CLAIM_CONCURRENCY = 5
 
@@ -218,12 +223,24 @@ def label_metric(
 
 
 def cosine_clamped(a: list[float], b: list[float]) -> float | None:
-    """Cosine similarity clamped to [0, 1]; None for a zero vector."""
+    """Cosine similarity clamped to [0, 1]; None for a zero vector or a non-finite result."""
     va, vb = np.asarray(a, dtype=np.float64), np.asarray(b, dtype=np.float64)
     denom = float(np.linalg.norm(va) * np.linalg.norm(vb))
     if denom == 0.0:
         return None
-    return max(0.0, min(1.0, float(np.dot(va, vb)) / denom))
+    similarity = float(np.dot(va, vb)) / denom
+    if not math.isfinite(similarity) or not math.isfinite(denom):
+        return None  # a NaN would be clamped to 1.0
+    return max(0.0, min(1.0, similarity))
+
+
+def _embedding_cost(embedder: Embedder, *texts: str) -> float | None:
+    """Estimated USD of embedding `texts`; None when the embedder has no price."""
+    price: float | None = getattr(embedder, "price_per_million_tokens", None)
+    if price is None:
+        return None
+    tokens = sum(math.ceil(len(t) / APPROX_CHARS_PER_TOKEN) for t in texts)
+    return tokens * price / 1e6
 
 
 async def answer_relevancy(embedder: Embedder, question: str, answer: str) -> MetricResult:
@@ -238,11 +255,24 @@ async def answer_relevancy(embedder: Embedder, question: str, answer: str) -> Me
     except AppError as exc:
         if is_spending_limit(exc):
             raise  # a spending limit stops the work; it is not a result of this metric
-        return errored(name, f"embedding failed: {exc.message}", provider=embedder.provider)
+        # One of the two calls may have been billed: a paid embedder's cost is then unknown.
+        free = _embedding_cost(embedder, question, answer) == 0.0
+        return errored(
+            name,
+            f"embedding failed: {exc.message}",
+            provider=embedder.provider,
+            cost_usd=0.0 if free else None,
+        )
+    cost = _embedding_cost(embedder, question, answer)
     similarity = cosine_clamped(q_vec, a_vec)
     if similarity is None:
-        return errored(name, "an embedding has zero norm", provider=embedder.provider)
-    return ok(name, similarity, provider=embedder.provider, model=embedder.model_id)
+        return errored(
+            name,
+            "an embedding has zero norm or a non-finite value",
+            provider=embedder.provider,
+            cost_usd=cost,
+        )
+    return ok(name, similarity, provider=embedder.provider, model=embedder.model_id, cost_usd=cost)
 
 
 # --- claim-based metrics -----------------------------------------------------------------------
@@ -294,16 +324,40 @@ class _Claims:
     usage: _Usage = field(default_factory=_Usage)
 
 
+_THINK_BLOCK_RE = re.compile(r"\A\s*<(think|thinking)>.*?</\1>", re.DOTALL | re.IGNORECASE)
+
+
+def strip_think(reply: str) -> str:
+    """`reply` without the closed reasoning blocks a model may put first."""
+    while match := _THINK_BLOCK_RE.match(reply):
+        reply = reply[match.end() :]
+    return reply
+
+
 def parse_claims(reply: str) -> list[str] | None:
-    """The claims of a JSON array of strings (fences stripped); None when the reply is not one."""
+    """The claims of a JSON array of strings (fences and a leading think block stripped); [] when
+    the model says the text holds no claim, None when the reply is not such an array."""
     try:
-        value = parse_json_reply(reply)
+        value = parse_json_reply(strip_think(reply))
     except json.JSONDecodeError:
         return None
     if not isinstance(value, list) or not all(isinstance(c, str) for c in value):
         return None
-    claims = [c.strip() for c in value if c.strip()]
-    return claims or None
+    return [c.strip() for c in value if c.strip()]
+
+
+_CITATION_RE = re.compile(r"[ \t]*\[(\d+(?:\s*,\s*\d+)*)\]")
+
+
+def strip_citations(text: str, passages: int) -> str:
+    """`text` without its citation markers: `[n]` / `[n, m]` naming passages 1..`passages`. Any
+    other bracketed number (`argv[0]`) stays."""
+
+    def drop(match: re.Match[str]) -> str:
+        cited = all(1 <= int(n) <= passages for n in match.group(1).split(","))
+        return "" if cited else match.group(0)
+
+    return _CITATION_RE.sub(drop, text).strip()
 
 
 async def extract_claims(llm: LLM, text: str, *, model: str | None, usage: _Usage) -> _Claims:
@@ -328,12 +382,37 @@ async def extract_claims(llm: LLM, text: str, *, model: str | None, usage: _Usag
     return _Claims(claims=claims, source=source, note=note, total=len(claims), usage=usage)
 
 
-# Markdown emphasis, quoting and list markers a model may put before its verdict.
-_VERDICT_PREFIX = "*_`\"'#>-([ \t\r\n"
+# Emphasis and quoting a model may put anywhere around its verdict, and what may precede it.
+_VERDICT_MARKUP_RE = re.compile(r"[*_`\"']")
+_VERDICT_PREFIX = "#>-([ \t\r\n"
+_VERDICT_LABEL_RE = re.compile(
+    r"(?:(?:the\s+)?(?:final\s+)?(?:answer|verdict)(?:\s+is)?|supported)\s*[:?=]"
+    r"|(?:the\s+)?(?:final\s+)?(?:answer|verdict)\s+is\s",
+    re.IGNORECASE,
+)
+_BOTH_RE = re.compile(r"(?:yes|no)\s*(?:/|\bor\b|\band\b)\s*(?:yes|no)\b", re.IGNORECASE)
+_YES_RE = re.compile(r"yes\b|supported(?=\s*(?:\Z|[^\w\s]|by\b))", re.IGNORECASE)
+_NO_RE = re.compile(
+    r"no\b(?!\s+(?:doubt|question|problem|issue))|not\s+supported\b|unsupported\b", re.IGNORECASE
+)
+
+
+def parse_verdict(reply: str) -> bool | None:
+    """True (supported), False (not supported), or None when the reply says neither clearly: it
+    is never taken as "no"."""
+    text = _VERDICT_MARKUP_RE.sub("", strip_think(reply)).lstrip(_VERDICT_PREFIX)
+    while match := _VERDICT_LABEL_RE.match(text):
+        text = text[match.end() :].lstrip(_VERDICT_PREFIX)
+    if _BOTH_RE.match(text):
+        return None
+    if _YES_RE.match(text):
+        return True
+    return False if _NO_RE.match(text) else None
 
 
 def is_supported(reply: str) -> bool:
-    return reply.lstrip(_VERDICT_PREFIX).lower().startswith("yes")
+    """A clear yes. Not the opposite of a clear no: see `parse_verdict`."""
+    return parse_verdict(reply) is True
 
 
 async def _claim_score(
@@ -345,12 +424,19 @@ async def _claim_score(
     if not context:
         return skipped(name, "the retrieved context is empty")
     usage = _Usage()
+    source: dict[str, object] = {}
     try:
         extracted = await extract_claims(llm, text, model=model, usage=usage)
         claims = extracted.claims[:MAX_CLAIMS]
+        source["claim_source"] = extracted.source
+        if extracted.note:
+            source["claim_note"] = extracted.note
+        if extracted.total > len(claims):
+            source["claims_total"] = extracted.total
+            source["claims_truncated"] = True
         gate = asyncio.Semaphore(CLAIM_CONCURRENCY)
 
-        async def check(claim: str) -> bool:
+        async def check(claim: str) -> bool | None:
             async with gate:
                 result = await llm.complete(
                     build_verify_claim_messages(claim, context),
@@ -360,36 +446,51 @@ async def _claim_score(
                     max_tokens=VERDICT_MAX_TOKENS,
                 )
             usage.add(result)
-            return is_supported(result.text)
+            return parse_verdict(result.text)
 
-        verdicts = await asyncio.gather(*(check(c) for c in claims))
+        # Every check is waited for, so the cost of the ones still running is counted.
+        outcomes = await asyncio.gather(*(check(c) for c in claims), return_exceptions=True)
+        failures = [o for o in outcomes if isinstance(o, BaseException)]
+        if failures:
+            if any(isinstance(f, EmptyReplyError) for f in failures) and is_paid(llm.provider):
+                usage.cost_usd = None
+            raise next(
+                (f for f in failures if isinstance(f, AppError) and is_spending_limit(f)),
+                failures[0],
+            )
     except AppError as exc:
         if is_spending_limit(exc):
             raise
-        return errored(name, f"model call failed: {exc.message}", **usage.details())
+        if isinstance(exc, EmptyReplyError) and is_paid(llm.provider):
+            usage.cost_usd = None  # billed, and its usage was not returned
+        return errored(name, f"model call failed: {exc.message}", **usage.details(), **source)
     if not claims:
-        return skipped(name, "no claims could be extracted", **usage.details())
-    supported = sum(verdicts)
-    details = {
-        **usage.details(),
-        "claims": len(claims),
-        "supported": supported,
-        "claim_source": extracted.source,
-    }
-    if extracted.note:
-        details["claim_note"] = extracted.note
-    if extracted.total > len(claims):
-        details["claims_total"] = extracted.total
-        details["claims_truncated"] = True
-    return ok(name, supported / len(claims), **details)
+        return skipped(name, "the text holds no claims", **usage.details(), **source)
+    verdicts = [o for o in outcomes if isinstance(o, bool)]
+    details = {**usage.details(), "claims": len(claims), "supported": sum(verdicts), **source}
+    unknown = len(claims) - len(verdicts)
+    if unknown:
+        return errored(
+            name,
+            f"{unknown} of {len(claims)} claim verdicts were neither yes nor no",
+            **details,
+            unknown_verdicts=unknown,
+        )
+    return ok(name, sum(verdicts) / len(claims), **details)
 
 
 async def faithfulness(
     llm: LLM, answer: str, context: list[str], *, model: str | None = None
 ) -> MetricResult:
-    """Supported claims / claims of the answer. An empty answer is skipped, never 1.0."""
+    """Supported claims / claims of the answer. An empty answer is skipped, never 1.0. Citation
+    markers are removed first: they are not claims."""
     return await _claim_score(
-        llm, "faithfulness", answer, context, model=model, empty_reason="the answer is empty"
+        llm,
+        "faithfulness",
+        strip_citations(answer, len(context)),
+        context,
+        model=model,
+        empty_reason="the answer is empty",
     )
 
 
