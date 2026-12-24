@@ -10,6 +10,8 @@ import {
 } from "react";
 
 import { PageHeader } from "@/components/page-header";
+import { AiSelectionView } from "@/components/project/ai-selection";
+import { AnalysisPanel } from "@/components/project/analysis-panel";
 import { ChunkRunPanel } from "@/components/project/chunk-run-panel";
 import { CorpusConfig } from "@/components/project/corpus-config";
 import {
@@ -18,6 +20,9 @@ import {
   useDocuments,
 } from "@/components/project/file-list";
 import { ProjectHeader } from "@/components/project/header";
+import { ProfileCard } from "@/components/project/profile-card";
+import { QueryPanel } from "@/components/project/query-panel";
+import { RecommendationView } from "@/components/project/recommendation-view";
 import { UploadPanel } from "@/components/project/upload-panel";
 import {
   useProjectActions,
@@ -145,9 +150,18 @@ export function Project({ id }: { id: string }) {
             onPage={setPage}
           />
           <ChunkRunPanel project={project} processing={processing} />
-          {/* P30c mounts the profile, analysis, recommendation and AI selection here, and after
-              them the query panel. They take `project` and `archived`; a running analysis is
-              followed with `useProjectJob`. */}
+          <AnalysisPanel project={project} processing={processing} />
+          {project.content_profile ? (
+            <ProfileCard profile={project.content_profile} />
+          ) : null}
+          <RecommendationView project={project} archived={archived} />
+          {project.analysis_result?.ai_selection ? (
+            <AiSelectionView
+              selection={project.analysis_result.ai_selection}
+              current={project.analysis_result.corpus_fingerprint}
+            />
+          ) : null}
+          <QueryPanel project={project} />
           <CorpusConfig config={project.corpus_config} />
         </div>
       </Activity>

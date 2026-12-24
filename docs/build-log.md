@@ -1509,3 +1509,32 @@ Not verified: a screen reader; Firefox and Safari (the table's keyboard scrollin
 Follow-ups:
 - `Tabs` with a count has the accessible name "Chunking8", without a space.
 - Unrelated to this page: with no `local` extra, the default reranker (`cross_encoder`) is listed as unavailable.
+
+## P30c — project page: analysis, recommendation and querying — DONE
+
+Features: F-UI-13, F-UI-14, F-UI-15, F-UI-16, F-UI-19 (loading, error and empty states of these cards). Phase plan `P30.md`, sections 4 and 6. No backend, schema, contract or dependency change. The only frozen files touched: types appended to `lib/api/types.ts`, and one fix in `lib/api/job-results.ts`.
+
+- **Cards on `/projects/[id]`:** Analysis (rule analysis inline or as a job, AI analysis, both followed after a reload), Content profile with history, Recommendation (diagram from `choices`, stages, measurement, estimates, why-not), AI selection, Ask the documents (every registry strategy, rewrite, reranker, file filter, results, trace).
+- **Fix:** `isAnalysisResult` rejected the real result of a `project.analyze` job, which has `pipeline_recommendation`, not `recommendation`. Separate commit.
+- **For P31:** `useCreatePipeline` is now used by a page; `components/project/facts.tsx` (`Facts`, `when`, `labelOf`) and `refusal.tsx` (`Refusal`, for a refused request with its wait and request ID) are not tied to the project page.
+- **For P34:** `lib/query-options.ts`: `strategyOptions(vocabulary)`, `augmentationOptions`, `rerankOptions(methods)`, `AUGMENTED` (strategies that take no further rewrite), for node settings. `BUILD_PLAN`: set `BUILDER_READY` to true to show "Build this pipeline".
+- **For P35:** `components/project/trace-table.tsx`, `TraceTable({trace, label})`; `QueryResults({answer})`; `buildQuery(form)`.
+- **For P36:** the same `TraceTable` and `lib/query-options.ts`; `QueryResults` for one side of a comparison. It labels its region "Query results": give it a `label` prop before showing two.
+
+Acceptance: `make check`, `pnpm build`. By hand on the production build (web 3131, API 8131, database `rtx_p28_1`, stub model, worker run as a separate process so that jobs stayed queued) in headless Chrome: the 9 sample files uploaded and chunked; analysis as a job and AI analysis, each reloaded while queued; an inline analysis of 2 files; why-not and history opened; 9 strategies, a HyDE rewrite, rerankers BM25, LLM pointwise, LLM listwise, lost in the middle, cascade and diversity, a file filter; blank, over-long and 1989-character questions; typed question and results kept over a finished analysis; an archived project (queried, runs disabled); the query form by keyboard; light and dark at 360 and 1280 px with no sideways scroll. Console: only the signed-out `/auth/me` 401 and 404 prefetches of pages not built yet.
+
+Deviations and decisions:
+- **Diagram order** is Chunking, then Embedding (the order things run in), not the spec's embedding last.
+- **Confidence** is the API's `per_stage` (the primary choice) and each technique's own value, not the mean over techniques. It is labelled as rule strength, not accuracy.
+- **Percentages and bands only for `scores.vector`.** Other scores are a plain number with a bar relative to the best shown. Where a reranker scored only some chunks, the rest say "Not scored by the reranker".
+- **With a reranker** the query retrieves max(20, K) chunks and keeps K, as the pipeline test does; lost in the middle only reorders, so it gets K.
+- **"retrivex" as a provider** of a rerank step is a built-in method, not the offline embedder: it has no badge there.
+- The wording of the blocked reasons differs from the chunk panel's, so each card says what it blocks.
+- **Plan differs from code:** `P30.md` says a later rule analysis drops `ai_selection`; the code keeps it with its corpus fingerprint. The card says it is outdated when the fingerprints differ.
+- Component tests got partial vocabularies from the shared fixture: it now has strategies, enums, `llm` and rerank methods. No existing test changed.
+
+Not verified: a real model; a screen reader; Firefox and Safari; a real touch device. Only in unit tests: 409 and 429, the second question aborting the first, a degraded answer, a fallback profile, the benchmark measurement (the hand-run corpora matched no measured group) and "Build this pipeline" (hidden until P34).
+
+Follow-ups:
+- `GET /projects/{id}/sample-queries` exists and is not offered in the query form.
+- The analyze route starts a second job while one runs (no 409). The page disables its buttons; another tab can still do it.
