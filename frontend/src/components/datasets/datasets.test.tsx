@@ -210,8 +210,37 @@ describe("item editor (review F4)", () => {
         screen.getByRole("button", { name: "Discard changes" }),
       );
       await waitFor(() => expect(editor()).toBeNull());
+      // The keyboard is back where the editor was opened from.
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Edit item one" }),
+        ).toHaveFocus(),
+      );
     },
   );
+
+  it("leaves the focus on Edit while the item is read, so it can return there", async () => {
+    server();
+    const answer = fetchMock.getMockImplementation()!;
+    let release = () => {};
+    const user = userEvent.setup();
+    renderWithClient(<Dataset id="d1" />);
+    const edit = await screen.findByRole("button", { name: "Edit item one" });
+    fetchMock.mockImplementation(async (request) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return answer(request);
+    });
+    await user.click(edit);
+    // A disabled button would lose the focus, and the dialog could not give it back.
+    expect(edit).toHaveAttribute("aria-disabled", "true");
+    expect(edit).not.toBeDisabled();
+    await user.click(edit);
+    act(() => release());
+    await screen.findByRole("dialog", { name: "Edit item" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 
   it("closes without a question when nothing was changed", async () => {
     server();

@@ -265,6 +265,7 @@ export function ItemEditor({
 }) {
   const form = useRef<FormState>({ dirty: false, saving: false });
   const [asking, setAsking] = useState(false);
+  const discard = useRef(false);
 
   // Escape, a click outside and both close buttons all come here.
   const close = () => {
@@ -296,11 +297,21 @@ export function ItemEditor({
       </Dialog>
       <ConfirmDialog
         open={asking}
-        onOpenChange={setAsking}
+        // Both dialogs close in one render. Closing the editor first would leave the focus
+        // nowhere: the question still holds it then.
+        onOpenChange={(open) => {
+          setAsking(open);
+          if (!open && discard.current) {
+            discard.current = false;
+            onClose();
+          }
+        }}
         title="Discard your changes?"
         body="What you changed in this item has not been saved. Cancel goes back to editing."
         confirmLabel="Discard changes"
-        onConfirm={async () => onClose()}
+        onConfirm={async () => {
+          discard.current = true;
+        }}
       />
     </>
   );

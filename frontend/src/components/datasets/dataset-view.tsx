@@ -71,11 +71,12 @@ function Item({
           : "No document: an unanswerable question"}
       </p>
       <div className="flex gap-2">
+        {/* Not `disabled`: that drops the focus, which the editor gives back on closing. */}
         <Button
           size="sm"
-          disabled={busy}
+          aria-disabled={busy || undefined}
           aria-label={`Edit item ${item.id}`}
-          onClick={onEdit}
+          onClick={busy ? undefined : onEdit}
         >
           Edit
         </Button>
