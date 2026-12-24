@@ -475,3 +475,17 @@ async def test_a_selection_made_entirely_by_the_rules_is_a_fallback(
         assert {i["source"] for i in result["stages"][stage]} == {"rules"}
     named = {e["name"] for entries in stages.values() for e in entries}
     assert {r["name"] for r in result["rejected"]} == named
+
+
+async def test_what_the_model_lists_beside_no_reranker_is_called_optional(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vocab = _local_vocab(monkeypatch)
+    body = selection_json(
+        embedding=[entry("all-MiniLM-L6-v2", True)],
+        reranking=[entry("none", True), entry("diversity")],
+    )
+    result = await _select_with(vocab, body)
+    primary, extra = result["stages"]["reranking"]
+    assert "optional" not in primary["reasoning"]
+    assert extra["id"] == "diversity" and extra["reasoning"].startswith("No reranker is")

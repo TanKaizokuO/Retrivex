@@ -275,22 +275,23 @@ def _llm_stage(
             continue
         if any(i["id"] == technique_id for i in items):
             continue
-        reasoning = "Added by the rules to reach the minimum number of techniques."
-        if items[0]["id"] == NONE_RERANKER:
-            reasoning = f"{evidence.OPTIONAL_REORDERING} {reasoning}"
         items.append(
             _item(
                 vocab,
                 stage,
                 technique_id,
                 confidence=FILL_CONFIDENCE,
-                reasoning=reasoning,
+                reasoning="Added by the rules to reach the minimum number of techniques.",
                 source="rules",
             )
         )
         adjustments.append(f"{stage}: {technique_id} added to reach the minimum count")
     if len(items) < wanted:
         adjustments.append(f"{stage}: only {len(items)} of {wanted} techniques can run here")
+    if items[0]["id"] == NONE_RERANKER:
+        for extra in items[1:]:
+            text = f"{evidence.OPTIONAL_REORDERING} {extra['reasoning']}"
+            extra["reasoning"] = text[:MAX_REASON_CHARS]
     return items
 
 
