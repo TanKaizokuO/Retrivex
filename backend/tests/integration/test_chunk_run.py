@@ -264,7 +264,8 @@ async def test_similarity_search_returns_the_expected_top_chunk(
     )
     assert by_text.status_code == 200, by_text.text
     body = by_text.json()
-    assert body["provider"] == "retrivex" and body["dim"] == 384 and body["index"] == "hnsw"
+    assert body["provider"] == "retrivex" and body["dim"] == 384
+    assert body["index"] == "exact"  # a small project is scanned exactly (test_vector_index)
     assert len(body["items"]) == 3
     assert body["items"][0]["document_id"] == ids["astronomy.txt"]
     scores = [i["score"] for i in body["items"]]
@@ -858,7 +859,7 @@ async def test_similar_search_keeps_scanning_the_index_past_other_projects(
     async with app.state.sessionmaker() as session:
         await session.execute(text("SELECT CAST('[1]' AS vector)"))  # loads the extension
         await session.execute(text("SET LOCAL hnsw.iterative_scan = off"))
-        hits = await embedding_service.search_similar(
+        hits, _ = await embedding_service.search_similar(
             session,
             uuid.UUID(pid),
             model_id="retrivex-hash-384",

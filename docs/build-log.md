@@ -1039,3 +1039,77 @@ Regenerated `contextual_ab` and `contextual_ab_bge` (`retrivex bench ab`, at d6d
 Follow-ups:
 - **Vector search does not use the HNSW indexes on PostgreSQL 16** (found while testing A2-4, not changed): an `ORDER BY` with a tie-break column after the distance cannot use an HNSW scan there, so `search_similar` and `PgSearchBackend.vector_search` sort every matching row. Results are exact, the cost grows with the project, and `/chunks/similar` still answers `index: "hnsw"`.
 - Benchmark sweeps and dataset benchmarks still do not pass `file_type` to the chunkers, so for the A2-7 cases their `code_aware` chunks differ from a project run's.
+
+## R6a
+
+Fix round for the cost findings of review A3 (A3-2 to A3-9). No migration (0010 not taken), no recommender rule changed, held-out test not run, `bench/results/` and the benchmark report untouched. The repo commits no OpenAPI or TypeScript client, so there is none to regenerate.
+
+- **A3-2:** contextual input per chunk is (min(document, `contextual_max_doc_chars`) + chunk + 600 prompt characters) / 4, checked against the prompts `chunk_contextual` really builds, for 8k and 200k documents.
+- **A3-3:** `cost/rerank.py` prices by method: bm25, flashrank, rrf, cross_encoder, bge = 0; pointwise and listwise by calls and tokens at the reranker's model (else the utility model); diversity by its embeddings; lost_in_middle, contextual and cascade by what they wrap; cohere the flat $0.001. `rerank: bool` on the API and in the sweep still means the flat fee.
+- **A3-4, A3-9 (parent_document):** `pipeline_graph_cost` derives the passages from retriever `top_k`, reranker `top_n`/`top_k`, `context_chunks`, `context_chars`, `chunk_size` and, for parent_document and sentence_window, the wider passage. `cost_view` now passes the node configs through, so there is one computation.
+- **A3-5:** `primary`, `augmentation` as a string and digit strings are read; an unknown technique is `unpriced` (`UNKNOWN_TECHNIQUE`); an unusable number is priced at the default with a note.
+- **A3-6:** contexts and augmentations are priced at the utility model (`llm_model` setting). `/cost/estimate-ingestion` uses it unless the request names `llm_model`. `/cost/compare` prices contexts and augmentations at it; the config's `llm_model` is the generator's.
+- **A3-7:** embedding tokens include overlap, both semantic passes, sentence-window repeats and the contexts. `estimated_tokens` stays chars / 4.
+- **A3-8:** no `usage` in a reply, or a failed paid augmentation call, gives cost None; an unusable reply keeps its known cost. Diversity and the embeddings made during retrieval are now counted (estimated tokens).
+- **A3-9:** `doc_char_count` ≤ 10^12 and `avg_chunk_tokens` ≤ 10^6 (422); a paid amount never rounds to 0.
+
+Test expectations changed, because they asserted the old formulas: the three worked examples in `test_cost.py` (overlap now embedded; contextual 300 input tokens; 5 passages of 128 tokens, not 200), `test_cost_api.py::test_estimate_ingestion`, four `test_pipeline_validate.py` tests (they now read what is priced from `pipeline_graph_cost`, not from the view), and `test_recommend.py::test_no_reranker_carries_no_rerank_fee` (an offline reranker costs 0).
+
+Follow-ups, not changed here:
+- Done when R6 was merged: `recommend/stages.py` and `recommend/vocabulary.py` now say contextual costs "about 2 to 9 USD per million document tokens" (was 1.02): 1.67 for 1,000-character documents to 8.69 for long ones at gpt-4o-mini prices, chunks of 512/50. Wording only.
+- The sweep (`bench/sweep.py`) still charges offline rerankers the flat fee; change it at the next re-measure.
+- A failed call of the answer generator, the judge or an LLM reranker still adds 0 to the trace.
+- `Volume` has no document count, so contextual cost is over-estimated for many short documents.
+- The estimate API has no chunking method or reranker method fields.
+||||||| cf221ce
+
+## R6b — Fix round: evaluation and judges (review A4) — DONE
+
+Features: F-EVL-01, F-EVL-02, F-EVL-03, F-EVL-04, F-EVL-09 (fixes). Findings A4-1 to A4-11 are fixed, each with a
+test in `tests/unit/test_eval_judges.py` or `tests/integration/test_eval_judges.py` that fails on the code before it.
+
+Acceptance: `make check` green (1853 backend unit, 2 frontend); 212 integration tests in the 12 affected files pass on
+the final code. The full integration suite and the held-out test were not run. No migration. There is no committed API client to regenerate. No published figure can move:
+the metric functions the benchmark imports are unchanged.
+
+Deviations/decisions:
+- **One grader per run** (A4-1, A4-4): claims and the judge use the server's configured language model, or the new
+  optional `grader_model` of `POST /evaluations` (422 without a generation section). Answer relevancy uses the
+  project's embedding model, whatever a side retrieves with. `summary.grading` records both; rows record the
+  providers. `/pipeline-test` and `/evaluate` are unchanged.
+- **Verdicts** (A4-2) are yes, no or unknown; one unknown verdict makes that item's metric `error`. A verdict call may
+  now use 512 tokens, so a model that thinks first can finish.
+- **Cost** (A4-5): item and run cost include the claim and relevancy calls. An unknown cost makes the item's cost
+  null and the run's `total_cost_usd` null (now nullable); `summary.priced_cost_usd` is the known part.
+- **Means** (A4-6): `aggregate_scores` cover answerable items; unanswerable ones are in
+  `summary.unanswerable_scores`. Runs stored before this round averaged both.
+- **Depth** (A4-7): ten results are ranked for scoring where that leaves the returned ones as they are: semantic,
+  keyword, hybrid, metadata_filter, parent_document (also with hyde or query expansion), mmr with fetch_k >= 20,
+  ensemble with fetch_k >= 10, and rerankers over their own candidates. Not for multi-query, sentence_window or
+  lost_in_middle: metrics deeper than their ranking are omitted. The answer model still gets the configured results;
+  a parent_document result now carries `metadata.first_child_rank`, which says where that list ends.
+  `summary.ranked_depth` is the shallowest depth of a side.
+- **Over-long items** (A4-11) are item errors, found before retrieval and generation, at cost 0.
+
+Follow-ups:
+- A failed or cancelled run still shows `total_cost_usd` 0: the column is not nullable and is written when the run
+  completes.
+- Dataset upload accepts items longer than the metrics take; it could refuse them there.
+||||||| cf221ce
+
+## R6c — retrieval, benchmark and error items — DONE
+
+Features: F-RET-01, F-RET-02, F-CHK-13, F-EVL-10, F-PRJ-11, X-BEN-01. No migration, no API schema change, no new dependency.
+
+- **Vector search uses the HNSW indexes again.** The inner query orders by the distance alone (the tie-break moved outside), with the query vector as an InitPlan: under a generic plan the cast was evaluated per row (1138 ms against 30 ms on 12,000 rows). Used by `PgSearchBackend.vector_search` and similar search.
+- **What is guaranteed.** Up to 10,000 candidate chunks (and for unindexed dimensions) the ranking is exact, ties ordered by (document_id, chunk_index, id), also at the cut-off. Above that HNSW is approximate: a true top-k chunk can be missed; results repeat for an unchanged index. The index is asked for k+10 rows; if it returns fewer, or the cut falls inside a tie, the exact scan answers. A large tie group the index only partly returns may not be detected. "Shorter is the start of a longer one" holds where promised (same candidate pool), not across different `k` of `vector_search` above the threshold.
+- `hnsw.iterative_scan = relaxed_order` for the index search: filtered recall with `strict_order` was poor (0.80-0.84 at k=200 for a small share of the index, 0.95-0.99 relaxed). `ef_search` is 200.
+- `/chunks/similar` reports the search that ran (`hnsw` or `exact`). One existing assertion changed on purpose: the small project in `test_chunk_run.py` now expects `exact`. D16 has one added sentence.
+- **Parity figures do not move:** the parity command with hash and bge embeddings gives tables identical to `bench/results/parity{,_bge}`.
+- **`file_type` in benchmarks.** Corpus benchmarks now pass it; dataset benchmarks already did. `samples/corpus`: 351 document-configuration pairs, no difference with and without it, so those results stand.
+- **`/rerank`** answers 422 for text or metadata that cannot be sent back (lone surrogate, or metadata nested over 100 deep) instead of 500.
+- **Label source:** a user's dataset is `user-supplied`, `machine-generated ... (synthetic)` or both, from its items' `source`. The committed report renders byte for byte as before.
+- **422 lists** hold 20 errors plus `details.omitted`; quoted keys are cut at 100 characters and messages at 500. Rerank parameter errors and golden-line errors are bounded too.
+
+Follow-ups:
+- `samples/holdout/corpus` chunks differ with and without `file_type` (54 of 780 pairs, `contextual` and `heading_based` on `.py` files, where `#` comments were read as headings). The committed `bench/results/heldout_*` were measured without it, so a re-run at this code would chunk those cells differently. They stay as the record of what ran; the held-out test was not run.

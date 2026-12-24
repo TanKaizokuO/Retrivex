@@ -49,7 +49,10 @@ class EvaluationConfig(BaseModel):
 
 
 class EvaluationCreate(BaseModel):
-    """Run `config` (and, when given, `comparison_config` on the same items) over a dataset."""
+    """Run `config` (and, when given, `comparison_config` on the same items) over a dataset.
+
+    One grader checks the claims and judges the answers of both: the server's configured language
+    model, or `grader_model`. Answer relevancy is scored with the project's embedding model."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -58,11 +61,21 @@ class EvaluationCreate(BaseModel):
     dataset_id: uuid.UUID
     config: EvaluationConfig = Field(default_factory=EvaluationConfig)
     comparison_config: EvaluationConfig | None = None
+    grader_model: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def _grader_has_something_to_grade(self) -> Self:
+        configs = (self.config, self.comparison_config)
+        if self.grader_model and all(c is None or c.generation is None for c in configs):
+            raise ValueError("grader_model needs a generation section (nothing to grade)")
+        return self
 
 
 class EvaluationOut(BaseModel):
-    """`aggregate_scores` are means over the items that have the score; `summary` counts the
-    items, errors and unpriced calls. `delta` is comparison minus primary for shared scores."""
+    """`aggregate_scores` are means over the answerable items that have the score (the
+    unanswerable ones are in `summary.unanswerable_scores`); `summary` counts the items, errors and
+    unpriced calls. `delta` is comparison minus primary for shared scores. `total_cost_usd` is null
+    when an item's cost is unknown (`summary.priced_cost_usd` is the known part)."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -82,7 +95,7 @@ class EvaluationOut(BaseModel):
     total_queries: int
     completed_queries: int
     total_latency_ms: int
-    total_cost_usd: float
+    total_cost_usd: float | None
     error: str | None
     started_at: datetime | None
     completed_at: datetime | None

@@ -2,8 +2,9 @@
 
 `results.json` holds the spec, the environment (providers, model ids, LLM provider, git sha,
 timestamp, golden source counts) and one record per cell. `results.md` is a table sorted by
-MRR@10, the best cell per metric and the Pareto front of MRR against estimated cost. Golden labels
-are agent-curated, not human labels, and the report says so (decision D20, risk R4).
+MRR@10, the best cell per metric and the Pareto front of MRR against estimated cost. The committed
+golden labels are agent-curated, not human labels, and the report says so (decision D20, risk R4);
+for a user's dataset it says what its items record.
 """
 
 from __future__ import annotations
@@ -59,6 +60,24 @@ def git_sha(cwd: Path | None = None) -> str:
     return out.stdout.strip() or "unknown"
 
 
+# How the product names a user's dataset in a report (`services/evaluation_runs`).
+DATASET_PREFIX = "dataset: "
+
+
+def label_source(golden: str, counts: Mapping[str, int]) -> str:
+    """Who wrote the labels. A user's dataset records it per item: `curated` ones were supplied
+    with the dataset, `synthetic` ones were generated from the documents (by a model, or offline
+    from templates). Other golden sets are the committed agent-curated one; the CLI overrides this
+    for a golden set of its own (`bench.cli`)."""
+    if not golden.startswith(DATASET_PREFIX):
+        return "agent-curated (not human labels)"
+    if not counts["synthetic"]:
+        return "user-supplied"
+    if not counts["curated"]:
+        return "machine-generated from the documents (synthetic, not human labels)"
+    return "partly user-supplied, partly machine-generated (synthetic)"
+
+
 def build_document(
     run: SweepRun,
     *,
@@ -88,7 +107,7 @@ def build_document(
             "candidate_pool": run.spec.breadth,
             "golden_counts": run.golden_counts,
             "embedding_cache": {"hits": run.cache_hits, "misses": run.cache_misses},
-            "label_source": "agent-curated (not human labels)",
+            "label_source": label_source(golden, run.golden_counts),
         },
         "spec": run.spec.model_dump(mode="json"),
         "configs": [asdict(c) for c in run.configs],

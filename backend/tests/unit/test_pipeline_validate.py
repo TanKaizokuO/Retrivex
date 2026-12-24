@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from retrivex.chunking.base import ChunkConfig
 from retrivex.config import Settings
-from retrivex.cost.estimate import AUGMENTATION_TOKENS, Volume, pipeline_graph_cost
+from retrivex.cost.estimate import AUGMENTATION_TOKENS, Volume, compare, pipeline_graph_cost
 from retrivex.db.models import chunk as chunk_model
 from retrivex.pipeline.build import linear_graph
 from retrivex.pipeline.schema import CONFIG_MODELS, ChunkerConfig, FiltersConfig, PipelineGraph
@@ -507,12 +507,12 @@ def test_cost_is_the_estimate_of_the_flat_graph() -> None:
             node("chunker-1", "chunker", chunk_size=400, overlap=40, contextual=True),
             node("embedder-1", "embedder", model="text-embedding-3-small"),
             node("retriever-1", "retriever", **retriever),
-            node("reranker-1", "reranker"),
+            node("reranker-1", "reranker", primary="bm25"),
             node("generator-1", "generator", model="gpt-4o"),
         ]
     }
     volume = Volume(1_000_000, 5_000)
-    expected = pipeline_graph_cost(flat, volume)
+    expected = pipeline_graph_cost(flat, volume, utility_model="fake")  # offline server
     assert expected.ingestion is not None and expected.query is not None
     cost = validate_graph(graph, VOCAB, SETTINGS, volume).estimated_cost
     assert cost == {
@@ -550,8 +550,10 @@ def test_contextual_chunking_costs_more() -> None:
     ],
 )
 def test_augmented_retrieval_costs_more(retriever: dict[str, str]) -> None:
-    view = cost_view(linear_graph(retriever=retriever), SETTINGS)
-    names = next(n for n in view["nodes"] if n["type"] == "retriever")["config"]["augmentation"]
+    view = cost_view(linear_graph(embedder=EMBEDDER, retriever=retriever), SETTINGS)
+    estimated = pipeline_graph_cost(view, Volume(1_000)).query
+    assert estimated is not None
+    names = estimated.augmentation
     assert len(names) == 1 and names[0] in AUGMENTATION_TOKENS
     plain, augmented = priced(), priced(retriever=retriever)
     assert augmented["per_query"] > plain["per_query"]
@@ -565,8 +567,9 @@ def test_every_augmented_strategy_has_a_price() -> None:
 def test_cost_view_prices_the_passages_that_reach_the_prompt() -> None:
     def passages(**configs: Any) -> tuple[int, int]:
         view = cost_view(linear_graph(**configs), SETTINGS)
-        config = next(n for n in view["nodes"] if n["type"] == "retriever")["config"]
-        return config["top_k"], config["avg_chunk_tokens"]
+        estimated = pipeline_graph_cost(view, Volume(1_000)).query
+        assert estimated is not None
+        return estimated.top_k, estimated.avg_chunk_tokens
 
     assert passages() == (5, 128)  # the reranker keeps 5 of 20; chunks of 512 characters
     assert passages(reranker=False) == (5, 128)
@@ -575,6 +578,41 @@ def test_cost_view_prices_the_passages_that_reach_the_prompt() -> None:
     assert passages(**no_reranker, generator={"context_chunks": 3})[0] == 3
     assert passages(chunker={"chunk_size": 2000})[1] == 150  # cut to 600 characters
     assert passages(generator={"context_chars": 50})[1] == 12
+
+
+def test_cost_view_and_the_estimator_agree() -> None:
+    # covers: F-CST-05; a linear pipeline costs what /cost/compare says for the same settings
+    retriever = {"primary": "hybrid", "augmentation": "hyde", "top_k": 5}
+    chunker = {"primary": "contextual", "chunk_size": 400, "overlap": 40}
+    generator = {"model": "gpt-4o", "context_chunks": 5, "context_chars": 4000}
+    pipeline = linear_graph(
+        chunker=chunker,
+        embedder=EMBEDDER,
+        retriever=retriever,
+        reranker=False,
+        generator=generator,
+    )
+    cost = pipeline_graph_cost(
+        cost_view(pipeline, SETTINGS), Volume(500_000, 2_000), utility_model="gpt-4o-mini"
+    )
+    [flat] = compare(
+        500_000,
+        [
+            {
+                "chunk_size": 400,
+                "overlap": 40,
+                "embedding_model": EMBEDDER["model"],
+                "llm_model": "gpt-4o",
+                "contextual_chunking": True,
+                "top_k": 5,
+                "avg_chunk_tokens": 100,
+                "augmentation": ["hyde"],
+                "queries_per_month": 2_000,
+            }
+        ],
+        utility_model="gpt-4o-mini",
+    )
+    assert cost.ingestion == flat.ingestion and cost.query == flat.query
 
 
 def test_retriever_top_k_behind_a_reranker_does_not_change_the_cost() -> None:

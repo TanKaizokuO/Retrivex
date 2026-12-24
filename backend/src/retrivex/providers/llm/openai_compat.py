@@ -102,14 +102,15 @@ class OpenAICompatLLM(BaseLLM):
         content = message.get("content") if isinstance(message, dict) else None
         raw_usage = body.get("usage")
         usage_map: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
-        usage = Usage(
-            prompt_tokens=int(usage_map.get("prompt_tokens") or 0),
-            completion_tokens=int(usage_map.get("completion_tokens") or 0),
-        )
+        prompt = usage_map.get("prompt_tokens")
+        completion = usage_map.get("completion_tokens")
+        reported = isinstance(prompt, int) and isinstance(completion, int)
+        usage = Usage(prompt_tokens=int(prompt or 0), completion_tokens=int(completion or 0))
         used_model = str(body.get("model") or model)
         return RawCompletion(
             text=content if isinstance(content, str) else None,
             model=used_model,
             usage=usage,
-            cost_usd=estimate_cost(model, usage),
+            # no usage block: the cost is unknown, not zero
+            cost_usd=estimate_cost(model, usage) if reported else None,
         )

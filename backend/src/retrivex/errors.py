@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from retrivex.chunking.base import ChunkingError
+from retrivex.clip import MAX_ERROR_MESSAGE_CHARS, MAX_LISTED_ERRORS, clipped
 from retrivex.cost.pricing import UnknownModelError
 from retrivex.logging import REQUEST_ID_HEADER, get_request_id
 from retrivex.rerank.base import RerankerError
@@ -201,12 +202,22 @@ async def _handle_http_exception(request: Request, exc: Exception) -> Response:
 async def _handle_validation_error(request: Request, exc: Exception) -> Response:
     assert isinstance(exc, RequestValidationError)
     # Deliberately drop `input` and `ctx`: they can echo request content.
+    # `loc` and `msg` can quote it too, and a body of unknown keys has one error per key: both the
+    # list (`details.omitted` counts the rest) and each string in it are bounded.
+    found = exc.errors()
     errors = [
-        {"loc": list(err.get("loc", ())), "msg": err.get("msg", ""), "type": err.get("type", "")}
-        for err in exc.errors()
+        {
+            "loc": [clipped(p) if isinstance(p, str) else p for p in err.get("loc", ())],
+            "msg": clipped(err.get("msg", ""), MAX_ERROR_MESSAGE_CHARS),
+            "type": err.get("type", ""),
+        }
+        for err in found[:MAX_LISTED_ERRORS]
     ]
+    details: dict[str, Any] = {"errors": errors}
+    if len(found) > MAX_LISTED_ERRORS:
+        details["omitted"] = len(found) - MAX_LISTED_ERRORS
     return error_response(
-        422, ErrorCode.VALIDATION_ERROR, "Request validation failed", details={"errors": errors}
+        422, ErrorCode.VALIDATION_ERROR, "Request validation failed", details=details
     )
 
 

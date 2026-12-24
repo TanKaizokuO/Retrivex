@@ -18,10 +18,11 @@ from retrivex.ingest.processing import JOB_KIND as PROCESS_KIND
 from retrivex.ingest.processing import process_document
 from retrivex.jobs.worker import Worker
 from retrivex.main import create_app
+from retrivex.providers.embeddings.hash import HashEmbedder
 from retrivex.providers.llm.openai_compat import OpenAICompatLLM
 from retrivex.retrieval import augment
 from retrivex.retrieval.registry import available_names
-from retrivex.services import chunking_service
+from retrivex.services import chunking_service, query_service
 
 P = "/api/v1/projects"
 CHAT_URL = "https://llm.example.test/v1/chat/completions"
@@ -171,6 +172,24 @@ async def test_trace_has_embed_augment_and_retrieve_stages(
     assert aug["augmentation"]["metadata"]["original_query"] == QUERY
     assert len(aug["augmentation"]["metadata"]["hyde_document"]) <= 200
     assert aug["trace"]["cost_usd"] == 0.0
+
+
+async def test_embeddings_made_while_retrieving_are_priced(
+    client: httpx.AsyncClient, corpus, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    # sentence_window embeds sentences of its own: a total without them is a partial sum
+    pid, h, _ = corpus
+    monkeypatch.setattr(query_service, "is_paid", lambda provider: True)
+    monkeypatch.setattr(HashEmbedder, "price_per_million_tokens", 1000.0)
+    body = (await ask(client, pid, h, method="sentence_window")).json()
+    st = stages(body)
+    assert st["retrieve"]["tokens"] > 0 and st["retrieve"]["detail"]["tokens_estimated"] is True
+    assert st["retrieve"]["cost_usd"] == pytest.approx(st["retrieve"]["tokens"] * 1000 / 1e6)
+    assert body["trace"]["cost_usd"] == pytest.approx(
+        st["embed"]["cost_usd"] + st["retrieve"]["cost_usd"]
+    )
+    plain = (await ask(client, pid, h, method="semantic")).json()
+    assert plain["trace"]["cost_usd"] == pytest.approx(stages(plain)["embed"]["cost_usd"])
 
 
 # --- augmentation ---------------------------------------------------------------------------------

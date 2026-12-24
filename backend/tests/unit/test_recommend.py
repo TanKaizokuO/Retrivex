@@ -18,6 +18,7 @@ from retrivex.analysis.profile import profile_metrics, profile_text
 from retrivex.analysis.signals import compute_signals
 from retrivex.chunking.base import ChunkConfig
 from retrivex.config import Settings
+from retrivex.cost.pricing import RERANK_PRICE_PER_QUERY
 from retrivex.providers.embeddings import catalogue
 from retrivex.recommend import engine, evidence, explain, stages, suggest, vocabulary
 from retrivex.recommend.modifiers import apply_modifiers
@@ -477,8 +478,15 @@ def test_no_reranker_carries_no_rerank_fee() -> None:
     real = run(ALL, SIGNALS["headings"]).estimates
     hashed = run(HASH_ONLY, SIGNALS["headings"]).estimates
     assert not real["cost_breakdown"].get("rerank")
-    assert hashed["cost_breakdown"]["rerank"] > 0
+    assert hashed["cost_breakdown"]["rerank"] == 0  # the rule's reranker runs offline: no fee
     assert real["latency_ms"] == engine.BASE_LATENCY_MS
+
+
+def test_an_llm_reranker_is_priced_by_its_model_calls() -> None:
+    listwise = run(HASH_ONLY, budget="unlimited")
+    assert listwise.stages["reranking"].primary.id == "llm_listwise"
+    fee = listwise.estimates["cost_breakdown"]["rerank"]
+    assert fee > 0 and fee != RERANK_PRICE_PER_QUERY  # its tokens, not a flat per-search rate
 
 
 def test_no_reranker_is_not_a_method_a_request_can_name() -> None:

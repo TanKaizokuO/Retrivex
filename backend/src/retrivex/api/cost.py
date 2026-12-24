@@ -1,12 +1,14 @@
 """Cost estimate endpoints under /api/v1/cost (F-CST-01 .. F-CST-04).
 
 `GET /cost/pricing` is public; the estimates need a signed-in user but call no model, so they
-are not rate limited as model calls. An unknown model is 422, never a zero estimate.
+are not rate limited as model calls. An unknown model is 422, never a zero estimate. Contexts and
+augmentations are priced at the server's `llm_model`, which is what a run uses for them.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from retrivex.auth.deps import current_user
+from retrivex.config import Settings
 from retrivex.cost import estimate
 from retrivex.cost.pricing import PRICES_AS_OF, PRICES_VERIFIED, pricing_catalogue
 from retrivex.schemas.cost import (
@@ -40,7 +42,10 @@ async def pricing() -> PricingOut:
 
 
 @router.post("/estimate-ingestion", response_model=IngestionOut, dependencies=AUTH)
-async def estimate_ingestion(body: IngestionRequest) -> IngestionOut:
+async def estimate_ingestion(body: IngestionRequest, request: Request) -> IngestionOut:
+    settings: Settings = request.app.state.settings
+    # The only model here writes the contexts: the server's unless the request names one.
+    llm_model = body.llm_model if "llm_model" in body.model_fields_set else settings.llm_model
     return _ingestion_out(
         estimate.ingestion(
             body.doc_char_count,
@@ -48,13 +53,15 @@ async def estimate_ingestion(body: IngestionRequest) -> IngestionOut:
             body.overlap,
             body.embedding_model,
             body.contextual_chunking,
-            body.llm_model,
+            llm_model,
+            max_doc_chars=settings.contextual_max_doc_chars,
         )
     )
 
 
 @router.post("/estimate-query", response_model=QueryOut, dependencies=AUTH)
-async def estimate_query(body: QueryRequest) -> QueryOut:
+async def estimate_query(body: QueryRequest, request: Request) -> QueryOut:
+    settings: Settings = request.app.state.settings
     return _query_out(
         estimate.query(
             body.top_k,
@@ -65,14 +72,21 @@ async def estimate_query(body: QueryRequest) -> QueryOut:
             body.llm_model,
             body.queries_per_month,
             body.generate,
+            utility_model=settings.llm_model,
         )
     )
 
 
 @router.post("/compare", response_model=CompareOut, dependencies=AUTH)
-async def compare(body: CompareRequest) -> CompareOut:
+async def compare(body: CompareRequest, request: Request) -> CompareOut:
     """One result per config, in input order. An empty list or more than 20 configs is 422."""
-    results = estimate.compare(body.doc_char_count, [cfg.model_dump() for cfg in body.configs])
+    settings: Settings = request.app.state.settings
+    results = estimate.compare(
+        body.doc_char_count,
+        [cfg.model_dump() for cfg in body.configs],
+        utility_model=settings.llm_model,
+        max_doc_chars=settings.contextual_max_doc_chars,
+    )
     return CompareOut(
         results=[
             CompareResultOut(
@@ -80,11 +94,10 @@ async def compare(body: CompareRequest) -> CompareOut:
                 config=r.config,
                 ingestion=_ingestion_out(r.ingestion),
                 query=_query_out(r.query),
-                first_month_total=round(
+                first_month_total=estimate.money(
                     r.ingestion.total_ingestion_cost
                     + r.query.per_query_cost
-                    * (r.config["queries_per_month"] or FIRST_MONTH_QUERIES),
-                    6,
+                    * (r.config["queries_per_month"] or FIRST_MONTH_QUERIES)
                 ),
             )
             for r in results

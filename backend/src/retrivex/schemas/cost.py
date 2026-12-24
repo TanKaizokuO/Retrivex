@@ -19,6 +19,9 @@ AugmentationName = Literal["hyde", "multi_query", "expansion"]
 ModelName = Field(min_length=1, max_length=200)
 # Each config is priced twice and echoed back, so one request must not hold many (review A3-1).
 MAX_COMPARE_CONFIGS = 20
+# Far above any real corpus or chunk; without them a huge number overflows the float maths.
+MAX_DOC_CHARS = 10**12
+MAX_AVG_CHUNK_TOKENS = 1_000_000
 
 
 class _Request(BaseModel):
@@ -26,7 +29,7 @@ class _Request(BaseModel):
 
 
 class IngestionRequest(_Request):
-    doc_char_count: int = Field(ge=1)
+    doc_char_count: int = Field(ge=1, le=MAX_DOC_CHARS)
     chunk_size: int = Field(default=DEFAULT_CHUNK_SIZE, ge=64, le=8192)
     overlap: int = Field(default=DEFAULT_OVERLAP, ge=0)
     embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL, min_length=1, max_length=200)
@@ -41,7 +44,7 @@ class IngestionRequest(_Request):
 
 class QueryRequest(_Request):
     top_k: int = Field(default=DEFAULT_TOP_K, ge=1, le=100)
-    avg_chunk_tokens: int = Field(default=DEFAULT_AVG_CHUNK_TOKENS, ge=1)
+    avg_chunk_tokens: int = Field(default=DEFAULT_AVG_CHUNK_TOKENS, ge=1, le=MAX_AVG_CHUNK_TOKENS)
     embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL, min_length=1, max_length=200)
     llm_model: str = Field(default=DEFAULT_LLM_MODEL, min_length=1, max_length=200)
     rerank: bool = False
@@ -54,7 +57,7 @@ class CompareConfig(_Request):
     chunk_size: int = Field(default=DEFAULT_CHUNK_SIZE, ge=64, le=8192)
     overlap: int = Field(default=DEFAULT_OVERLAP, ge=0)
     top_k: int = Field(default=DEFAULT_TOP_K, ge=1, le=100)
-    avg_chunk_tokens: int = Field(default=DEFAULT_AVG_CHUNK_TOKENS, ge=1)
+    avg_chunk_tokens: int = Field(default=DEFAULT_AVG_CHUNK_TOKENS, ge=1, le=MAX_AVG_CHUNK_TOKENS)
     embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL, min_length=1, max_length=200)
     llm_model: str = Field(default=DEFAULT_LLM_MODEL, min_length=1, max_length=200)
     contextual_chunking: bool = False
@@ -69,7 +72,7 @@ class CompareConfig(_Request):
 
 
 class CompareRequest(_Request):
-    doc_char_count: int = Field(ge=1)
+    doc_char_count: int = Field(ge=1, le=MAX_DOC_CHARS)
     configs: list[CompareConfig] = Field(min_length=1, max_length=MAX_COMPARE_CONFIGS)
 
 

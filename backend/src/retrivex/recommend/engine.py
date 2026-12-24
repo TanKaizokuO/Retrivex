@@ -14,6 +14,7 @@ from typing import Any
 
 from retrivex.cost import estimate as cost_estimate
 from retrivex.cost.pricing import UnknownModelError
+from retrivex.cost.rerank import RerankSpec, UnknownTechniqueError, rerank_cost
 from retrivex.recommend import confidence as conf
 from retrivex.recommend import evidence
 from retrivex.recommend import why_not as why_not_mod
@@ -133,8 +134,31 @@ def _alternatives(
     return out
 
 
+def _rerank_spec(results: dict[Stage, StageResult], chunk_size: int) -> bool | RerankSpec:
+    """The chosen reranker as `cost.estimate.query` prices it; True (the flat rate) when its
+    method has no price of its own."""
+    primary = results["reranking"].primary
+    if primary.id == NONE_RERANKER:
+        return False
+    model = primary.params.get("model")
+    spec = RerankSpec(
+        method=primary.id,
+        model=model if isinstance(model, str) else None,
+        parameters=primary.params.get("parameters", {}),
+        passage_chars=chunk_size,
+    )
+    try:  # unknown method shapes only: the prices here are not used
+        rerank_cost(spec, utility_model="fake", embedding_model="retrivex-hash-384")
+    except UnknownTechniqueError:
+        return True
+    return spec
+
+
 def _estimates(
-    inputs: Inputs, results: dict[Stage, StageResult], llm_model: str | None
+    inputs: Inputs,
+    results: dict[Stage, StageResult],
+    llm_model: str | None,
+    max_doc_chars: int,
 ) -> dict[str, Any]:
     emb = results["embedding"].primary.id
     retrieval_ids = results["retrieval"].chosen_ids()
@@ -151,8 +175,9 @@ def _estimates(
     elif primary_rerank in MODERATE_RERANKERS:
         latency += MODERATE_RERANK_MS
     basis = (
-        "Per query: query embedding, generation of a 5-chunk answer, a rerank fee if a reranker "
-        "is used, plus LLM augmentations; per corpus: embedding (and contextual) tokens. Prices "
+        "Per query: query embedding, generation of a 5-chunk answer, the reranker's model calls "
+        "(none for an offline reranker), plus LLM augmentations; per corpus: embedding (and "
+        "contextual) tokens. Prices "
         "are the dated, unverified table in cost.pricing. Latency: 200 ms base, +800 ms for LLM "
         "query rewrites, "
         "+2000 ms for an LLM reranker, +300 ms for a model reranker."
@@ -173,11 +198,14 @@ def _estimates(
     }
     augmentations = [COST_AUGMENTATIONS[t] for t in retrieval_ids if t in COST_AUGMENTATIONS]
     try:
+        chunk_size = int(results["chunking"].primary.params["chunk_size"])
+        utility = llm_model or cost_estimate.DEFAULT_LLM_MODEL
         query = cost_estimate.query(
             embedding_model=emb,
-            rerank=primary_rerank != NONE_RERANKER,
+            rerank=_rerank_spec(results, chunk_size),
             augmentation=augmentations,
-            llm_model=llm_model or cost_estimate.DEFAULT_LLM_MODEL,
+            llm_model=utility,
+            utility_model=utility,
         )
         out["cost_per_query_usd"] = query.per_query_cost
         out["cost_per_query_text"] = format_cost(query.per_query_cost)
@@ -185,16 +213,17 @@ def _estimates(
         words = inputs.sig("total_words")
         if inputs.signals is not None and words > 0:
             params = results["chunking"].primary.params
-            contextual = params.get("method") == "contextual" or "contextual_retrieval" in (
-                retrieval_ids
-            )
+            method = params.get("method")
+            contextual = method == "contextual" or "contextual_retrieval" in retrieval_ids
             ingestion = cost_estimate.ingestion(
                 int(words * CHARS_PER_WORD),
                 chunk_size=int(params["chunk_size"]),
                 overlap=int(params["overlap"]),
                 embedding_model=emb,
                 contextual=contextual,
-                llm_model=llm_model or cost_estimate.DEFAULT_LLM_MODEL,
+                llm_model=utility,
+                max_doc_chars=max_doc_chars,
+                method=params.get("base_method") if method == "contextual" else method,
             )
             out["ingestion_cost_usd"] = ingestion.total_ingestion_cost
             out["estimated_chunks"] = ingestion.estimated_chunks
@@ -309,6 +338,11 @@ def recommend(
         summary=_summary(inputs, results, overall),
         why_not=why,
         alternatives=_alternatives(vocab, inputs, results),
-        estimates=_estimates(inputs, results, llm_model or vocab.settings.llm_model),
+        estimates=_estimates(
+            inputs,
+            results,
+            llm_model or vocab.settings.llm_model,
+            vocab.settings.contextual_max_doc_chars,
+        ),
         measured=measured,
     )

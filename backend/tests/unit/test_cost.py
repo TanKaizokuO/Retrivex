@@ -23,21 +23,25 @@ from retrivex.schemas.cost import CompareConfig, CompareRequest
 
 
 def test_ingestion_worked_example() -> None:
-    # 10,000 chars, stride 462 -> ceil(21.65) = 22 chunks; 2,500 tokens at $0.02/1M = $0.00005.
+    # 10,000 chars, stride 462 -> ceil(21.65) = 22 chunks; 21 of them repeat 50 characters, so
+    # (10,000 + 1,050) / 4 = 2,762.5 embedded tokens at $0.02/1M = $0.000055.
     r = estimate.ingestion(10_000, 512, 50, "text-embedding-3-small", False, None)
     assert r.estimated_chunks == 22
     assert r.estimated_tokens == 2500
-    assert r.embedding_cost == pytest.approx(0.00005)
+    assert r.breakdown["embedding_tokens"] == 2762.5
+    assert r.embedding_cost == pytest.approx(0.000055)
     assert r.contextual_chunking_cost == 0.0
-    assert r.total_ingestion_cost == pytest.approx(0.00005)
+    assert r.total_ingestion_cost == pytest.approx(0.000055)
 
 
-def test_ingestion_contextual_adds_300_in_100_out_per_chunk() -> None:
+def test_ingestion_contextual_sends_the_document_with_each_chunk() -> None:
     r = estimate.ingestion(10_000, 512, 50, "text-embedding-3-small", True, "gpt-4o-mini")
-    # 22 * (300 * 0.15 + 100 * 0.60) / 1e6 = 22 * 105 / 1e6 = 0.00231
-    assert r.contextual_chunking_cost == pytest.approx(0.00231)
-    assert r.total_ingestion_cost == pytest.approx(0.00236)
-    assert r.breakdown["contextual_input_tokens"] == 22 * 300
+    # per chunk (10,000 + 512 + 600) / 4 = 2,778 in and 100 out:
+    # 22 * (2778 * 0.15 + 100 * 0.60) / 1e6 = 0.010487
+    assert r.contextual_chunking_cost == pytest.approx(0.010487)
+    # the 22 contexts are embedded too: (2,762.5 + 2,200) * 0.02 / 1e6 = 0.000099
+    assert r.total_ingestion_cost == pytest.approx(0.010587)
+    assert r.breakdown["contextual_input_tokens"] == 22 * 2778
     assert r.breakdown["contextual_output_tokens"] == 22 * 100
     assert r.llm_model == "gpt-4o-mini"
 
@@ -163,9 +167,10 @@ def test_graph_cost_follows_the_configured_embedder() -> None:
     }
     cost = estimate.pipeline_graph_cost(graph, estimate.Volume(10_000, 1_000))
     assert cost.status == "ok" and cost.ingestion is not None
-    assert cost.ingestion.embedding_cost == pytest.approx(0.00005)
-    assert cost.monthly_query_cost == pytest.approx(0.2751)
-    assert cost.estimated_cost == pytest.approx(0.27515)  # not the old fixed 0.10
+    assert cost.ingestion.embedding_cost == pytest.approx(0.000055)
+    # 5 chunks of 512 characters (128 tokens): 670 in and 200 out, plus the query embedding.
+    assert cost.monthly_query_cost == pytest.approx(0.2211)
+    assert cost.estimated_cost == pytest.approx(0.221155)  # not the old fixed 0.10
     large = {"nodes": [dict(n) for n in graph["nodes"]]}
     large["nodes"][2] = {
         "id": "e",
@@ -174,7 +179,7 @@ def test_graph_cost_follows_the_configured_embedder() -> None:
     }
     big = estimate.pipeline_graph_cost(large, estimate.Volume(10_000, 1_000))
     assert big.ingestion is not None
-    assert big.ingestion.embedding_cost == pytest.approx(0.000325, abs=1e-6)  # 2500 * .13 / 1e6
+    assert big.ingestion.embedding_cost == pytest.approx(0.000359, abs=1e-6)  # 2762.5 * .13 / 1e6
     assert big.estimated_cost > cost.estimated_cost
 
 
