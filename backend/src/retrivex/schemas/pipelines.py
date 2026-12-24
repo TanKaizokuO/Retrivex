@@ -269,10 +269,13 @@ class NodeStateOut(BaseModel):
 
 
 class RunAnswerOut(BaseModel):
-    """The answer of one generator node. `skipped`: nothing was retrieved."""
+    """The answer of one generator node. `skipped`: nothing was retrieved. `partial`: a node
+    upstream of it fell back (`notes` says which and how), so it did not come from the pipeline
+    as configured."""
 
     node_id: str
-    status: Literal["ok", "skipped"]
+    status: Literal["ok", "partial", "skipped"]
+    notes: list[str] = Field(default_factory=list)
     text: str
     citations: list[CitationOut]
     provider: str | None
@@ -281,9 +284,12 @@ class RunAnswerOut(BaseModel):
 
 class RunResultOut(BaseModel):
     """`total_cost_usd` is null when any part of it is unknown. It includes what earlier attempts
-    of a resumed run spent, so it can exceed the sum over the nodes."""
+    of a resumed run spent, so it can exceed the sum over the nodes. `status` is `partial` when
+    a node fell back, and `notes` lists how."""
 
     answers: list[RunAnswerOut]
+    status: Literal["ok", "partial"] = "ok"
+    notes: list[str] = Field(default_factory=list)
     total_cost_usd: float | None
 
 

@@ -12646,7 +12646,7 @@
         "type": "object"
       },
       "RunAnswerOut": {
-        "description": "The answer of one generator node. `skipped`: nothing was retrieved.",
+        "description": "The answer of one generator node. `skipped`: nothing was retrieved. `partial`: a node\nupstream of it fell back (`notes` says which and how), so it did not come from the pipeline\nas configured.",
         "properties": {
           "citations": {
             "items": {
@@ -12670,6 +12670,13 @@
             "title": "Node Id",
             "type": "string"
           },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
           "provider": {
             "anyOf": [
               {
@@ -12684,6 +12691,7 @@
           "status": {
             "enum": [
               "ok",
+              "partial",
               "skipped"
             ],
             "title": "Status",
@@ -12884,7 +12892,7 @@
         "type": "object"
       },
       "RunResultOut": {
-        "description": "`total_cost_usd` is null when any part of it is unknown. It includes what earlier attempts\nof a resumed run spent, so it can exceed the sum over the nodes.",
+        "description": "`total_cost_usd` is null when any part of it is unknown. It includes what earlier attempts\nof a resumed run spent, so it can exceed the sum over the nodes. `status` is `partial` when\na node fell back, and `notes` lists how.",
         "properties": {
           "answers": {
             "items": {
@@ -12892,6 +12900,22 @@
             },
             "title": "Answers",
             "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "status": {
+            "default": "ok",
+            "enum": [
+              "ok",
+              "partial"
+            ],
+            "title": "Status",
+            "type": "string"
           },
           "total_cost_usd": {
             "anyOf": [

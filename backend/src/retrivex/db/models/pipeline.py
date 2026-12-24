@@ -116,7 +116,7 @@ class PipelineRun(Base):
         Uuid, ForeignKey("pipelines.id", ondelete="CASCADE"), nullable=False
     )
     pipeline_version_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid, ForeignKey("pipeline_versions.id", ondelete="CASCADE"), nullable=False
+        Uuid, ForeignKey("pipeline_versions.id", ondelete="CASCADE"), nullable=False, index=True
     )
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
@@ -159,7 +159,7 @@ class ExecutionLog(Base):
         Uuid, ForeignKey("pipelines.id", ondelete="CASCADE"), nullable=False, index=True
     )
     pipeline_version_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("pipeline_versions.id", ondelete="SET NULL"), nullable=True
+        Uuid, ForeignKey("pipeline_versions.id", ondelete="SET NULL"), nullable=True, index=True
     )
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("pipeline_runs.id", ondelete="CASCADE"), nullable=True, index=True
