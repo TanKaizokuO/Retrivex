@@ -1,0 +1,76 @@
+{
+  "builtin_key": "medical-records-qa",
+  "version": 1,
+  "name": "Medical Records QA",
+  "category": "qa",
+  "description": "Chunks split where the topic changes, several phrasings of each question and cited answers at temperature 0. Not medical advice; check the cited passages.",
+  "use_cases": [
+    "Questions over clinical notes",
+    "Finding findings and dates in records"
+  ],
+  "document_types": [
+    "pdf",
+    "docx",
+    "txt"
+  ],
+  "tags": [
+    "medical",
+    "semantic-chunking",
+    "multi-query",
+    "citations"
+  ],
+  "configuration": {
+    "chunker": {
+      "primary": "semantic",
+      "chunk_size": 1000,
+      "overlap": 0,
+      "threshold_percentile": 90,
+      "min_chunk_size": 100,
+      "window_size": 1
+    },
+    "embedder": {
+      "model": null
+    },
+    "retriever": {
+      "primary": "hybrid",
+      "alpha": 0.6,
+      "top_k": 7,
+      "augmentation": "multi_query",
+      "variants": 3
+    },
+    "reranker": null,
+    "generator": {
+      "model": null,
+      "temperature": 0.0,
+      "max_tokens": 1500,
+      "context_chunks": 7,
+      "context_chars": 1000
+    }
+  },
+  "recommended": {
+    "embedding_model": "text-embedding-3-large",
+    "reranker": {
+      "primary": "cross_encoder",
+      "top_n": 30,
+      "top_k": 5
+    },
+    "llm_model": "gpt-4o"
+  },
+  "limitations": [
+    "Only multi-query augmentation runs: the spec's HyDE is not combined with it.",
+    "Splits at the 90th percentile of sentence distances, not the spec's 0.60 threshold, and without its 150 character overlap.",
+    "The offline default embedder (retrivex-hash-384) matches shared words, not meaning.",
+    "No reranker by default, although the spec lists Cohere rerank, which is not built.",
+    "The recommended cross-encoder stands in for Cohere rerank. It needs the `local` extra, and its effect was not measured in this repository.",
+    "Multi-query adds a model call to every question; its effect on retrieval was not measured.",
+    "With the recommended reranker 5 passages reach the prompt, not 7."
+  ],
+  "expected_metrics": {
+    "accuracy_min": 0.9,
+    "accuracy_max": 0.96,
+    "latency_ms": 2500,
+    "cost_per_1000_queries_usd": 0.15,
+    "measured": false,
+    "source": "Product spec estimate for hosted models; not measured"
+  }
+}

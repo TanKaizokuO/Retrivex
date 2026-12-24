@@ -1,0 +1,66 @@
+{
+  "builtin_key": "customer-support",
+  "version": 1,
+  "name": "Customer Support Bot",
+  "category": "chatbot",
+  "description": "Short answers from small chunks, with query expansion to match how customers phrase things.",
+  "use_cases": [
+    "Help centre questions",
+    "Support agent assistance"
+  ],
+  "document_types": [
+    "txt",
+    "markdown",
+    "docx",
+    "pdf"
+  ],
+  "tags": [
+    "support",
+    "chatbot",
+    "query-expansion"
+  ],
+  "configuration": {
+    "chunker": {
+      "primary": "recursive",
+      "chunk_size": 500,
+      "overlap": 50
+    },
+    "embedder": {
+      "model": null
+    },
+    "retriever": {
+      "primary": "hybrid",
+      "alpha": 0.7,
+      "top_k": 3,
+      "augmentation": "expansion"
+    },
+    "reranker": null,
+    "generator": {
+      "model": null,
+      "temperature": 0.5,
+      "max_tokens": 300,
+      "context_chunks": 3,
+      "context_chars": 500
+    }
+  },
+  "recommended": {
+    "embedding_model": "text-embedding-3-small",
+    "reranker": null,
+    "llm_model": "gpt-4o-mini"
+  },
+  "limitations": [
+    "No score threshold: hybrid scores are scaled per query, so a fixed cut-off would mean nothing. Passages are returned even when none is relevant.",
+    "No chat history or summary memory: each question is answered on its own.",
+    "Hybrid search (alpha 0.7) replaces the spec's vector similarity search: it scored higher than semantic-only search in the sample-corpus benchmark.",
+    "Query expansion adds a model call to every question; its effect on retrieval was not measured.",
+    "The spec's gpt-3.5-turbo is not used: the generator uses the server's language model."
+  ],
+  "expected_metrics": {
+    "accuracy_min": 0.8,
+    "accuracy_max": 0.88,
+    "latency_ms": 600,
+    "cost_per_1000_queries_usd": 0.02,
+    "measured": false,
+    "source": "Product spec estimate for hosted models; not measured"
+  }
+}

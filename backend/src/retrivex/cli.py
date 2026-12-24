@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from sqlalchemy.exc import SQLAlchemyError
 
 from retrivex import __version__
 from retrivex.bench.cli import app as bench_app
@@ -16,6 +17,8 @@ from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker, create_unpooled_engine
 from retrivex.errors import AppError
 from retrivex.logging import configure_logging
+from retrivex.presets import service as preset_service
+from retrivex.safe_errors import describe_database_error
 from retrivex.usage import UsageLedger
 
 log = logging.getLogger(__name__)
@@ -89,6 +92,33 @@ def create_user_command(
         typer.echo(f"error: {exc.message}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(f"created {created}")
+
+
+async def _seed_presets() -> preset_service.SeedReport:
+    engine = create_engine(get_settings())
+    try:
+        async with create_sessionmaker(engine)() as session:
+            return await preset_service.seed(session)
+    finally:
+        await engine.dispose()
+
+
+@app.command("seed-presets")
+def seed_presets_command() -> None:
+    """Insert or update the builtin presets (safe to repeat; an edited preset is left alone)."""
+    configure_logging(get_settings().debug)
+    try:
+        report = asyncio.run(_seed_presets())
+    except (SQLAlchemyError, OSError) as exc:
+        typer.echo(f"error: {describe_database_error(exc)}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(
+        f"presets: {report.inserted} inserted, {report.updated} updated, "
+        f"{report.unchanged} unchanged"
+    )
+    if report.failed_files:
+        typer.echo(f"error: could not load {', '.join(report.failed_files)}", err=True)
+        raise typer.Exit(code=1)
 
 
 async def _run_worker(concurrency: int | None, once: bool) -> int:
