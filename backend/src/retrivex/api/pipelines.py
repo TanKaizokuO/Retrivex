@@ -1,4 +1,5 @@
-"""Stored pipelines and their runs under /api/v1/pipelines (F-PRJ-06, F-PRJ-08, F-PIP-08).
+"""Stored pipelines and their runs under /api/v1/pipelines, and the stateless
+`/api/v1/pipeline/execute` (F-PRJ-06..09, F-PIP-08, F-PIP-09).
 
 Pipelines are owned by the caller: a foreign id is 404. `/rules` and `/validate` are declared
 before `/{pipeline_id}`.
@@ -17,8 +18,10 @@ from retrivex.errors import AppError, ErrorCode
 from retrivex.pipeline.validate import rules_dict
 from retrivex.ratelimit import limit_model_calls
 from retrivex.schemas.common import MessageOut, Page
+from retrivex.schemas.jobs import JobAccepted
 from retrivex.schemas.pipelines import (
     PipelineCreate,
+    PipelineExecuteRequest,
     PipelineOut,
     PipelineRunAccepted,
     PipelineRunOut,
@@ -36,6 +39,10 @@ from retrivex.schemas.pipelines import (
 from retrivex.services import pipeline_service, pipeline_store
 
 router = APIRouter(prefix="/pipelines", tags=["pipelines"], dependencies=[Depends(current_user)])
+# `/pipeline`, singular: a graph that is not one of the stored pipelines (F-PRJ-09)
+execute_router = APIRouter(
+    prefix="/pipeline", tags=["pipelines"], dependencies=[Depends(current_user)]
+)
 
 MAX_VERSION_NUMBER = 2**31 - 1  # the column's
 
@@ -236,3 +243,78 @@ async def get_run(
 ) -> PipelineRunOut:
     pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
     return await pipeline_service.get_run(session, pipeline, run_id)
+
+
+@router.post(
+    "/{pipeline_id}/runs/{run_id}/resume",
+    response_model=PipelineRunAccepted,
+    status_code=202,
+    dependencies=[Depends(limit_model_calls)],
+)
+async def resume_run(
+    pipeline_id: uuid.UUID,
+    run_id: uuid.UUID,
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
+) -> PipelineRunAccepted:
+    """Run what a failed or cancelled run did not finish, as a new job on the same run. 409 for a
+    run in any other state, or while the project is being chunked or run."""
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
+    run = await pipeline_service.resume_run(
+        session,
+        request.app.state.settings,
+        request.app.state.usage,
+        user,
+        pipeline,
+        run_id,
+    )
+    assert run.job_id is not None
+    return PipelineRunAccepted(job_id=run.job_id, run_id=run.id)
+
+
+@router.post(
+    "/{pipeline_id}/nodes/{node_id}/run",
+    response_model=PipelineRunAccepted,
+    status_code=202,
+    dependencies=[Depends(limit_model_calls)],
+)
+async def run_node(
+    pipeline_id: uuid.UUID,
+    node_id: Annotated[str, Path(max_length=64)],
+    body: PipelineRunRequest,
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
+) -> PipelineRunAccepted:
+    """Queue a run of one node of the current version with its ancestors, as a run of mode
+    `node`. A `query` is needed only from the retriever on."""
+    pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
+    run = await pipeline_service.start_run(
+        session,
+        request.app.state.settings,
+        request.app.state.usage,
+        user,
+        pipeline,
+        body,
+        node_id=node_id,
+    )
+    assert run.job_id is not None
+    return PipelineRunAccepted(job_id=run.job_id, run_id=run.id)
+
+
+@execute_router.post(
+    "/execute",
+    response_model=JobAccepted,
+    status_code=202,
+    dependencies=[Depends(limit_model_calls)],
+)
+async def execute_pipeline(
+    body: PipelineExecuteRequest, request: Request, user: CurrentUser, session: DbSession
+) -> JobAccepted:
+    """Run a graph that is not stored. The job result is `{status, results, errors}` by node id;
+    no pipeline or run is written."""
+    job_id = await pipeline_service.queue_execute(
+        session, request.app.state.settings, request.app.state.usage, user, body
+    )
+    return JobAccepted(job_id=job_id)

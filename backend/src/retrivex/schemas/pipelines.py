@@ -205,6 +205,22 @@ class PipelineRunRequest(StrictModel):
     project_id: uuid.UUID | None = None
 
 
+class PipelineExecuteConfig(StrictModel):
+    """A missing or blank `query` is 400 `query_required`."""
+
+    query: str | None = Field(default=None, max_length=MAX_QUERY_CHARS)
+
+
+class PipelineExecuteRequest(StrictModel):
+    """A graph that is not stored. Nodes are read as `/pipelines/validate` reads them and must
+    pass validation for a run (400 `invalid_pipeline`)."""
+
+    nodes: list[Any] = Field(max_length=MAX_LOOSE_NODES)
+    edges: list[Any] = Field(max_length=MAX_LOOSE_EDGES)
+    config: PipelineExecuteConfig = Field(default_factory=PipelineExecuteConfig)
+    project_id: uuid.UUID | None = None
+
+
 class PipelineRunAccepted(BaseModel):
     job_id: uuid.UUID
     run_id: uuid.UUID
@@ -244,7 +260,8 @@ class RunAnswerOut(BaseModel):
 
 
 class RunResultOut(BaseModel):
-    """`total_cost_usd` is null when any part of it is unknown."""
+    """`total_cost_usd` is null when any part of it is unknown. It includes what earlier attempts
+    of a resumed run spent, so it can exceed the sum over the nodes."""
 
     answers: list[RunAnswerOut]
     total_cost_usd: float | None

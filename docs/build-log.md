@@ -1251,3 +1251,42 @@ Follow-ups for later phases:
 - `favicon.ico` is still the scaffold's.
 - A page restored by Back may show for an instant before it reloads.
 - `make check` type-checks without a build, so Next's generated helpers (`LayoutProps`, `PageProps`, `RouteContext`) fail in a clean checkout: type props by hand (the scaffold layout used one; replaced).
+
+## P25c — resume, single step and stateless execute — DONE
+
+Features: F-PRJ-07, F-PRJ-09, F-PIP-09, F-PIP-10. No migration, no new dependency; API contract regenerated.
+Routes (all 202, all `limit_model_calls`): `POST /pipelines/{id}/runs/{run_id}/resume`,
+`POST /pipelines/{id}/nodes/{node_id}/run`, `POST /pipeline/execute` (job `pipeline.execute`).
+
+- `services/pipeline_service.py`: `resume_run`, `start_run(..., node_id=)`, `queue_execute`, the `pipeline.execute`
+  job with an in-memory `RunStore`. `run_pipeline` now starts from the nodes already `completed` on the run row.
+
+Acceptance: `tests/integration/test_pipeline_resume.py` (new) and the pipeline, chunk, project and job integration
+files pass; `make check` green.
+
+Deviations and decisions:
+- **Total cost of a resumed run** includes what earlier attempts spent on nodes that were run again or dropped
+  (kept in `pipeline_runs.input.earlier_cost_usd`), so it can exceed the sum over `node_states`. A failed or
+  interrupted node may have paid, so after resuming one the total stays null even when the retry succeeds.
+- **Nothing is reused** if a selected document is no longer ready or the chunk ids changed. This is checked when the
+  resume is queued and again when its job starts. A resume keeps the run's document selection: documents added
+  since are left out.
+- **A `node` run never changes the pipeline's status**: it says nothing of the whole graph. A resume of a `full` run
+  of an older version does not change it either.
+- Only the job named on the run row may write or settle it (`run.job_id`, besides the lease).
+- A resumed run clears `error`, `output`, `started_at` and `completed_at`; `started_at` is that of the latest attempt.
+- A resume of a run that is pending, running or completed is 409 `run_not_resumable`; of two resumes at once the
+  loser gets that or 409 `index_busy`.
+  A resume sent after the run ended but before its job did is also 409 `index_busy`.
+- A single step needs the whole graph to be valid, and a `query` only if it runs a retriever, reranker or generator.
+- `/pipeline/execute` results hold completed nodes, errors hold failed ones; a skipped node is in neither.
+  `project_id` missing is 400 `invalid_pipeline` (`project_required`). Its job payload holds the query and graph,
+  which `GET /jobs` shows to the owner.
+- `pipeline_store.delete` locks the run rows before the pipeline row, the order a resume takes them in.
+
+Not verified: the whole `make test-int` (left to the orchestrator); any real paid provider (stubs only); the
+delete-versus-resume lock order under load.
+
+Follow-ups:
+- A single step on the chunker that re-chunks leaves those chunks without vectors until an embedder node runs.
+- There is no "cancel" or "resume" for `pipeline.execute` beyond `POST /jobs/{id}/cancel`.
