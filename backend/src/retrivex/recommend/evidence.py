@@ -31,6 +31,12 @@ DEFAULT_CHUNKING_REASON = (
     "with a neural embedding model did not show another chunking rule beating it."
 )
 
+# Put before the reason of what is listed beside "no reranker".
+OPTIONAL_REORDERING = (
+    "No reranker is recommended: this is an optional re-ordering, not measured, and it runs only "
+    "if you send it as the rerank method."
+)
+
 CROSS_ENCODER_FINDING = (
     f"In our benchmark a cross-encoder ({MEASURED_CROSS_ENCODER}) helped on code "
     f"({CODE_PLAIN_MRR:.2f} to {CODE_CROSS_ENCODER_MRR:.2f}) and made no clear difference "

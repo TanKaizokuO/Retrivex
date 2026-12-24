@@ -65,13 +65,16 @@ def _identity(docs: Sequence[CorpusDoc], corpus_dir: Path, golden_path: Path) ->
     from retrivex.bench import report
 
     corpus_sha, golden_sha = _hashes(docs, golden_path)
-    return {
+    in_sample = _is_default(corpus_dir, DEFAULT_CORPUS) and _is_default(golden_path, DEFAULT_GOLDEN)
+    identity = {
         "corpus_sha256": corpus_sha,
         "golden_sha256": golden_sha,
-        "in_sample": _is_default(corpus_dir, DEFAULT_CORPUS)
-        and _is_default(golden_path, DEFAULT_GOLDEN),
+        "in_sample": in_sample,
         "measurement_revision": report.MEASUREMENT_REVISION,
     }
+    if not in_sample:  # nothing is known about who wrote its labels
+        identity["label_source"] = "not recorded (another corpus)"
+    return identity
 
 
 def _in_report(out: Path) -> bool:

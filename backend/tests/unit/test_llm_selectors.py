@@ -369,3 +369,109 @@ async def test_explanation_without_a_model_or_rule_text() -> None:
     result = await explain(None, {}, {**RECOMMENDATION, "reasoning": ""})
     assert (result["source"], result["reason"]) == ("rules", "not_configured")
     assert "recursive chunking" in result["explanation"]
+
+
+# -- the reranker follows the chosen embedder, not the default one ---------------------------------
+
+
+def _hash_default_vocab(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The hash embedder is the default and a local neural model can run too."""
+    monkeypatch.setattr(catalogue, "sentence_transformers_installed", lambda: True)
+    monkeypatch.setattr(rerank_registry, "sentence_transformers_installed", lambda: True)
+    return vocabulary.build(Settings(llm_provider="fake", environment="test"))
+
+
+async def _select_with(vocab: Any, body: str, **kw: Any) -> dict[str, Any]:
+    options: dict[str, Any] = {
+        "profile": {}, "signals": SIGNALS, "metrics": None, "doc_type": "general",
+        "file_count": 1, "corpus_size": "small", "priority": "accuracy", "budget": "moderate",
+        **kw,
+    }  # fmt: skip
+    with respx.mock:
+        respx.post(URL).mock(return_value=reply(body))
+        return await select_pipeline(compat(), vocab, **options)
+
+
+@pytest.mark.parametrize("name", ["bm25", "flashrank", "contextual", "cascade"])
+async def test_a_neural_choice_refuses_a_word_based_reranker_with_a_hash_default(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    vocab = _hash_default_vocab(monkeypatch)
+    body = selection_json(
+        embedding=[entry("all-MiniLM-L6-v2", True)],
+        reranking=[entry(name, True), entry("diversity")],
+    )
+    result = await _select_with(vocab, body)
+    assert [i["id"] for i in result["stages"]["embedding"]] == ["all-MiniLM-L6-v2"]
+    refused = next(r for r in result["rejected"] if r["name"] == name)
+    assert "after a neural embedding model" in refused["reason"]
+    reranking = result["stages"]["reranking"]
+    assert not {"bm25", "flashrank", "contextual", "cascade"} & {i["id"] for i in reranking}
+
+
+async def test_an_emptied_rerank_stage_takes_the_rules_of_the_chosen_embedder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vocab = _hash_default_vocab(monkeypatch)
+    body = selection_json(
+        embedding=[entry("all-MiniLM-L6-v2", True)], reranking=[entry("bm25", True)]
+    )
+    result = await _select_with(vocab, body)
+    assert primaries(result, "reranking") == ["none"]
+    why = {(w["stage"], w["technique"]) for w in result["why_not"]}
+    assert ("reranking", "none") not in why
+
+
+async def test_a_hash_choice_keeps_word_based_rerankers_with_a_neural_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vocab = _local_vocab(monkeypatch)
+    body = selection_json(
+        embedding=[entry("retrivex-hash-384", True)], reranking=[entry("flashrank", True)]
+    )
+    result = await _select_with(vocab, body)
+    assert primaries(result, "reranking") == ["flashrank"]
+    assert not [r for r in result["rejected"] if r["name"] == "flashrank"]
+
+
+async def test_the_rules_own_neural_pick_is_not_paired_with_a_word_based_reranker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A free budget makes the rules pick the local model although the hash is the default.
+    vocab = _hash_default_vocab(monkeypatch)
+    body = selection_json(embedding=[], reranking=[entry("bm25", True)])
+    result = await _select_with(vocab, body, budget="free")
+    assert [i["id"] for i in result["stages"]["embedding"]] == ["all-MiniLM-L6-v2"]
+    assert primaries(result, "reranking") == ["none"]
+
+
+# -- review A7, finding 11 -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "stages",
+    [
+        {"chunking": [], "retrieval": [], "reranking": [], "embedding": []},
+        {
+            "chunking": [entry("quantum", True)],
+            "retrieval": [entry("psychic", True)],
+            "reranking": [],
+            "embedding": [entry("made-up", True)],
+        },
+    ],
+    ids=["empty", "unknown names"],
+)
+@respx.mock
+async def test_a_selection_made_entirely_by_the_rules_is_a_fallback(
+    stages: dict[str, list[dict[str, Any]]],
+) -> None:
+    respx.post(URL).mock(return_value=reply(selection_json(**stages)))
+    result = await select(compat())
+    assert (result["source"], result["error"]) == ("fallback", "no_usable_selection")
+    assert result["model"] is None
+    rules = engine.recommend(VOCAB, signals=SIGNALS, doc_type="general", corpus_size="small")
+    for stage in STAGES:
+        assert primaries(result, stage) == [rules.stages[stage].primary.id]
+        assert {i["source"] for i in result["stages"][stage]} == {"rules"}
+    named = {e["name"] for entries in stages.values() for e in entries}
+    assert {r["name"] for r in result["rejected"]} == named

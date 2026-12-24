@@ -342,7 +342,8 @@ def _reranking() -> list[Technique]:
             id=NONE_RERANKER,
             stage="reranking",
             label="No reranker",
-            description="Keeps the retriever's order: the pipeline has no rerank step.",
+            description="Keeps the retriever's order: nothing reranks the passages by relevance. "
+            "An optional re-ordering (lost_in_middle, diversity) can still be added.",
             status="available",
             origin="recommender",
             executes_as=f"reranking:{NONE_RERANKER}",

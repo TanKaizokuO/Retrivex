@@ -68,7 +68,8 @@ reranker. With content signals the recommender leaves it only where the in-sampl
 (`docs/build-log.md`, R4):
 
 1. **Chunking:** recursive 512/50, or `code_aware` 400/0 above 30% code. The other rules and the size modifiers no
-   longer decide; what they would have picked is listed as skipped. This deviates from F-ANL-04 / F-REC-01 / F-SUG-04,
+   longer decide; what they would have picked is listed as skipped (a change of size alone is stated
+   in the reasons of the pick). This deviates from F-ANL-04 / F-REC-01 / F-SUG-04,
    whose decision function and modifiers still run in analysis and in the by-type suggestions.
 2. **Retrieval:** always hybrid.
 3. **Reranking:** none after a neural embedding model (any but `retrivex-hash-*`), on both paths; after the hash,

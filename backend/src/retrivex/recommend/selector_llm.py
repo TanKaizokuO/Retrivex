@@ -3,26 +3,29 @@
 The model picks techniques per stage from the vocabulary names that can run here and fit the
 budget. Names it invents or may not use are reported in `rejected`, one primary per stage and the
 minimum counts are enforced (short stages are filled from the rule engine and listed in
-`adjustments`), and when the model fails the whole selection is `engine.recommend`, with
-`source: "fallback"`.
+`adjustments`), and when the model fails, or its reply has no usable entry at all, the whole
+selection is `engine.recommend`, with `source: "fallback"`. The rerank stage follows the embedding
+model that is chosen, not the default one: its allowed names and its rules depend on it.
 """
 
 import logging
 import math
 from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
 from retrivex.analysis.profiler_llm import public_error
 from retrivex.providers.llm.base import LLM, LLMTask, complete_json
-from retrivex.recommend import engine
+from retrivex.recommend import engine, evidence
 from retrivex.recommend.prompts import build_select_messages
 from retrivex.recommend.stages import Inputs, budget_gate, ranked_embeddings
 from retrivex.recommend.vocabulary import (
     NONE_RERANKER,
     STAGES,
     Stage,
+    Technique,
     Vocabulary,
     is_real_embedder,
 )
@@ -97,9 +100,16 @@ def allowed_names(vocab: Vocabulary, *, doc_type: str, budget: str) -> dict[Stag
         default_embedding=vocab.settings.default_embedding_model,
     )
     out["embedding"] = [model for model, _ in ranked_embeddings(inputs, vocab)]
-    if out["embedding"] and is_real_embedder(out["embedding"][0]):
-        out["reranking"] = [t for t in out["reranking"] if t not in WORD_BASED_RERANKERS]
+    if out["embedding"]:
+        out["reranking"] = _rerankers_after(out["embedding"][0], out["reranking"])
     return out
+
+
+def _rerankers_after(embedder: str, rerankers: Sequence[str]) -> list[str]:
+    """`rerankers` without the word-based ones when `embedder` ranks by meaning."""
+    if not is_real_embedder(embedder):
+        return list(rerankers)
+    return [t for t in rerankers if t not in WORD_BASED_RERANKERS]
 
 
 def _item(
@@ -141,6 +151,15 @@ def _why_unusable(vocab: Vocabulary, stage: Stage, technique_id: str, budget: st
     return held or f"over the {budget} budget"
 
 
+def _find(vocab: Vocabulary, stage: Stage, name: str) -> Technique | None:
+    """By id or alias, whatever the case: model ids carry capitals (`all-MiniLM-L6-v2`)."""
+    wanted = name.strip()
+    found = vocab.get(stage, wanted) or vocab.get(stage, wanted.lower())
+    if found is not None:
+        return found
+    return next((t for t in vocab.stage(stage) if t.id.lower() == wanted.lower()), None)
+
+
 def _accept(
     vocab: Vocabulary,
     stage: Stage,
@@ -152,8 +171,7 @@ def _accept(
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for reply in replies:
-        name = reply.name.strip().lower()
-        tech = vocab.get(stage, name)
+        tech = _find(vocab, stage, reply.name)
         reason = None
         if tech is None:
             reason = "not a technique of this stage"
@@ -257,13 +275,16 @@ def _llm_stage(
             continue
         if any(i["id"] == technique_id for i in items):
             continue
+        reasoning = "Added by the rules to reach the minimum number of techniques."
+        if items[0]["id"] == NONE_RERANKER:
+            reasoning = f"{evidence.OPTIONAL_REORDERING} {reasoning}"
         items.append(
             _item(
                 vocab,
                 stage,
                 technique_id,
                 confidence=FILL_CONFIDENCE,
-                reasoning="Added by the rules to reach the minimum number of techniques.",
+                reasoning=reasoning,
                 source="rules",
             )
         )
@@ -303,8 +324,7 @@ def _why_not(
     out: list[dict[str, Any]] = []
     seen = set(chosen)
     for reply in replies:
-        name = reply.name.strip().lower()
-        matches = [(s, t) for s in STAGES if (t := vocab.get(s, name)) is not None]
+        matches = [(s, t) for s in STAGES if (t := _find(vocab, s, reply.name)) is not None]
         if not matches:
             rejected.append(
                 {
@@ -363,7 +383,8 @@ async def select_pipeline(
     llm_error: str | None = None,
 ) -> dict[str, Any]:
     """Choose a pipeline. `llm` is None when no model can be built (`llm_error` says why)."""
-    rules = engine.recommend(
+    recommend = partial(
+        engine.recommend,
         vocab,
         signals=signals,
         metrics=metrics,
@@ -372,7 +393,14 @@ async def select_pipeline(
         priority=priority,
         budget=budget,
     )
+    rules = recommend()
     allowed = allowed_names(vocab, doc_type=doc_type, budget=budget)
+    # Before the word-based ones are left out: which of them may run depends on the choice.
+    rerankers = [
+        t.id
+        for t in vocab.stage("reranking")
+        if t.available and budget_gate("reranking", t.id, budget) is None
+    ]
     rejected: list[dict[str, str]] = []
     adjustments: list[str] = []
     reply: SelectionReply | None = None
@@ -411,6 +439,34 @@ async def select_pipeline(
             logger.warning("llm pipeline selection failed", extra={"error": error})
 
     stages: dict[str, list[dict[str, Any]]] = {}
+    why_not: list[dict[str, Any]] = []
+    if reply is not None:
+
+        def llm_stage(stage: Stage, of: engine.Recommendation) -> list[dict[str, Any]]:
+            assert reply is not None
+            return _llm_stage(
+                vocab,
+                stage,
+                getattr(reply, stage),
+                of,
+                allowed[stage],
+                budget,
+                rejected,
+                adjustments,
+            )
+
+        # The embedder first: what may rerank its results depends on it.
+        embedding = llm_stage("embedding", rules)
+        embedder = embedding[0]["id"]
+        rules = recommend(reranking_for=embedder)
+        allowed["reranking"] = _rerankers_after(embedder, rerankers)
+        stages = {s: embedding if s == "embedding" else llm_stage(s, rules) for s in STAGES}
+        if any(i["source"] == "llm" for items in stages.values() for i in items):
+            chosen = {(stage, i["id"]) for stage, items in stages.items() for i in items}
+            why_not = _why_not(vocab, reply.why_not, rules, chosen, rejected, adjustments)
+        else:  # nothing of the reply was used, so the selection is not the model's
+            reply, used_model, error = None, None, "no_usable_selection"
+            rules, adjustments = recommend(), []
     if reply is None:
         stages = {stage: _rule_stage(vocab, stage, rules) for stage in STAGES}
         why_not = [
@@ -422,20 +478,6 @@ async def select_pipeline(
             }
             for e in rules.why_not[:MAX_WHY_NOT]
         ]
-    else:
-        for stage in STAGES:
-            stages[stage] = _llm_stage(
-                vocab,
-                stage,
-                getattr(reply, stage),
-                rules,
-                allowed[stage],
-                budget,
-                rejected,
-                adjustments,
-            )
-        chosen = {(stage, i["id"]) for stage, items in stages.items() for i in items}
-        why_not = _why_not(vocab, reply.why_not, rules, chosen, rejected, adjustments)
 
     confidences = [i["confidence"] for items in stages.values() for i in items]
     return {

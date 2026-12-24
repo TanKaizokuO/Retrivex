@@ -566,3 +566,22 @@ async def test_one_best_per_group_counts_the_recommendation_for_every_choice() -
     assert one["default"] > default["regret"]
     grid = [c["metrics"][report.MRR_KEY] for c in group["cells"]]
     assert one["random"] == pytest.approx(1.0 - sum(grid) / len(grid))
+
+
+# -- review A9: sentences that hold for the sample corpus only -------------------------------------
+
+
+def test_another_corpus_gets_no_authorship_or_sample_reranker_claim() -> None:
+    path = ROOT / "bench" / "results" / "calibration_v2" / "results.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["headline"] = calibrate.headline_view(document)
+    claims = ("written by coding agents for this project", "it recommends `flashrank` (BM25) here")
+    sample = report.render_benchmark_report([document], [])
+    assert all(claim in sample for claim in claims)
+
+    document["environment"] |= {"in_sample": False, "corpus": "theirs", "golden": "q.jsonl"}
+    other = report.render_benchmark_report([document], [])
+    assert not [claim for claim in claims if claim in other]
+    assert "agent-curated" not in other
+    assert "how this corpus and its questions were written is not recorded" in other
+    assert "**No cross-encoder** was run in these calibrations" in other
