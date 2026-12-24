@@ -1085,7 +1085,6 @@ Deviations/decisions:
 Follow-ups:
 - P25b: `project_jobs.cancel_project_jobs` cancels any job whose payload has the project id, so deleting a project cancels its pipeline run (the plan expects the next node to fail with `project_missing`).
 
-
 ## R6b — Fix round: evaluation and judges (review A4) — DONE
 
 Features: F-EVL-01, F-EVL-02, F-EVL-03, F-EVL-04, F-EVL-09 (fixes). Findings A4-1 to A4-11 are fixed, each with a
@@ -1142,7 +1141,6 @@ Deviations/decisions:
 
 Follow-ups:
 - A queued analysis job's `result` is the raw dict: the same files as the inline answer, plus the corpus `profile_metrics`. `JobOut.result` is untyped, so the UI has to cast it.
-
 
 ## R6c — retrieval, benchmark and error items — DONE
 
@@ -1321,6 +1319,48 @@ Follow-ups:
 - A single step on the chunker that re-chunks leaves those chunks without vectors until an embedder node runs.
 - There is no "cancel" or "resume" for `pipeline.execute` beyond `POST /jobs/{id}/cancel`.
 
+## P37 — Benchmarks and datasets UI — DONE
+
+Features: X-BEN-01, X-BEN-02, X-BEN-03, X-BEN-04. No migration, no new dependency; API contract regenerated.
+
+- **API:** `GET /bench/report` (public) serves every committed result: sweeps, in-sample and held-out calibrations,
+  the held-out comparison, contextual A/B and backend parity. `bench/committed.py` is pure; a file that does not fit
+  is named in `unreadable` and the rest is served.
+- **`/benchmarks`:** committed results, and for signed-in users their runs (Quick and Chunkers presets, no LLM
+  reranker). Sortable results table, cost and MRR@10 chart with its Pareto front (computed in `lib/bench.ts`, exact
+  ties kept, unknown cost left out), hit@k chart, each with its figures in words or a table and its source above it.
+- **`/datasets`:** list and project filter, JSONL import, offline or model generation as a job, item review, edit and
+  delete, dataset delete.
+
+Acceptance: `make check` green (1954 backend unit tests passed, 2 deselected; 272 frontend tests in 21 files; ruff,
+mypy, eslint, tsc and the contract check clean). `pnpm build` passes.
+`tests/integration/test_bench_report_api.py` and `test_benchmark_runs.py`: 13 passed.
+Hand run on the production build in headless Chrome (before the legend fix, which only a jsdom test covers): light and
+dark at 360 and 1280 px with no page overflow; sign-in redirect, import with a bad line and with an unresolved quote,
+edit, delete, offline generation, project filter, both presets, sorting, not-found. Console: expected 4xx answers and
+404 prefetches of nav pages not built yet. Held-out arms, rules-revision-3 calibrations, top sweep rows and their
+hit@k, and backend parity matched the committed files.
+
+Deviations and decisions:
+- **The held-out test leads the page** and says first that the recommender is not shown to beat the fixed default.
+  No sentence on the page says it beats the default, in-sample ones included.
+- **Committed files override the plan:** its eddb257 figures predate the rules rework.
+- The hit@k chart takes the top 5 by MRR@10 (the plan's helper name said hit@5).
+- The report's schemas are in `schemas/bench_report.py`, not `schemas/evaluations.py`.
+- The sweep's price model adds a flat fee for any enabled reranker, offline ones (bm25) included. The page says so;
+  the model and the committed results are unchanged.
+- Editing an item's quotes or document drops its spans; the server finds them again for a project's dataset.
+  Item writes start from a fresh read, since `items` is replaced as a whole.
+
+Not verified: the whole `make test-int` (left to the orchestrator); a running or failed benchmark run and the job
+progress bar in a browser (runs finished at once); the 409 and daily-cap messages in the UI; re-resolution of spans
+after an edit in a project's dataset; model-written questions (stub only); a screen reader.
+
+Follow-ups:
+- Price only paid rerankers in the sweep's cost model, then regenerate the results in a round of its own.
+- Another user's write between the fresh read and the `PATCH` is still lost (no version on a dataset).
+- The nav has no link to `/datasets`; it is reached from `/benchmarks`.
+
 ## P29 — dashboard, projects list and upload zone — DONE
 
 Features: F-UI-06, F-UI-07, F-UI-08, F-UI-09, F-UI-24. Commits: P29a templates and totals, P29b pages, a
@@ -1361,7 +1401,6 @@ large upload in a real browser (unit tests only); "Load more" past 24 projects i
 Follow-ups:
 - `/projects/{id}` is built in P30: until then opening or creating a project lands on "not found".
 - Mount `UploadZone`, `useUpload` and `UploadStatus` on the pages of P30, P31 and P35.
-||||||| 552c1df
 
 ## P26 — presets — DONE
 

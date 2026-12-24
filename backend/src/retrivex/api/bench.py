@@ -2,7 +2,8 @@
 
 `POST /projects/{id}/benchmarks` queues `benchmark.run` (a sweep over the project's ready documents
 and a dataset). `GET /bench/summary` is public: it serves the latest committed
-`bench/results/default/results.json` for the landing page.
+`bench/results/default/results.json` for the landing page. `GET /bench/report` is public too: it
+serves every committed result document beside it (`bench.committed`).
 """
 
 import json
@@ -10,17 +11,19 @@ import uuid
 from pathlib import Path
 from typing import Annotated, Any
 
+import anyio
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
-from retrivex.bench import report
+from retrivex.bench import committed, report
 from retrivex.config import Settings
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.evaluation import Evaluation
 from retrivex.db.models.project import Project
 from retrivex.errors import AppError, ErrorCode
 from retrivex.ratelimit import limit_model_calls
+from retrivex.schemas.bench_report import BenchReportOut
 from retrivex.schemas.common import Page
 from retrivex.schemas.evaluations import (
     BenchConfigSummary,
@@ -175,3 +178,21 @@ async def bench_summary(request: Request) -> BenchSummaryOut:
             ErrorCode.INTERNAL_ERROR, "The committed benchmark results cannot be read"
         ) from exc
     return summarise(document)
+
+
+@router.get("/bench/report", response_model=BenchReportOut)
+async def bench_report(request: Request) -> BenchReportOut:
+    """Every committed result (public): sweeps, recommender calibrations, contextual A/B, backend
+    parity and the held-out test, each with its embedder, providers and label source. 404 when
+    nothing is committed; a file that cannot be read is named in `unreadable`."""
+    settings: Settings = request.app.state.settings
+    root = results_path(settings).parent.parent
+    documents = await anyio.to_thread.run_sync(committed.load_committed, root)
+    if not documents:
+        raise AppError(
+            ErrorCode.NOT_FOUND,
+            "No benchmark results have been committed yet",
+            details={"resource": "bench_report"},
+        )
+    report_data = await anyio.to_thread.run_sync(committed.build_report, documents)
+    return BenchReportOut.model_validate(report_data)
