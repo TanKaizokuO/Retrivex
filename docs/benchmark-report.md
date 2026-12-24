@@ -137,12 +137,12 @@ The benchmark searches in memory (BM25, which weighs rare terms up); the product
 
 | embedder | strategy | MRR@10 memory | MRR@10 Postgres | recall@10 memory | recall@10 Postgres |
 |---|---|---|---|---|---|
-| `BAAI/bge-small-en-v1.5` | keyword | 0.784 | 0.753 | 0.973 | 0.987 |
-| `BAAI/bge-small-en-v1.5` | hybrid | 0.876 | 0.852 | 0.987 | 0.987 |
-| `retrivex-hash-384` | keyword | 0.784 | 0.753 | 0.973 | 0.987 |
-| `retrivex-hash-384` | hybrid | 0.670 | 0.674 | 0.853 | 0.847 |
+| `BAAI/bge-small-en-v1.5` | keyword | 0.784 | 0.769 | 0.973 | 0.987 |
+| `BAAI/bge-small-en-v1.5` | hybrid | 0.876 | 0.866 | 0.987 | 0.987 |
+| `retrivex-hash-384` | keyword | 0.784 | 0.769 | 0.973 | 0.987 |
+| `retrivex-hash-384` | hybrid | 0.670 | 0.683 | 0.853 | 0.847 |
 
-Keyword search does not use the embedder. The largest MRR@10 difference (memory minus Postgres) is +0.031. Every other figure in this report is from the in-memory backend, so read it with that difference in mind. This compares one chunking configuration without a reranker.
+Keyword search does not use the embedder. The largest MRR@10 difference (memory minus Postgres) is +0.014. Every other figure in this report is from the in-memory backend, so read it with that difference in mind. This compares one chunking configuration without a reranker.
 
 ## Read this first
 
@@ -209,7 +209,7 @@ MMR differs only if the index holds more chunks than it returns: 20 to a reranke
 
 22 of 24 group indexes are that small. Without a reranker the order still matters, so MMR can score differently; where an index has at most 10 chunks it returns the same set as semantic search.
 
-MMR here chooses from 40 candidates. The product's MMR chooses from 20 by default (`fetch_k`), so these cells choose from more than the product does.
+MMR here chooses from 40 candidates. The product's MMR chooses from the larger of `fetch_k` (20 by default) and twice the number of chunks asked for, so at its defaults without a reranker it chooses from fewer than these cells do.
 
 ## Recommender calibration
 
