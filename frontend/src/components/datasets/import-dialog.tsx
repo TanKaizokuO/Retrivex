@@ -47,7 +47,9 @@ function ImportForm({
     return (
       <div role="status" className="flex flex-col gap-3">
         <p>
-          Imported {upload.data.item_count} items. {unresolvedMessage(missed)}
+          Imported {upload.data.item_count}{" "}
+          {upload.data.item_count === 1 ? "item" : "items"}.{" "}
+          {unresolvedMessage(missed)}
         </p>
         <div>
           <LinkButton variant="primary" href={`/datasets/${upload.data.id}`}>

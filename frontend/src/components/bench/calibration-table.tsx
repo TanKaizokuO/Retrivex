@@ -104,7 +104,8 @@ export function CalibrationBlock({
         {calibration.excluded_rerankers.length > 0
           ? `; it leaves out ${calibration.excluded_rerankers.join(", ")}, scored by the stub LLM`
           : ""}
-        .
+        . A recommendation outside the grid is ranked beside it, so it can be
+        out of one more, and above the best grid score.
       </p>
       <Table aria-label={`Groups: ${name}`}>
         <thead>
@@ -113,7 +114,7 @@ export function CalibrationBlock({
             <Th>Recommender</Th>
             <Th>Nearest grid cell</Th>
             <Th>Fixed default</Th>
-            <Th numeric>Best MRR@10</Th>
+            <Th numeric>Best grid MRR@10</Th>
           </tr>
         </thead>
         <tbody>

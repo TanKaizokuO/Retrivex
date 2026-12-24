@@ -81,7 +81,8 @@ export function ParetoChart({
               tick={AXIS}
               stroke="var(--border-strong)"
               tickFormatter={(value: number) => formatUsd(value)}
-              domain={[0, "auto"]}
+              // All free would otherwise draw an axis up to dollars.
+              domain={[0, (max: number) => (max > 0 ? max : 0.001)]}
               padding={{ left: 12, right: 12 }}
               label={{
                 value: "Cost per query (USD)",
@@ -146,9 +147,8 @@ export function ParetoChart({
           ))}
         </ul>
         <p className="text-xs text-muted">
-          The front is computed on the plotted axes. The landing summary&apos;s
-          front uses the total cost (indexing plus 1,000 queries), so it can
-          list other configurations.
+          The front is computed on the plotted axes. A front on total cost
+          (indexing plus 1,000 queries) can list other configurations.
         </p>
       </figcaption>
     </figure>

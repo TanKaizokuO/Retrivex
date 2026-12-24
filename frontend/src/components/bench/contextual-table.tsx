@@ -14,10 +14,9 @@ function context(sources: Record<string, number>): string {
         .join(", ")}.`;
 }
 
+/** Positive is fewer failures with context. */
 function reduction(value: number | null): string {
-  if (value === null) return "Not available";
-  const text = formatPercent(value);
-  return value > 0 ? `+${text}` : text;
+  return value === null ? "Not available" : formatPercent(value);
 }
 
 /** Plain chunks against contextual ones, for one embedder. */
