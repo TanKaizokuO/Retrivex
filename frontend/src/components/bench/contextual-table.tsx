@@ -30,12 +30,12 @@ export function ContextualTable({ result }: { result: BenchContextual }) {
       <Provenance of={result} />
       <p className="max-w-prose">
         {context(result.context_sources)}{" "}
-        {weak === result.arms.length
-          ? "No arm here can tell whether context helps: "
-          : `${weak} of ${result.arms.length} arms cannot tell: `}
-        {weak > 0
-          ? `without context they miss fewer than ${result.min_missed_items} questions at 20.`
-          : ""}{" "}
+        {weak > 0 &&
+          `${
+            weak === result.arms.length
+              ? "No arm here can tell whether context helps"
+              : `${weak} of ${result.arms.length} arms cannot tell`
+          }: without context they miss fewer than ${result.min_missed_items} questions at 20. `}
         No significance test was run.
       </p>
       <Table aria-label={`Contextual chunking, ${result.embedder}`}>
