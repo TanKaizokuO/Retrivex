@@ -8,6 +8,8 @@ import math
 import pytest
 
 from retrivex.chunking import Chunk, ChunkConfig
+from retrivex.config import Settings
+from retrivex.db.models.project import Project
 from retrivex.providers.embeddings import catalogue, recommend
 from retrivex.services import chunking_service, embedding_service
 
@@ -99,3 +101,13 @@ def test_recommend_scores_by_matching_tags_then_tier() -> None:
         "retrivex-hash-768",
     ]
     assert all(s.score == 1 for s in offline[:4]) and offline[4].score == 0
+
+
+def test_an_embedding_alias_resolves_to_the_catalogue_id() -> None:
+    """Review A2-11: vectors are stored under the catalogue id, so the alias counted none."""
+    settings = Settings(environment="test")
+    project = Project(corpus_config={})
+    resolve = chunking_service.resolve_embedding_model
+    assert resolve(project, "embed-v4", settings) == "embed-v4.0"
+    project = Project(corpus_config={"embedding_model": "embed-v4"})
+    assert resolve(project, None, settings) == "embed-v4.0"

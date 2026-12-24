@@ -109,13 +109,19 @@ def metric_calls(
     return total
 
 
-def preview_calls(settings: Settings, text: str, config: ChunkConfig) -> int:
+def preview_calls(
+    settings: Settings,
+    text: str,
+    config: ChunkConfig,
+    embedding_model: str | None = None,
+    metadata: dict[str, object] | None = None,
+) -> int:
     """The paid calls a preview of `text` makes, counted by running the chunker itself with
     stand-ins that call nothing. CPU-bound. Exact, except for contextual over semantic chunks:
     how many there are depends on the vectors, so it is then a lower bound."""
     method = config.base_method if config.method == "contextual" else config.method
     llm = paid_llm(settings) if config.method == "contextual" else 0
-    embed = paid_embedding(settings, None) if method == "semantic" else 0
+    embed = paid_embedding(settings, embedding_model) if method == "semantic" else 0
     if not (llm or embed):
         return 0
     contexts = batches = 0
@@ -134,6 +140,7 @@ def preview_calls(settings: Settings, text: str, config: ChunkConfig) -> int:
         embedder=count_batch,
         llm=count_context if config.method == "contextual" else None,
         max_doc_chars=1,  # nothing reads the excerpt: do not copy the document per chunk
+        metadata=dict(metadata or {}),
     )
     chunk_text(text, config, context)
     return llm * contexts + embed * batches

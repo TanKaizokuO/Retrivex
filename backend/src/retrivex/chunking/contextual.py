@@ -5,12 +5,17 @@ source slice. Each chunk gains ``metadata.context`` (at most 100 tokens, about 4
 ``metadata.embed_text = context + "\\n\\n" + text`` for embedding and keyword indexing.
 
 - With an LLM callable in the context, the context is generated per chunk from the document
-  (truncated to ``context.max_doc_chars`` around the chunk), cached per (document sha, chunk span,
-  model), and the cost is accumulated in ``context.stats``. A per-chunk provider failure is reported
-  (``context_error``) and that chunk gets the deterministic context.
+  (truncated to ``context.max_doc_chars`` around the chunk), cached (see below), and the cost is
+  accumulated in ``context.stats``. A per-chunk provider failure is reported (``context_error``)
+  and that chunk gets the deterministic context.
 - With no LLM, or with the offline ``fake`` one, the context is deterministic:
   ``Document: <title>. Section: <heading path>. <first sentence of the section>``,
   ``metadata.context_source = "deterministic"``. Real model output has ``"llm"``.
+
+The section path and lead sentence are those of the position where the chunk starts *without its
+overlap*: the characters it repeats from the chunk before may belong to the previous section, and
+must not decide the label. A context is cached per (document sha, chunk span, model, title,
+section, lead): identical files with different names do not share one.
 
 Other metadata: ``base_method``, ``context_provider`` (None when no model was called) and, on a
 failure, ``context_error``. ``context.stats`` ends with ``llm_calls``, ``cache_hits``, ``failures``,
@@ -84,6 +89,15 @@ class _Sections:
         return section, self._leads[idx]
 
 
+def _own_start(text: str, start: int, end: int, previous_end: int) -> int:
+    """Where the chunk ``[start, end)`` starts without its overlap: the first non-blank character
+    past the chunk before it (``start`` when the chunk has nothing of its own)."""
+    pos = max(start, previous_end)
+    while pos < end and text[pos].isspace():
+        pos += 1
+    return pos if pos < end else start
+
+
 def _new_stats() -> dict[str, Any]:
     return {
         "llm_calls": 0,
@@ -129,14 +143,19 @@ def chunk_contextual(
     stats = _new_stats()
     ctx.stats["contextual"] = stats
     out: list[Chunk] = []
+    previous_end = 0
     for chunk in base_chunks:
         if ctx.check_cancel is not None:
             ctx.check_cancel()
-        section, lead = sections.at(chunk.start_char)
+        section, lead = sections.at(
+            _own_start(text, chunk.start_char, chunk.end_char, previous_end)
+        )
+        previous_end = chunk.end_char
         fallback = deterministic_context(title, section, lead, CONTEXT_MAX_CHARS)
         generated, provider, error = fallback, None, None
         if ctx.llm is not None:
-            key = (sha, chunk.start_char, chunk.end_char, ctx.llm_model or "")
+            span = (chunk.start_char, chunk.end_char)
+            key = (sha, *span, ctx.llm_model or "", title, section, lead)
             outcome = ctx.cache.get(key)
             if outcome is not None:
                 stats["cache_hits"] += 1

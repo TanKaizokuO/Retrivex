@@ -1,7 +1,7 @@
 """Semantic chunking (F-CHK-10): split where adjacent sentence windows stop being similar.
 
-1. Sentences (`sentence_spans`); a sentence longer than ``chunk_size`` is first cut into word-level
-   pieces, so every unit fits.
+1. Sentences (`sentence_spans`); a sentence longer than ``chunk_size`` is first cut on words, then
+   on lines (and only then inside a token), so every unit fits.
 2. Units are embedded in batches of 64 through the injected embedder. With none injected the
    offline ``retrivex-hash-384`` embedder is used and named in the metadata (`embedding_model`).
 3. The distance at each gap is ``1 - cosine`` between the mean embedding of the ``window_size``
@@ -10,6 +10,13 @@
    gap distances, and the chunk so far is at least ``min_chunk_size`` characters.
 5. ``chunk_size`` is a hard maximum: a chunk is closed before it would exceed it (this wins over
    ``min_chunk_size``). Overlap is not used.
+
+Known limit of rule 4, kept on purpose (review A2-5): "above" is strict, so when the percentile
+equals the largest distance (several gaps tied at the maximum, which the hash embedder produces for
+sentences with no word in common: distance 1.0) no gap is above it and there is no semantic split at
+all; only ``chunk_size`` cuts. The semantic-512 cells of the published default sweep were measured
+with this rule, and the recommender's rules were fixed on that sweep, so changing it would move the
+evidence base. Do not change it without re-measuring and re-deciding those rules.
 
 Metadata: ``sentences``, ``embedding_model``, ``split_distance`` (distance of the gap that opened
 the chunk, ``None`` for the first chunk or a size-forced split).
@@ -21,14 +28,13 @@ from typing import Any
 import numpy as np
 
 from retrivex.chunking.base import Chunk, ChunkConfig, ChunkingContext, EmbedFn, build_chunks
-from retrivex.chunking.recursive import split_region
+from retrivex.chunking.recursive import LONG_SENTENCE_SEPARATORS, split_region
 from retrivex.chunking.text_utils import Span, sentence_spans, trim_span
 from retrivex.providers.embeddings.hash import hash_embed
 
 BATCH_SIZE = 64
 DEFAULT_EMBEDDER = "retrivex-hash-384"
 DEFAULT_DIM = 384
-_WORD_LEVEL = 3  # index of " " in recursive.SEPARATORS
 
 
 def _hash_embedder(texts: Sequence[str]) -> list[list[float]]:
@@ -41,7 +47,7 @@ def _units(text: str, size: int) -> list[Span]:
         if end - start <= size:
             out.append((start, end))
             continue
-        for s, e in split_region(text, start, end, size, _WORD_LEVEL):
+        for s, e in split_region(text, start, end, size, separators=LONG_SENTENCE_SEPARATORS):
             trimmed = trim_span(text, s, e)
             if trimmed is not None:
                 out.append(trimmed)

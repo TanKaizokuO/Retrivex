@@ -447,6 +447,29 @@ async def test_local_query_gets_the_model_cards_instruction_and_passages_do_not(
     ]
 
 
+class _WordTokenizer:
+    """One token per word plus the two special tokens a real tokenizer adds."""
+
+    def __call__(self, texts: list[str], **kwargs: Any) -> dict[str, list[list[int]]]:
+        assert kwargs["truncation"] is False  # a truncating count would never find anything
+        return {"input_ids": [[0] * (len(t.split()) + 2) for t in texts]}
+
+
+async def test_a_local_model_counts_the_texts_it_would_cut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review A2-6: a text over `max_seq_length` is embedded from its start only."""
+    monkeypatch.setattr(local, "sentence_transformers_installed", lambda: True)
+    model = types.SimpleNamespace(max_seq_length=10, tokenizer=_WordTokenizer())
+    monkeypatch.setattr(local, "_MODELS", {"sentence-transformers/all-MiniLM-L6-v2": model})
+    monkeypatch.setattr(local, "_COUNTERS", {})
+    emb = local.LocalEmbedder(find_spec("all-MiniLM-L6-v2"))  # type: ignore[arg-type]
+    monkeypatch.setattr(emb, "_name", "sentence-transformers/all-MiniLM-L6-v2")
+    texts = ["short", "w " * 8, "w " * 9]  # 3, 10 and 11 tokens
+    assert await emb.count_truncated(texts) == 1
+    assert await emb.count_truncated([]) == 0
+
+
 @pytest.mark.local_models
 async def test_real_local_model_has_384_dims() -> None:
     emb = get_embedder("all-MiniLM-L6-v2")

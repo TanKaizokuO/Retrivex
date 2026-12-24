@@ -19,8 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from retrivex.config import Settings
 from retrivex.db.models.chunk import HNSW_MAX_DIMENSION
 from retrivex.jobs.worker import SessionMaker
-from retrivex.providers.embeddings.base import Embedder, get_embedder
+from retrivex.providers.embeddings.base import Embedder, TruncatingEmbedder, get_embedder
 from retrivex.providers.errors import ProviderError
+from retrivex.retrieval.pg_backend import enable_iterative_scan
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +216,43 @@ async def embed_missing(
     return report
 
 
+async def count_truncated(
+    sessionmaker: SessionMaker, project_id: uuid.UUID, embedder: Embedder
+) -> int | None:
+    """How many of the project's chunks are longer than `embedder` reads (their vector covers the
+    start only). 0 for a model that does not cut its input, None when it could not be counted."""
+    if not isinstance(embedder, TruncatingEmbedder):
+        return 0
+    total = 0
+    last_id: uuid.UUID | None = None
+    while True:
+        keyset = "" if last_id is None else "AND c.id > :last "
+        params: dict[str, Any] = {"p": project_id, "n": batch_size_for(embedder)}
+        if last_id is not None:
+            params["last"] = last_id
+        async with sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        "SELECT c.id, coalesce(c.embed_text, c.text) AS body FROM chunks c "
+                        f"WHERE c.project_id = :p {keyset}ORDER BY c.id LIMIT :n"
+                    ),
+                    params,
+                )
+            ).all()
+        if not rows:
+            return total
+        last_id = rows[-1].id
+        try:
+            total += await embedder.count_truncated([row.body for row in rows])
+        except ProviderError:
+            logger.warning(
+                "truncated chunks not counted",
+                extra={"project_id": str(project_id), "model": embedder.model_id},
+            )
+            return None
+
+
 async def _count_missing(session: AsyncSession, project_id: uuid.UUID, model_id: str) -> int:
     row = await session.execute(
         text(
@@ -254,6 +292,8 @@ async def search_similar(
         + f"ORDER BY {column} <=> {cast}, c.id LIMIT :n"
     )
     params: dict[str, Any] = {"q": literal, "p": project_id, "m": model_id, "n": limit}
+    # The HNSW index covers every project: keep scanning until this one's rows are found.
+    await enable_iterative_scan(session)
     if document_id is not None:
         params["d"] = document_id
     rows = (await session.execute(text(sql), params)).all()

@@ -35,6 +35,13 @@ class Embedder(Protocol):
     async def embed_query(self, text: str) -> list[float]: ...
 
 
+@runtime_checkable
+class TruncatingEmbedder(Embedder, Protocol):
+    """An embedder that reads only the first `max_tokens` of a longer text, without saying so."""
+
+    async def count_truncated(self, texts: list[str]) -> int: ...
+
+
 @dataclass(frozen=True)
 class EmbeddingModelSpec:
     """One instantiable embedding model (an entry of the catalogue, spec F-EMB-06)."""

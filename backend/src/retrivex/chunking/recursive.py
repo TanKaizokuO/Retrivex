@@ -6,6 +6,9 @@ from retrivex.chunking.base import Chunk, ChunkConfig, ChunkingContext, build_ch
 from retrivex.chunking.text_utils import Span, apply_overlap, trim_span
 
 SEPARATORS: tuple[str, ...] = ("\n\n", "\n", ". ", " ", "")
+# For one sentence longer than the size: words, then lines (a run without spaces, such as a column
+# of identifiers, still has them), and only then characters.
+LONG_SENTENCE_SEPARATORS: tuple[str, ...] = (" ", "\n", "")
 # The first level is a blank line with either line ending; the text itself is never normalised.
 _BLANK_LINE = re.compile(r"\n\r?\n")
 

@@ -1,10 +1,14 @@
 """Local sentence-transformers embedders. Needs the `local` extra; otherwise `ProviderUnavailable`.
 
+A model reads at most its ``max_seq_length`` tokens of a text and ignores the rest;
+`count_truncated` says how many texts that happens to.
+
 Models are loaded once per process and encoded on a worker thread so the event loop is not blocked.
 Vectors are L2-normalised (cosine-ready). Some models want an instruction in front of a search
 query (never in front of a passage): `embed_query` adds it.
 """
 
+import copy
 import importlib.util
 import threading
 from typing import Any
@@ -21,6 +25,10 @@ QUERY_INSTRUCTIONS = {
 
 _MODELS: dict[str, Any] = {}
 _LOAD_LOCK = threading.Lock()
+_COUNT_LOCK = threading.Lock()
+# A copy of each model's tokenizer for counting: counting turns truncation off, which on the
+# model's own tokenizer would reach an encode running at the same time.
+_COUNTERS: dict[str, Any] = {}
 
 
 def sentence_transformers_installed() -> bool:
@@ -71,6 +79,29 @@ class LocalEmbedder:
             show_progress_bar=False,
         )
         return [[float(x) for x in row] for row in vectors]
+
+    def _count_truncated(self, texts: list[str]) -> int:
+        model = _load_model(self._name)
+        limit = model.max_seq_length or self.max_tokens
+        with _COUNT_LOCK:
+            tokenizer = _COUNTERS.get(self._name)
+            if tokenizer is None:
+                tokenizer = _COUNTERS[self._name] = copy.deepcopy(model.tokenizer)
+            ids = tokenizer(texts, truncation=False, padding=False, verbose=False)["input_ids"]
+        return sum(len(tokens) > limit for tokens in ids)
+
+    async def count_truncated(self, texts: list[str]) -> int:
+        """How many of `texts` are longer than the model reads."""
+        if not texts:
+            return 0
+        try:
+            return await anyio.to_thread.run_sync(self._count_truncated, texts)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ProviderError(
+                f"local model '{self.model_id}' could not count tokens ({type(exc).__name__})",
+                provider=self.provider,
+                reason="model_load_or_encode_failed",
+            ) from exc
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
         if not texts:
