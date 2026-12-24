@@ -141,3 +141,17 @@ def test_limits_follow_the_upload_settings() -> None:
     assert body_limit(settings, Upload.SINGLE) == 3 * MB + MULTIPART_OVERHEAD_BYTES
     assert body_limit(settings, Upload.MANY) == 7 * MB + MULTIPART_OVERHEAD_BYTES
     assert body_limit(settings, Upload.DATASET) == 10 * MB + MULTIPART_OVERHEAD_BYTES
+
+
+@pytest.mark.parametrize("route", ["compare", "estimate-ingestion", "estimate-query"])
+@pytest.mark.parametrize("declared", [True, False])
+async def test_cost_requests_have_a_small_cap(app: FastAPI, route: str, declared: bool) -> None:
+    """A cost request holds a few numbers; a large one only makes a large error list (A3-1)."""
+    body = b"x" * (65 * 1024)
+    headers = {"content-type": "application/json"}
+    if declared:
+        headers["content-length"] = str(len(body))
+    reply = await post(app, f"/api/v1/cost/{route}", [body], headers)
+    assert reply.status == 422
+    assert reply.error["code"] == "VALIDATION_ERROR"
+    assert reply.error["details"] == {"reason": "request_too_large"}

@@ -112,6 +112,15 @@ async def test_compare_keeps_order_and_rejects_empty(
     assert empty.status_code == 422 and empty.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
+async def test_compare_refuses_too_many_configs(
+    client: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    res = await client.post(
+        f"{C}/compare", headers=headers, json={"doc_char_count": 10, "configs": [{}] * 21}
+    )
+    assert res.status_code == 422 and res.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
 async def test_request_validation(client: httpx.AsyncClient, headers: dict[str, str]) -> None:
     for body in (
         {"doc_char_count": 0},

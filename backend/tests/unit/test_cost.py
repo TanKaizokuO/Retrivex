@@ -4,6 +4,7 @@ covers: F-CST-01, F-CST-02, F-CST-03, F-CST-04, F-CST-05
 """
 
 import pytest
+from pydantic import ValidationError
 
 from retrivex.cost import estimate
 from retrivex.cost.pricing import (
@@ -18,6 +19,7 @@ from retrivex.cost.pricing import (
 )
 from retrivex.providers.embeddings.catalogue import MODEL_SPECS
 from retrivex.providers.llm.base import CHAT_PRICES_PER_MILLION, Usage, estimate_cost
+from retrivex.schemas.cost import CompareConfig, CompareRequest
 
 
 def test_ingestion_worked_example() -> None:
@@ -227,3 +229,10 @@ def test_llm_provider_table_is_the_cost_table() -> None:
 
 def test_aliases() -> None:
     assert embedding_price("cohere-embed-v4") == embedding_price("embed-v4.0") == 0.10
+
+
+def test_compare_accepts_at_most_twenty_configs() -> None:
+    """One request must not be able to build an unbounded response (review A3-1)."""
+    assert len(CompareRequest(doc_char_count=1, configs=[CompareConfig()] * 20).configs) == 20
+    with pytest.raises(ValidationError, match=r"too_long|at most 20"):
+        CompareRequest(doc_char_count=1, configs=[CompareConfig()] * 21)

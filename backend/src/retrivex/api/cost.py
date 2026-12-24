@@ -71,7 +71,7 @@ async def estimate_query(body: QueryRequest) -> QueryOut:
 
 @router.post("/compare", response_model=CompareOut, dependencies=AUTH)
 async def compare(body: CompareRequest) -> CompareOut:
-    """One result per config, in input order (an empty list is 422)."""
+    """One result per config, in input order. An empty list or more than 20 configs is 422."""
     results = estimate.compare(body.doc_char_count, [cfg.model_dump() for cfg in body.configs])
     return CompareOut(
         results=[

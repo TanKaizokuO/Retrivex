@@ -6,6 +6,8 @@ dependency, so both checks have to happen here:
 - every request body is capped: a small cap for ordinary routes, a larger one for upload routes.
   A `Content-Length` over the cap is refused at once, and the bytes really received are counted,
   so a missing or lying header changes nothing;
+- a cost request holds a few numbers, so its cap is much smaller and over it is 422, like any
+  other invalid estimate request (a large one only builds a large list of validation errors);
 - an upload route without a valid session is refused before its body is read.
 
 Every route that declares a file or form body must be listed in `_UPLOAD_ROUTES` (a test checks
@@ -25,6 +27,8 @@ from retrivex.errors import AppError, ErrorCode, error_response
 MB = 1024 * 1024
 MULTIPART_OVERHEAD_BYTES = MB  # boundaries, part headers and form fields around the files
 DATASET_IMPORT_MAX_BYTES = 10 * MB
+COST_MAX_BYTES = 64 * 1024  # 20 compare configs with the longest model names fit many times
+_COST_PREFIX = "/api/v1/cost/"
 
 
 class Upload(Enum):
@@ -88,6 +92,9 @@ class BodyLimitMiddleware:
         path = scope["path"].removeprefix(scope.get("root_path", ""))
         kind = upload_kind(scope["method"], path)
         limit = body_limit(settings, kind)
+        too_large = _too_large
+        if path.startswith(_COST_PREFIX):
+            limit, too_large = min(limit, COST_MAX_BYTES), _invalid_size
         request = Request(scope)
         if kind is not None:
             try:
@@ -98,7 +105,7 @@ class BodyLimitMiddleware:
                 return
         declared = request.headers.get("content-length", "")
         if declared.isdecimal() and int(declared) > limit:
-            await _refuse(scope, receive, send, _too_large(limit))
+            await _refuse(scope, receive, send, too_large(limit))
             return
 
         received = 0
@@ -129,7 +136,7 @@ class BodyLimitMiddleware:
             if not exceeded:
                 raise
         if exceeded and not started:
-            await _refuse(scope, receive, send, _too_large(limit))
+            await _refuse(scope, receive, send, too_large(limit))
 
 
 def _too_large(limit: int) -> AppError:
@@ -137,6 +144,14 @@ def _too_large(limit: int) -> AppError:
         ErrorCode.BAD_REQUEST,
         f"The request body exceeds the limit of {limit / MB:g} MB",
         status_code=413,
+        details={"reason": "request_too_large"},
+    )
+
+
+def _invalid_size(limit: int) -> AppError:
+    return AppError(
+        ErrorCode.VALIDATION_ERROR,
+        f"The request body exceeds the limit of {limit // 1024} KB",
         details={"reason": "request_too_large"},
     )
 

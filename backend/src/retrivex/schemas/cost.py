@@ -17,6 +17,8 @@ from retrivex.cost.pricing import PRICES_AS_OF, PRICES_VERIFIED
 
 AugmentationName = Literal["hyde", "multi_query", "expansion"]
 ModelName = Field(min_length=1, max_length=200)
+# Each config is priced twice and echoed back, so one request must not hold many (review A3-1).
+MAX_COMPARE_CONFIGS = 20
 
 
 class _Request(BaseModel):
@@ -68,7 +70,7 @@ class CompareConfig(_Request):
 
 class CompareRequest(_Request):
     doc_char_count: int = Field(ge=1)
-    configs: list[CompareConfig] = Field(min_length=1)
+    configs: list[CompareConfig] = Field(min_length=1, max_length=MAX_COMPARE_CONFIGS)
 
 
 class _Out(BaseModel):
