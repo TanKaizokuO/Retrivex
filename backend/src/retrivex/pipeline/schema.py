@@ -24,6 +24,7 @@ from pydantic import (
     Field,
     ModelWrapValidatorHandler,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from pydantic_core import PydanticCustomError
@@ -57,6 +58,7 @@ from retrivex.retrieval.base import (
     MAX_VARIANTS,
     MAX_WINDOW,
     RRF_K,
+    date_bound,
 )
 
 MAX_NODES = 30
@@ -283,6 +285,13 @@ class FiltersConfig(StrictModel):
     date_after: str | None = Field(default=None, min_length=4, max_length=40)
     date_before: str | None = Field(default=None, min_length=4, max_length=40)
     min_chunk_size: int | None = Field(default=None, ge=0, le=100_000)
+
+    @field_validator("date_after", "date_before")
+    @classmethod
+    def _iso_dates(cls, value: str | None) -> str | None:
+        if value is not None:
+            date_bound(value)
+        return value
 
 
 class RetrieverConfig(_TechniqueConfig):

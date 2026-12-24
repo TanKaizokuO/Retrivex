@@ -27,9 +27,18 @@ from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
 from retrivex.jobs import queue
 from retrivex.pipeline.limits import oversize_graph
-from retrivex.pipeline.schema import ChunkerNode, PipelineGraph, PipelineSettings, SourceNode
+from retrivex.pipeline.schema import (
+    ChunkerNode,
+    EmbedderNode,
+    PipelineGraph,
+    PipelineSettings,
+    SourceNode,
+    children_of,
+)
 from retrivex.pipeline.validate import ValidationReport, parse_graph, validate_graph
+from retrivex.providers.embeddings import catalogue
 from retrivex.recommend import vocabulary
+from retrivex.services import chunking_service
 
 GRAPH_KEYS = ("nodes", "edges", "settings")
 
@@ -227,7 +236,7 @@ async def validate(
         doc_char_count = await _check_documents(
             session, user, project, graph, unread, facts, for_run
         )
-        _check_chunks(project, graph, unread, facts)
+        _check_chunks(project, settings, graph, unread, facts)
 
     queries = (graph.settings if graph else PipelineSettings()).queries_per_month
 
@@ -292,7 +301,11 @@ async def _check_documents(
 
 
 def _check_chunks(
-    project: Project, graph: PipelineGraph, unread: set[str | None], facts: ValidationReport
+    project: Project,
+    settings: Settings,
+    graph: PipelineGraph,
+    unread: set[str | None],
+    facts: ValidationReport,
 ) -> None:
     """Warn when running would replace chunks made with another chunking config."""
     stored = project.corpus_config.get("chunking")
@@ -307,4 +320,16 @@ def _check_chunks(
             continue
         if node.config.to_chunk_config() != current:
             message = "the project is chunked with other settings: a run replaces its chunks"
+            if any(isinstance(n, SourceNode) and n.config.mode == "documents" for n in graph.nodes):
+                model = chunking_service.resolve_embedding_model(project, None, settings)
+                own = {
+                    catalogue.canonical(n.config.model or settings.default_embedding_model)
+                    for n in children_of(graph, node.id)
+                    if isinstance(n, EmbedderNode)
+                }
+                if model not in own:
+                    message += (
+                        f"; the listed documents' new chunks are also embedded with the "
+                        f"project's model {model}, so they stay in its search"
+                    )
             facts.warning("replaces_project_chunks", message, node_id=node.id)

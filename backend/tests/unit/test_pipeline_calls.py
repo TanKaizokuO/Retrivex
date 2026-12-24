@@ -54,3 +54,12 @@ def test_a_retriever_brings_the_candidates_of_its_reranker() -> None:
         graph = linear_graph(**configs)
         retriever = next(n for n in graph.nodes if isinstance(n, RetrieverNode))
         assert retrieval_depth(graph, retriever) == depth
+
+
+def test_listed_documents_are_counted_with_the_projects_model_too() -> None:
+    settings = Settings(llm_provider="fake", openai_api_key="sk-test")
+    project = Project(corpus_config={"embedding_model": "text-embedding-3-small"})
+    source = {"mode": "documents", "document_ids": [str(uuid.uuid4())]}
+    listed = linear_graph(reranker=False, source=source)
+    assert pipeline_calls(settings, project, listed, [doc()]) == 1
+    assert pipeline_calls(settings, project, linear_graph(reranker=False), [doc()]) == 0
