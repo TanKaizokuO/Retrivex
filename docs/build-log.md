@@ -1445,6 +1445,89 @@ Follow-ups:
 - Bump `version` in a preset file whenever its content changes, or existing databases keep the old row.
 - There is no way to return an edited builtin to the file's content, or to create or delete user presets.
 
+## P27 — code export — DONE
+
+Features: F-EXP-01, F-EXP-02, F-EXP-03, F-EXP-04, F-EXP-05. No migration, no new dependency (jinja2 was already
+direct); API contract regenerated. Routes (signed in, the caller's pipeline only, else 404):
+`POST /pipelines/{id}/export` → `{files: {path: content}}`, `.../export.zip` (`rag-pipeline.zip`, the same bytes
+every time), `.../export/docker` (`Dockerfile`, `compose.yaml`, `.env.example`).
+
+- `export/generator.py`: `flatten` (one path of the graph → `ExportConfig`), `generate`, `to_zip`. Every pipeline
+  value goes to `pipeline.json`; the templates get server constants only, so user text cannot become code or YAML.
+- `export/vendor.py`: the chunking, retrieval, rerank, answer and provider code as `ragcore/`, whole modules with
+  imports renamed or slices of the modules that pull in the server; the import closure is checked on every build.
+- Generated app: `app.py` (Typer `ingest`/`query`/`serve`, FastAPI), a one-file `.npz` index, offline extractive
+  answers without a key, `/ingest` off without `APP_API_KEY`, bound to 127.0.0.1, non-root image.
+
+Acceptance: `tests/unit/test_export.py` and `tests/integration/test_export.py` (new; the exported project is run
+with `retrivex` blocked from import) and `make check` green. By hand: the "General Purpose QA" preset, exported
+through the ZIP route, run in a venv without `retrivex` (packages borrowed from the backend venv by a `.pth`,
+because the offline uv cache could not install the pins): `ingest`, `query`, `serve` with `/health`, `/ingest` with
+and without the key, `/query`; `docker compose config` exit 0.
+
+Deviations and decisions:
+- A refusal is the usual envelope: 422 `VALIDATION_ERROR` with `details: {reason: "export_unsupported", code,
+  node_id}`, not a new error code.
+- `retrieval/tokens.py` is vendored too (the plan's file list predates it).
+- `OPENAI_API_KEY` is used for the language model only while `LLM_BASE_URL` is empty, so it is never sent to
+  another server (the product does send it).
+- `/query` returns `notes` besides the planned fields, and `status` `ok` | `degraded` | `no_context`.
+- `top_k` of a request sets how many passages the answer is written from.
+- `pipeline/validate.py` gained `structure_errors`.
+- `sentence-transformers>=5,<7` is the only unpinned requirement.
+
+Not verified: `pip install -r requirements.txt` against PyPI; `docker compose build`/`up`/`run` (no image was built);
+the hosted embedders, a real language model, the local embedders and cross-encoders in the exported app (no keys,
+no `local` extra); the whole `make test-int` (left to the orchestrator).
+
+Follow-ups:
+- P36: see the routes above; the dialog should say that `system_prompt` and metadata filters are exported as text.
+- The exported server checks no `Host` header (DNS rebinding can reach a keyless local app) and parses files in its
+  own process.
+
+## P30a and P30b — pipeline graph helper; project page, files and chunking — DONE
+
+Features: F-UI-10, F-UI-11, F-UI-12, F-UI-17, F-UI-19 (page states), and the graph half of F-UI-15. Commits: P30a,
+a P29 fix, P30b. No migration, no new dependency, no route or schema change.
+
+- P30a: `lib/pipeline-graph.ts` (`buildLinearGraph`, `graphFromChoices`; the only graph builder in the frontend, to
+  be extended by P31, P33, P34 and P36), `lib/use-create-pipeline.ts`, `lib/features.ts` (`BUILDER_READY = false`).
+  `pipeline-graph.fixtures.json` is compared with `pipeline/build.py` by a unit test and posted to `POST /pipelines`
+  by an integration test.
+- P30b: `/projects/[id]`; `components/project/` (`project-view`, `header`, `upload-panel`, `file-list`,
+  `chunk-run-panel`, `corpus-config`, `use-project-job`), `lib/api/job-results.ts`.
+- P30c mounts in `project-view.tsx`, at the comment between `ChunkRunPanel` and `CorpusConfig`; `useProjectJob`
+  follows its jobs and `isAnalysisResult` guards their results.
+
+Acceptance: `test_pipeline_graph_fixtures.py` passes (unit; integration on `rtx_p28_1`); `make check` green (2030 backend unit, 361 frontend);
+`pnpm build` green. Checked by hand on the production build in headless Chrome against the real API with the stub
+model, light and dark, 360 and 1280 px: upload of the sample corpus with a `.doc` refused in the browser and an
+unreadable PDF failing on the server, a chunk run, a reload during a second run (9,302 chunks) that showed its
+progress again, the replace confirmation, removal of a file, archive and unarchive, deletion of the project, the
+not-found page. No page scrolled sideways. The console showed the 401 of the signed-out session check, 404s for
+pages not built yet and the expected 404 and 422 of the missing project.
+
+Deviations and decisions:
+- Overlap is at most half the chunk size, as the API has it, not merely below the size as the plan says.
+- Two backend test files are new; no backend code changed.
+- The page reads the id with `useParams` inside `<Suspense>`, as the dataset page does. An id that is not a UUID is
+  422 and shows an error with Retry, not "Project not found", which is kept for a 404.
+- On an archived project Reprocess and Remove are disabled too. Run is disabled while files are processing.
+  Reprocess asks first when the file has chunks. A failed row also has a visible Reprocess button.
+- While a deletion is in progress the panels are hidden, so nothing of the project is requested.
+- P29's `UploadZone` now says how many refused files are beyond the 200 rows it shows.
+- No frozen file changed. `lib/api/job-results.ts` is new beside the client, as the plan names it.
+
+Not verified: the whole `make test-int` (left to the orchestrator); a 409 in a real browser (unit test only); a
+folder or ZIP upload on this page by hand; paging past 100 files by hand; keyboard-only use; a screen reader;
+browsers other than Chrome; any paid provider.
+
+Follow-ups:
+- `PipelineOut` nodes have optional `config` and `position` in the contract, so P34 must map a stored pipeline to
+  `PipelineGraph`.
+- A run that finished while nobody was on the page leaves no result to show; only running jobs are picked up.
+- The result of a run stays as it was when a file is removed afterwards, until dismissed.
+
 ## P32 — Strategy guide pages — DONE
 
 Features: F-UI-25, F-UI-26 (UI half). Phase plan `P32.md`. No backend, schema, contract or dependency change, and no frozen file.
@@ -1500,3 +1583,32 @@ Deviations and decisions:
 Follow-ups:
 - A chunker that writes its context with the stub model (`contextual`) is not part of the mark.
 - Browser Back or a reload still drops text typed in the item editor.
+
+## P30c — project page: analysis, recommendation and querying — DONE
+
+Features: F-UI-13, F-UI-14, F-UI-15, F-UI-16, F-UI-19 (loading, error and empty states of these cards). Phase plan `P30.md`, sections 4 and 6. No backend, schema, contract or dependency change. The only frozen files touched: types appended to `lib/api/types.ts`, and one fix in `lib/api/job-results.ts`.
+
+- **Cards on `/projects/[id]`:** Analysis (rule analysis inline or as a job, AI analysis, both followed after a reload), Content profile with history, Recommendation (diagram from `choices`, stages, measurement, estimates, why-not), AI selection, Ask the documents (every registry strategy, rewrite, reranker, file filter, results, trace).
+- **Fix:** `isAnalysisResult` rejected the real result of a `project.analyze` job, which has `pipeline_recommendation`, not `recommendation`. Separate commit.
+- **For P31:** `useCreatePipeline` is now used by a page; `components/project/facts.tsx` (`Facts`, `when`, `labelOf`) and `refusal.tsx` (`Refusal`, for a refused request with its wait and request ID) are not tied to the project page.
+- **For P34:** `lib/query-options.ts`: `strategyOptions(vocabulary)`, `augmentationOptions`, `rerankOptions(methods)`, `AUGMENTED` (strategies that take no further rewrite), for node settings. `BUILD_PLAN`: set `BUILDER_READY` to true to show "Build this pipeline".
+- **For P35:** `components/project/trace-table.tsx`, `TraceTable({trace, label})`; `QueryResults({answer})`; `buildQuery(form)`.
+- **For P36:** the same `TraceTable` and `lib/query-options.ts`; `QueryResults` for one side of a comparison. It labels its region "Query results": give it a `label` prop before showing two.
+
+Acceptance: `make check`, `pnpm build`. By hand on the production build (web 3131, API 8131, database `rtx_p28_1`, stub model, worker run as a separate process so that jobs stayed queued) in headless Chrome: the 9 sample files uploaded and chunked; analysis as a job and AI analysis, each reloaded while queued; an inline analysis of 2 files; why-not and history opened; 9 strategies, a HyDE rewrite, rerankers BM25, LLM pointwise, LLM listwise, lost in the middle, cascade and diversity, a file filter; blank, over-long and 1989-character questions; typed question and results kept over a finished analysis; an archived project (queried, runs disabled); the query form by keyboard; light and dark at 360 and 1280 px with no sideways scroll. Console: only the signed-out `/auth/me` 401 and 404 prefetches of pages not built yet.
+
+Deviations and decisions:
+- **Diagram order** is Chunking, then Embedding (the order things run in), not the spec's embedding last.
+- **Confidence** is the API's `per_stage` (the primary choice) and each technique's own value, not the mean over techniques. It is labelled as rule strength, not accuracy.
+- **Percentages and bands only for `scores.vector`.** Other scores are a plain number with a bar relative to the best shown. Where a reranker scored only some chunks, the rest say "Not scored by the reranker".
+- **With a reranker** the query retrieves max(20, K) chunks and keeps K, as the pipeline test does; lost in the middle only reorders, so it gets K.
+- **"retrivex" as a provider** of a rerank step is a built-in method, not the offline embedder: it has no badge there.
+- The wording of the blocked reasons differs from the chunk panel's, so each card says what it blocks.
+- **Plan differs from code:** `P30.md` says a later rule analysis drops `ai_selection`; the code keeps it with its corpus fingerprint. The card says it is outdated when the fingerprints differ.
+- Component tests got partial vocabularies from the shared fixture: it now has strategies, enums, `llm` and rerank methods. No existing test changed.
+
+Not verified: a real model; a screen reader; Firefox and Safari; a real touch device. Only in unit tests: 409 and 429, the second question aborting the first, a degraded answer, a fallback profile, the benchmark measurement (the hand-run corpora matched no measured group) and "Build this pipeline" (hidden until P34).
+
+Follow-ups:
+- `GET /projects/{id}/sample-queries` exists and is not offered in the query form.
+- The analyze route starts a second job while one runs (no 409). The page disables its buttons; another tab can still do it.
