@@ -1100,6 +1100,18 @@ def _second_review(
             if key in before and key in after:
                 form = ".1%" if key.endswith("_failure") else ".3f"
                 rows.append(f"| `{model}` | {name} | {before[key]:{form}} | {after[key]:{form}} |")
+    relabelled = (
+        [
+            "",
+            "A later correction also moved the contextual-chunk figures (A/B): a chunk whose "
+            "overlap began before a heading was labelled, in the context that is embedded and "
+            'indexed, with the section before the heading (26 of the 66 chunks). The "after" '
+            "values of the contextual rows include both corrections; plain chunks are not "
+            "affected.",
+        ]
+        if any("ab_contextual" in after for after in now.values())
+        else []
+    )
     errors = (
         "A failed query, a question that does not fit the corpus and a group missing from a mean "
         "are now errors or are named."
@@ -1125,6 +1137,7 @@ def _second_review(
         "the first result; no other metric uses it.",
         "",
         errors,
+        *relabelled,
         "",
         "Before (commit eddb257) and after, with the same rules (the corrected ones, revision 2), "
         "corpus, questions and grid. "

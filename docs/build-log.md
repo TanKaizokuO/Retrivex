@@ -981,3 +981,46 @@ The plan does not cover these; each is in `bench/heldout.py` and its tests.
   - The hash embedder still reads ASCII `[a-z0-9]+` only. Changing it would change stored vectors under the same model id, so its semantic leg cannot tell texts in other scripts apart.
   - Postgres still reads a run of Chinese or Japanese as one word, so the product's keyword search matches only the whole run.
 - Acceptance: `make check` (1755 backend unit tests, 2 frontend). Integration on two throwaway databases, half the files each: 410 passed (216 and 194). The parity commands were those of M1 section 6, against a throwaway database instead of `retrivex_test`.
+
+## R7 — chunking: models, storage and preview (review A2) — DONE
+
+- **A2-1 (HIGH):** a contextual chunk is labelled from the first character it does not share with the chunk before it. With the A/B config, 26 of the 66 chunks of the sample corpus had the label of the section before their heading (checked against the pre-overlap spans; now 0). No chunk span changes.
+- **A2-2:** a document with a failed or empty model context is stored under another hash, so the next run does it again; the run is `partial` and the file entry has `context_failures`. The retry calls the model again for every chunk of that document.
+- **A2-3:** no migration. Queueing locks the project row. Writing a document's chunks locks the job's lease and the document row and rechecks the text, so a cancelled, requeued or overtaken run writes nothing.
+- **A2-4:** similar search sets `hnsw.iterative_scan`, shared with `PgSearchBackend`. On the dev image the symptom cannot occur: pgvector 1.0 defaults to `strict_order`, and see the follow-up below.
+- **A2-5: documented, not fixed** (orchestrator's decision). Semantic chunking splits only where a distance is strictly above the percentile; when the largest distance is tied, only `chunk_size` cuts. The recommender's rules were fixed on the default sweep, which includes semantic-512, so changing the rule would move the evidence base. Noted in `chunking/semantic.py` and pinned by a test.
+- **A2-6:** the chunk job's result has `truncated_chunks`: chunks longer than a local model reads (256 tokens for MiniLM, 512 for bge), whose vector covers the start only.
+- **A2-7:** a `code` file is not scanned for fences, and a `md`, `txt`, `pdf`, `docx` or `html` document is not taken for a source file because a line reads like a definition. **A2-8:** a decorator over several lines stays with its definition.
+- **A2-9:** the preview takes `document_id` (instead of `text`) and `embedding_model`; with a document it has the run's text, file type, PDF headings, title and embedding model.
+- **A2-10:** semantic cuts a long run between lines before cutting inside a token. **A2-11:** `embed-v4` resolves to `embed-v4.0`. **A2-12:** the context cache key has the title, section and lead.
+- **Behaviour:** stored chunks are not recomputed until a run with `force`.
+- **A2-7, A2-8, A2-10 and published results:** they stand. Every strategy over `samples/corpus` and `samples/holdout/corpus` (with and without `file_type`) gives the same chunk spans and metadata before and after, except the contextual labels of A2-1. The held-out test was not run.
+
+Regenerated `contextual_ab` and `contextual_ab_bge` (`retrivex bench ab`, at d6d0353) and the report; 6 of 12 cells moved in each, all contextual; plain cells are identical; no failed cell.
+
+| A/B, contextual chunks, MRR@10 (old → new) | hash | bge |
+|---|---|---|
+| semantic, none | .635 → .647 | .712 → .785 |
+| semantic, bm25 | .753 → .778 | .759 → .770 |
+| keyword, none | .787 → .795 | .787 → .795 |
+| keyword, bm25 | .757 → .759 | .757 → .759 |
+| hybrid, none | .729 → .738 | .819 → .853 |
+| hybrid, bm25 | .787 → .790 | .758 → .759 |
+
+| A/B, contextual chunks, other (old → new) | hash | bge |
+|---|---|---|
+| failure@20, semantic none (relative reduction) | 13.3% → 12.0% (+13% → +22%) | unchanged |
+| failure@20, semantic bm25 | 8.0% → 4.0% (+0% → +50%) | unchanged |
+| failure@20, hybrid none | 4.0% → 4.7% (+45% → +36%), **worse** | unchanged |
+| failure@20, hybrid none, group support | 0.0% → 3.1%, **worse** | — |
+| recall@5, semantic none | unchanged | .847 → .907 |
+| recall@5, semantic bm25 | .873 → .913 | .947 → .967 |
+| recall@5, keyword none | .907 → .913 | .907 → .913 |
+| recall@5, hybrid none | .840 → .847 | .947 → .967 |
+| recall@5, hybrid bm25 | .927 → .933 | unchanged |
+
+**Conclusions: unchanged.** bge still "cannot discriminate"; hash still has 3 of 6 arms that cannot. With bge, contextual is still below plain in MRR@10 for semantic and hybrid without a reranker and hybrid with one, by much less (semantic none: .712 → .785 against .827 plain). The report gained one paragraph saying the contextual "after" figures of the second-review table include this correction.
+
+Follow-ups:
+- **Vector search does not use the HNSW indexes on PostgreSQL 16** (found while testing A2-4, not changed): an `ORDER BY` with a tie-break column after the distance cannot use an HNSW scan there, so `search_similar` and `PgSearchBackend.vector_search` sort every matching row. Results are exact, the cost grows with the project, and `/chunks/similar` still answers `index: "hnsw"`.
+- Benchmark sweeps and dataset benchmarks still do not pass `file_type` to the chunkers, so for the A2-7 cases their `code_aware` chunks differ from a project run's.
