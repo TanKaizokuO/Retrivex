@@ -72,10 +72,6 @@ class Pipeline(Base):
         server_default=func.now(),
     )
 
-    @property
-    def node_count(self) -> int:
-        return len(self.nodes)
-
 
 class PipelineVersion(Base):
     """The graph and settings as they were saved: `{nodes, edges, settings}`. Never changed."""

@@ -7886,6 +7886,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -9101,6 +9102,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -18024,7 +18026,7 @@
     },
     "/api/v1/jobs": {
       "get": {
-        "description": "The caller's jobs, newest first, optionally filtered by `kind` and `status`.",
+        "description": "The caller's jobs, newest first, optionally filtered by `kind` and `status`.\n\nLarge values are left out here: `result` is null and `payload` keeps only its small scalar\nvalues. `GET /jobs/{job_id}` has both in full.",
         "operationId": "list_jobs_api_v1_jobs_get",
         "parameters": [
           {

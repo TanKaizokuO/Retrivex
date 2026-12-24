@@ -11,6 +11,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 
+from retrivex.pipeline.limits import oversize_body
 from retrivex.pipeline.runner import NodeStatus
 from retrivex.pipeline.schema import (
     MAX_EDGES,
@@ -19,27 +20,39 @@ from retrivex.pipeline.schema import (
     Node,
     PipelineGraph,
     PipelineSettings,
+    StoredModel,
     StrictModel,
     check_references,
+    too_large,
 )
 from retrivex.schemas.pipeline_test import CitationOut
 
 PipelineStatus = Literal["draft", "running", "completed", "failed"]
 RunStatus = Literal["pending", "running", "completed", "failed", "cancelled"]
 MAX_QUERY_CHARS = 2000
+MAX_DESCRIPTION_CHARS = 2000
 
 # What the validate body reads before `too_large` applies.
 MAX_LOOSE_NODES = 200
 MAX_LOOSE_EDGES = 400
 
 
-class PipelineCreate(StrictModel):
+class _GraphBody(StrictModel):
+    """A request body that carries a graph or a part of one."""
+
+    @classmethod
+    def check_size(cls, data: Any) -> None:
+        if isinstance(data, dict):
+            too_large(oversize_body(data))
+
+
+class PipelineCreate(_GraphBody):
     """An incomplete graph is accepted: work in progress can be saved. Running it is refused."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str = Field(min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_CHARS)
     project_id: uuid.UUID | None = None
     nodes: list[Node] = Field(max_length=MAX_NODES)
     edges: list[Edge] = Field(max_length=MAX_EDGES)
@@ -54,14 +67,14 @@ class PipelineCreate(StrictModel):
         return PipelineGraph(nodes=self.nodes, edges=self.edges, settings=self.settings)
 
 
-class PipelineUpdate(StrictModel):
+class PipelineUpdate(_GraphBody):
     """Only what is sent changes. `nodes` and `edges` go together; `description` and `project_id`
     can be cleared with null, the rest cannot."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_CHARS)
     project_id: uuid.UUID | None = None
     nodes: list[Node] | None = Field(default=None, max_length=MAX_NODES)
     edges: list[Edge] | None = Field(default=None, max_length=MAX_EDGES)
@@ -94,7 +107,7 @@ class PipelineBaseOut(BaseModel):
     updated_at: datetime
 
 
-class PipelineOut(PipelineBaseOut):
+class PipelineOut(PipelineBaseOut, StoredModel):
     nodes: list[Node]
     edges: list[Edge]
     settings: PipelineSettings
@@ -113,13 +126,13 @@ class VersionOut(BaseModel):
     node_count: int
 
 
-class GraphOut(BaseModel):
+class GraphOut(StoredModel):
     nodes: list[Node]
     edges: list[Edge]
     settings: PipelineSettings
 
 
-class VersionDetailOut(VersionOut):
+class VersionDetailOut(VersionOut, StoredModel):
     config: GraphOut
 
 
@@ -134,6 +147,13 @@ class ValidateRequest(BaseModel):
     settings: Any = None
     project_id: uuid.UUID | None = None
     for_run: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sizes(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            too_large(oversize_body(data))
+        return data
 
 
 class IssueOut(BaseModel):
@@ -211,7 +231,7 @@ class PipelineExecuteConfig(StrictModel):
     query: str | None = Field(default=None, max_length=MAX_QUERY_CHARS)
 
 
-class PipelineExecuteRequest(StrictModel):
+class PipelineExecuteRequest(_GraphBody):
     """A graph that is not stored. Nodes are read as `/pipelines/validate` reads them and must
     pass validation for a run (400 `invalid_pipeline`)."""
 
