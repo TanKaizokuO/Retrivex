@@ -1444,3 +1444,25 @@ held-out report says nothing about cross-encoders.
 Follow-ups:
 - Bump `version` in a preset file whenever its content changes, or existing databases keep the old row.
 - There is no way to return an edited builtin to the file's content, or to create or delete user presets.
+
+## P32 — Strategy guide pages — DONE
+
+Features: F-UI-25, F-UI-26 (UI half). Phase plan `P32.md`. No backend, schema, contract or dependency change, and no frozen file.
+
+- **`/guide`:** public; tabs for chunking, retrieval and reranking with counts, search and four filters, comparison of up to 3 (across tabs). `?category=` picks the tab, `?category=&strategy=` opens the drawer.
+- **For P34:** `components/guide/strategy-drawer.tsx`, `StrategyDrawer({strategy, onClose, onSelect})`; `strategy.id` is any registry id or alias of the category; it needs only the query client. `lib/guide.ts` has `StrategyRef`, the labels and `DEFAULT_STRATEGY` (what a node with no method opens). `onSelect` is a paired strategy: pass it back as `strategy`.
+
+Acceptance: `make check` and `pnpm build`. By hand on the production build (web 3132, API 8132, database `rtx_p37_1`) in headless Chrome, signed out and signed in: each tab, filters combined and the empty result, 3 compared and a refused 4th, the table and its scrolling by keyboard at 360 px, the drawer by keyboard (focus kept inside, Escape, focus back on the card), a paired strategy with Back and Forward, Copy, shared links with ids and aliases, unknown ids and categories, leaving with the drawer open, a slow network, a blocked API with Retry, light and dark at 360 and 1280 px. The only call that answers 401 is the navigation's `/auth/me`, which does not redirect.
+
+Deviations and decisions:
+- **History:** opening or switching the drawer adds an entry; closing goes back past all of them, so Back after closing does not reopen it. A shared link has nothing to go back to: closing rewrites it to `?category=`. Changing tab replaces the entry.
+- The tab behind the drawer does not change when a paired strategy is in another category, so the card that opened it can take the focus back.
+- A `strategy` without a valid `category` is ignored: an id alone does not name a strategy. An id with other characters than letters, digits, `_` and `-` is "not in the guide" without a request (`..` in a path would reach another route).
+- The drawer also shows the entry's `guidance`; the page says that the ratings are advice, not measurements.
+- The plan assumed an app that was still a scaffold (section 2); the code on main was used. `Strategy` was already in `types.ts`.
+
+Not verified: a screen reader; Firefox and Safari (the table's keyboard scrolling relies on the browser making a scroll box focusable); a real touch device. "Copy failed" only in the unit test.
+
+Follow-ups:
+- `Tabs` with a count has the accessible name "Chunking8", without a space.
+- Unrelated to this page: with no `local` extra, the default reranker (`cross_encoder`) is listed as unavailable.
