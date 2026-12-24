@@ -62,3 +62,8 @@ export type QueryCost = Schemas["retrivex__schemas__cost__QueryOut"];
 export type CostComparison = Schemas["retrivex__schemas__cost__CompareOut"];
 export type EmbeddingComparison =
   Schemas["retrivex__schemas__embeddings__CompareOut"];
+
+export type ProjectPage = Schemas["Page_ProjectOut_"];
+export type ProjectStats = Schemas["ProjectStatsOut"];
+export type ProjectTemplate = Schemas["ProjectTemplateOut"];
+export type TemplateId = ProjectTemplate["id"];
