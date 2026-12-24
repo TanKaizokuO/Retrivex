@@ -182,7 +182,7 @@ def budget_gate(stage: Stage, tid: str, budget: str) -> str | None:
     ):
         return (
             "contextual retrieval adds a generated context per chunk "
-            f"(about 1.02 USD per million document tokens) and the budget is {budget}"
+            f"(about 2 to 9 USD per million document tokens) and the budget is {budget}"
         )
     if stage == "reranking" and tid in ("llm_listwise", "llm_pointwise") and budget == "free":
         return f"{tid} calls an LLM per query and the budget is free"
@@ -727,8 +727,8 @@ def select_retrieval(inputs: Inputs, vocab: Vocabulary) -> StageResult:
         confidence=conf.CONFIDENCE_REQUIREMENT,
         why_yes=f"corpus is {size}, so chunks gain from a context",
         why_no=f"corpus is {size}; contextual retrieval is for medium and large corpora",
-        signals={}, cost_note="about 1.02 USD per million document tokens with an LLM context; "
-        "the offline context is free",
+        signals={}, cost_note="about 2 to 9 USD per million document tokens with an LLM context, "
+        "more for longer documents; the offline context is free",
         params={"method": "contextual"},
     )  # fmt: skip
     r.consider(

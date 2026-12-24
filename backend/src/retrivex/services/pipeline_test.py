@@ -9,6 +9,7 @@ query, the chunks, the answer or the judge reasoning.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -48,10 +49,21 @@ class GenerationParams:
 
 
 @dataclass(frozen=True)
+class Grader:
+    """The model that judges when it is not the one that answers."""
+
+    model: str | None  # None: the client's default model
+
+
+@dataclass(frozen=True)
 class PipelineParams:
     query: QueryParams
     generation: GenerationParams
     judge: bool = True
+    judged_by: Grader | None = None  # None: the generation model judges its own answer
+    # How many of the retrieved results the answer may be written from (None: all of them), for a
+    # caller that retrieves deeper than the pipeline it is testing returns.
+    returned: Callable[[list[RetrievedChunk]], int] | None = None
 
 
 @dataclass
@@ -158,7 +170,10 @@ async def run_pipeline_test(
     base_total = trace.total_ms
     first_new = len(trace.stages)
     gen = params.generation
-    context = outcome.chunks[: gen.context_chunks]
+    retrieved = outcome.chunks
+    if params.returned is not None:
+        retrieved = retrieved[: params.returned(retrieved)]
+    context = retrieved[: gen.context_chunks]
     notes: list[str] = []
     if outcome.result.status == "degraded":
         notes.append("retrieval degraded: " + "; ".join(outcome.result.notes))
@@ -201,7 +216,7 @@ async def run_pipeline_test(
                 params.query.query,
                 answer.text,
                 [c.text for c in context],
-                model=gen.model,
+                model=gen.model if params.judged_by is None else params.judged_by.model,
                 max_chars=gen.context_chars,
             )
             stage.model_call(

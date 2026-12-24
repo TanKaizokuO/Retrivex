@@ -21,6 +21,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from retrivex.clip import MAX_LISTED_ERRORS, clipped
+
 MIN_EVIDENCE_CHARS = 25
 # Limits on what the API accepts. Datasets already stored are not held to them.
 MAX_EVIDENCE_QUOTES = 20  # per item
@@ -293,9 +295,10 @@ def parse_jsonl(content: str, *, default_source: Source = "curated") -> list[Gol
         try:
             item = GoldenItem.model_validate(data)
         except ValidationError as exc:
-            fields = ", ".join(
-                sorted({".".join(str(p) for p in e["loc"]) or "item" for e in exc.errors()})
-            )
+            names = sorted({".".join(str(p) for p in e["loc"]) or "item" for e in exc.errors()})
+            fields = ", ".join(clipped(name) for name in names[:MAX_LISTED_ERRORS])
+            if len(names) > MAX_LISTED_ERRORS:
+                fields += f", and {len(names) - MAX_LISTED_ERRORS} more"
             raise GoldenError(f"line {number}: invalid item ({fields})") from exc
         if item.id in seen:
             raise GoldenError(f"line {number}: duplicate id {item.id!r}")
@@ -319,8 +322,8 @@ def dump_jsonl(items: Iterable[GoldenItem]) -> str:
 
 @dataclass(frozen=True)
 class CorpusDoc:
-    """One extracted corpus document: filename, manifest group and title, text and the
-    extractor's structure metadata (headings, pages) that chunkers may use."""
+    """One extracted corpus document: filename, manifest group and title, text and the metadata
+    chunkers may use (the extractor's headings and pages, and the file type)."""
 
     name: str
     group: str
@@ -331,7 +334,7 @@ class CorpusDoc:
 
 def load_corpus(corpus_dir: Path) -> list[CorpusDoc]:
     """Extract every document of the corpus manifest once, in manifest order, with the same
-    extractor the API uses."""
+    extractor the API uses. The metadata has the file type, as a project run's chunkers get it."""
     from retrivex.ingest.extraction import extract_file
     from retrivex.ingest.validation import detect_file_type
 
@@ -346,7 +349,7 @@ def load_corpus(corpus_dir: Path) -> list[CorpusDoc]:
                 group=str(entry["group"]),
                 title=str(entry.get("title") or name),
                 text=extraction.text,
-                metadata=dict(extraction.metadata),
+                metadata={**extraction.metadata, "file_type": detect_file_type(name)},
             )
         )
     return docs

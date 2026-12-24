@@ -229,7 +229,7 @@ Chunks:
 Grade the chunks.
 ```
 
-Claim-based evaluation (F-EVL-01, F-EVL-04). The text (an answer, or a ground truth) is split into atomic claims as a JSON array; if the reply is not a JSON array of strings, the text is split into sentences instead and the result says so (`claim_source: fallback`). Each claim is then checked against the whole merged retrieved context, one passage per line as `[n] text` and never cut. The verdict is the reply trimmed and lowercased: `yes` at the start means supported.
+Claim-based evaluation (F-EVL-01, F-EVL-04). The text (an answer, or a ground truth) is split into atomic claims as a JSON array; if the reply is not a JSON array of strings, the text is split into sentences instead and the result says so (`claim_source: fallback`). Each claim is then checked against the whole merged context it is given, one passage per line as `[n] text`, never cut further (an evaluation run gives it the passages as the answer model got them, cut included). Citation markers are removed from an answer first. The verdict is read as yes, no or unknown: a closed `<think>` block, markup and an `Answer:` label are skipped, then `yes` / `supported` or `no` / `not supported` / `unsupported` must come first. Any unknown verdict makes the metric `error`, never a low score. A reply of `[]` means the text holds no claims (`skipped`).
 
 ## extract_claims.system
 

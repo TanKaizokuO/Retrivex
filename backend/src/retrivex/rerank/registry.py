@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from retrivex.clip import clipped
 from retrivex.config import Settings
 from retrivex.providers.allowlist import check_embedding_model, check_llm_model
 from retrivex.providers.embeddings.base import Embedder, get_embedder
@@ -387,7 +388,10 @@ def _validate[P: _Params](model: type[P], parameters: dict[str, Any], method: st
     try:
         return model.model_validate(parameters)
     except ValidationError as exc:
-        errors = [{"loc": [str(p) for p in e["loc"]], "type": e["type"]} for e in exc.errors()[:10]]
+        errors = [
+            {"loc": [clipped(str(p)) for p in e["loc"]], "type": e["type"]}
+            for e in exc.errors()[:10]
+        ]
         raise RerankerInvalid(
             "invalid_parameters",
             f"Invalid parameters for '{method}'",

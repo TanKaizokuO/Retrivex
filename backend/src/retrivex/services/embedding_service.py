@@ -2,8 +2,8 @@
 
 Vectors are stored per model in `chunk_embeddings` with their dimension (D16). All vector SQL is
 parameterised: the vector travels as text and is cast with the model's dimension, which is an int
-validated against the catalogue (never user text). Dimensions with a partial HNSW index (384, 768,
-1024, 1536) use it through the `WHERE dim = N` predicate; larger ones fall back to an exact scan.
+validated against the catalogue (never user text). Searching is `retrieval.pg_backend`, which says
+when the partial HNSW index of a dimension is used and when the scan is exact.
 """
 
 import logging
@@ -21,7 +21,8 @@ from retrivex.db.models.chunk import HNSW_MAX_DIMENSION
 from retrivex.jobs.worker import SessionMaker
 from retrivex.providers.embeddings.base import Embedder, TruncatingEmbedder, get_embedder
 from retrivex.providers.errors import ProviderError
-from retrivex.retrieval.pg_backend import enable_iterative_scan
+from retrivex.retrieval.base import RetrievalFilters
+from retrivex.retrieval.pg_backend import PgSearchBackend
 
 logger = logging.getLogger(__name__)
 
@@ -312,29 +313,19 @@ async def search_similar(
     vector: Sequence[float],
     limit: int,
     document_id: uuid.UUID | None = None,
-) -> list[SimilarHit]:
-    """Nearest chunks of the project for `model_id` by cosine distance; score = 1 - distance."""
-    literal = vector_literal(vector, dim)
-    cast = f"CAST(CAST(:q AS text) AS vector({int(dim)}))"
-    column = f"e.embedding::vector({int(dim)})"
-    sql = (
-        f"SELECT c.id AS id, 1 - ({column} <=> {cast}) AS score "
-        "FROM chunk_embeddings e JOIN chunks c ON c.id = e.chunk_id "
-        f"WHERE c.project_id = :p AND e.model_id = :m AND e.dim = {int(dim)} "
-        + ("AND c.document_id = :d " if document_id is not None else "")
-        + f"ORDER BY {column} <=> {cast}, c.id LIMIT :n"
-    )
-    params: dict[str, Any] = {"q": literal, "p": project_id, "m": model_id, "n": limit}
-    # The HNSW index covers every project: keep scanning until this one's rows are found.
-    await enable_iterative_scan(session)
-    if document_id is not None:
-        params["d"] = document_id
-    rows = (await session.execute(text(sql), params)).all()
-    return [SimilarHit(row.id, float(row.score)) for row in rows]
+) -> tuple[list[SimilarHit], str]:
+    """Nearest chunks of the project for `model_id` by cosine distance (score = 1 - distance), and
+    how they were found: "hnsw" or "exact". The search is `PgSearchBackend.vector_search`."""
+    vector_literal(vector, dim)  # raises `VectorError`
+    backend = PgSearchBackend(session, project_id, model_id, dim)
+    filters = None if document_id is None else RetrievalFilters(document_ids=(document_id,))
+    hits, used_index = await backend.nearest(vector, limit, filters, report_index=True)
+    similar = [SimilarHit(hit.chunk_id, hit.score) for hit in hits]
+    return similar, "hnsw" if used_index else "exact"
 
 
 def uses_ann_index(dim: int) -> bool:
-    """Whether searches at this dimension can use an HNSW index (else an exact scan)."""
+    """Whether this dimension has an HNSW index (searches of a large project can then use it)."""
     from retrivex.db.models.chunk import INDEXED_DIMENSIONS
 
     return dim in INDEXED_DIMENSIONS and dim <= HNSW_MAX_DIMENSION

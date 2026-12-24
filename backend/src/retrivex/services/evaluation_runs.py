@@ -6,6 +6,12 @@ generation and the answer judge), is scored by `evaluation.runner` (span-based r
 item metrics as the sweep) and stored as an `EvaluationResult`. `benchmark.run` runs
 `bench.sweep.run_sweep` over the project's ready documents and stores the results document.
 
+One claim model (the server's configured LLM unless the run names one) and one relevancy embedder
+(the project's embedding model) grade every side of a run, so the sides are comparable; the run's
+summary says which. Retrieval is ranked to `runner.SCORE_DEPTH` for scoring where that changes
+nothing the pipeline returns or generates from. Answer metrics and judge scores of unanswerable
+items are averaged apart from the answerable ones.
+
 A request that cannot run at all (unknown method, unavailable reranker or model) fails the whole
 evaluation with that error; a provider failure on one item (the reranker's too) is recorded on that
 item and the run continues. A step that only degraded (augmentation, rerank, answer, judge) is kept
@@ -17,12 +23,14 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 import anyio.to_thread
+from pydantic import ValidationError
 from sqlalchemy import Text, cast, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +57,7 @@ from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
 from retrivex.evaluation import runner
 from retrivex.evaluation.schemas import MetricResult
+from retrivex.generation.prompts import passage_as_sent
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobCancelledError, JobContext, register
 from retrivex.providers.allowlist import check_embedding_model, check_llm_model
@@ -62,14 +71,21 @@ from retrivex.providers.errors import (
     ProviderUnavailable,
 )
 from retrivex.providers.llm.base import get_llm
+from retrivex.rerank import registry as rerank_registry
 from retrivex.rerank.base import RerankerError, RerankerFailed
-from retrivex.retrieval.base import RetrievalError
+from retrivex.retrieval.base import RetrievalError, RetrievedChunk
 from retrivex.retrieval.pg_backend import PgSearchBackend
 from retrivex.safe_errors import describe_database_error, is_database_error
 from retrivex.schemas.evaluate import ContextChunk, EvaluateItem
 from retrivex.schemas.evaluations import BenchmarkCreate, EvaluationConfig, EvaluationCreate
 from retrivex.schemas.pipeline_test import PipelineConfig
-from retrivex.services import call_estimates, evaluation_service, pipeline_test, query_service
+from retrivex.services import (
+    call_estimates,
+    chunking_service,
+    evaluation_service,
+    pipeline_test,
+    query_service,
+)
 from retrivex.services.dataset_service import (
     evidence_documents,
     project_corpus,
@@ -146,6 +162,7 @@ async def _create_run(
     run: Evaluation,
     kind: str,
     total: int,
+    options: Mapping[str, Any] | None = None,
 ) -> Evaluation:
     """Persist `run` and its job in one transaction (the job id is stored on the row)."""
     session.add(run)
@@ -154,7 +171,7 @@ async def _create_run(
         session,
         owner_id=user.id,
         kind=kind,
-        payload={"evaluation_id": str(run.id)},
+        payload={"evaluation_id": str(run.id), **(options or {})},
         max_attempts=1,
         commit=False,
     )
@@ -190,7 +207,9 @@ async def enqueue_evaluation(
             body.comparison_config.model_dump(mode="json") if body.comparison_config else None
         ),
     )
-    return await _create_run(session, user, run, EVALUATION_KIND, len(dataset.items) * sides)
+    options = {"grader_model": body.grader_model} if body.grader_model else None
+    total = len(dataset.items) * sides
+    return await _create_run(session, user, run, EVALUATION_KIND, total, options)
 
 
 async def enqueue_benchmark(
@@ -290,7 +309,9 @@ def evaluation_calls(
     per_item = call_estimates.query_calls(settings, None, project, params)
     if config.generation is not None:
         llm = call_estimates.paid_llm(settings)
-        embed = call_estimates.paid_embedding(settings, config.retrieval.embedding_model)
+        embed = call_estimates.paid_embedding(
+            settings, chunking_service.resolve_embedding_model(project, None, settings)
+        )
         # answer and judge, two claim metrics, relevancy
         per_item += llm * (2 if config.judge else 1)
         per_item += 2 * llm * (1 + call_estimates.UNSEEN_CLAIMS) + 2 * embed
@@ -524,15 +545,25 @@ class _Tally:
         "unanswered_items",  # no generated answer (generation configured)
         "unjudged_items",  # no judge scores (judge configured)
         "metric_problem_items",  # an answer metric was skipped or failed
+        "claim_fallback_items",  # claims came from a sentence split, not from the model
+        "claims_truncated_items",  # only the first claims of a text were checked
     )
 
     def __init__(self, cfg: EvaluationConfig) -> None:
         self.generates = cfg.generation is not None
         self.judges = cfg.judge
         self.counts = dict.fromkeys(self.COUNTS, 0)
-        self.scored: dict[str, set[str]] = {}  # metric -> ids of the items that have it
+        self.scored: dict[str, set[str]] = {}  # metric -> ids of the answerable items that have it
+        self.unanswerable: dict[str, set[str]] = {}  # the same for the unanswerable ones
+        self.depth: int | None = None  # the shallowest ranking an item was scored on
 
-    def add(self, item_id: str, scores: Mapping[str, float], info: Mapping[str, Any]) -> None:
+    def add(
+        self,
+        item_id: str,
+        scores: Mapping[str, float],
+        info: Mapping[str, Any],
+        answerable: bool,
+    ) -> None:
         flags = {
             "degraded_items": info.get("retrieval_status") != "ok"
             or info.get("augmentation_status", "ok") != "ok",
@@ -540,11 +571,16 @@ class _Tally:
             "unanswered_items": self.generates and info.get("answer_status") != "ok",
             "unjudged_items": self.judges and info.get("judge_status") != "ok",
             "metric_problem_items": "answer_metric_problems" in info,
+            "claim_fallback_items": "fallback" in info.get("claim_source", {}).values(),
+            "claims_truncated_items": bool(info.get("claims_truncated")),
         }
         for name, flagged in flags.items():
             self.counts[name] += bool(flagged)
+        scored = self.scored if answerable else self.unanswerable
         for metric in scores:
-            self.scored.setdefault(metric, set()).add(item_id)
+            scored.setdefault(metric, set()).add(item_id)
+        if (depth := info.get("ranked_depth")) is not None:
+            self.depth = depth if self.depth is None else min(self.depth, depth)
 
 
 def _coverage(tallies: Mapping[str, _Tally]) -> dict[str, Any]:
@@ -558,6 +594,11 @@ def _coverage(tallies: Mapping[str, _Tally]) -> dict[str, Any]:
         side: {metric: len(ids) for metric, ids in sorted(tally.scored.items())}
         for side, tally in tallies.items()
     }
+    out["unanswerable_metric_items"] = {
+        side: {metric: len(ids) for metric, ids in sorted(tally.unanswerable.items())}
+        for side, tally in tallies.items()
+    }
+    out["ranked_depth"] = {side: tally.depth for side, tally in tallies.items()}
     primary, comparison = tallies["primary"], tallies.get("comparison")
     out["uneven_metrics"] = (
         []
@@ -621,18 +662,19 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
         await ctx.set_progress(1, "Running")
 
         # Model clients for the answer metrics are built first, so a model that is not configured
-        # fails the run before any item is spent.
-        tools: dict[str, Tools] = {}
-        for side, cfg in sides:
-            if cfg.generation is not None:
-                tools[side] = evaluation_service.build_tools(
-                    settings,
-                    _answer_names(cfg),
-                    model=cfg.generation.model,
-                    embedding_model=cfg.retrieval.embedding_model,
-                )
+        # fails the run before any item is spent. One pair grades every side.
+        tools: Tools | None = None
+        if any(cfg.generation is not None for _, cfg in sides):
+            tools = evaluation_service.build_tools(
+                settings,
+                [*ANSWER_METRICS, "context_recall"],
+                model=ctx.payload.get("grader_model"),
+                embedding_model=chunking_service.resolve_embedding_model(project, None, settings),
+            )
+        grading = None if tools is None else _grading(tools)
 
         rows: dict[str, list[dict[str, float]]] = {side: [] for side, _ in sides}
+        unanswerable_rows: dict[str, list[dict[str, float]]] = {side: [] for side, _ in sides}
         errors: dict[str, int] = {side: 0 for side, _ in sides}
         tallies = {side: _Tally(cfg) for side, cfg in sides}
         first_error: dict[str, str] = {}
@@ -657,7 +699,7 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
                     project,
                     item,
                     cfg,
-                    tools.get(side),
+                    tools if cfg.generation is not None else None,
                     relevant[side].get(item.id, 0),
                     names,
                 )
@@ -671,8 +713,8 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
                     errors[side] += 1
                     first_error.setdefault(side, result.error)
                 else:
-                    rows[side].append(row.scores)
-                    tallies[side].add(item.id, row.scores, row.metrics)
+                    (rows if item.answerable else unanswerable_rows)[side].append(row.scores)
+                    tallies[side].add(item.id, row.scores, row.metrics, item.answerable)
                     top1 = row.metrics.get("top1_score")
                     if side == "primary" and not item.answerable and top1 is not None:
                         unanswerable_top1.append(float(top1))
@@ -720,6 +762,11 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
             ),
             "label_sources": _label_sources(items),
             "generation": {side: cfg.generation is not None for side, cfg in sides},
+            "unanswerable_scores": {
+                side: runner.aggregate(unanswerable_rows[side]) for side, _ in sides
+            },
+            "priced_cost_usd": float(total_cost),
+            **({} if grading is None else {"grading": grading}),
             **_coverage(tallies),
         }
         all_failed = errors["primary"] == len(items) or (
@@ -748,6 +795,17 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
             "completed_queries": run.completed_queries,
             "error_items": dict(errors),
         }
+
+
+def _grading(tools: Tools) -> dict[str, str]:
+    """Who grades the answers of this run."""
+    assert tools.llm is not None and tools.embedder is not None
+    return {
+        "llm_provider": tools.llm.provider,
+        "llm_model": tools.model or tools.llm.default_model,
+        "embedding_provider": tools.embedder.provider,
+        "embedding_model": tools.embedder.model_id,
+    }
 
 
 def _label_sources(items: list[GoldenItem]) -> dict[str, int]:
@@ -812,6 +870,86 @@ def _cannot_run(exc: RerankerFailed) -> bool:
     return all(str(stage.get("error") or "").startswith(_UNAVAILABLE) for stage in stages)
 
 
+@dataclass(frozen=True)
+class _ScoringPlan:
+    query: query_service.QueryParams  # what to run
+    base: str  # the retrieval strategy under any augmentation
+    asked: int  # results the configured pipeline asks for
+    depth: int  # results the scored ranking is asked for
+    reranked: bool
+
+    def returned(self, ranking: list[RetrievedChunk]) -> int:
+        """How many of `ranking` the configured pipeline returns."""
+        if self.reranked:
+            return min(self.asked, len(ranking))
+        return runner.returned_count(self.base, ranking, self.asked)
+
+
+def _scoring_plan(params: query_service.QueryParams) -> _ScoringPlan:
+    """What to run so that the ranking can be scored to `runner.SCORE_DEPTH`.
+
+    The parameters ask for `runner.SCORE_DEPTH` results when that leaves the configured ones as
+    the start of the ranking; otherwise they are unchanged. The reranker's candidates are never
+    changed, so a pipeline with fewer candidates than the depth cannot reach it.
+    """
+    _, augmentation, base = query_service.plan_method(params.method, params.augmentation)
+    rerank = params.rerank
+    if rerank is None:
+        asked = depth = params.top_k
+        if depth < runner.SCORE_DEPTH and runner.ranking_extends(
+            base, augmentation, params.fetch_k
+        ):
+            depth = runner.SCORE_DEPTH
+            params = replace(params, top_k=depth)
+        return _ScoringPlan(params, base, asked, depth, reranked=False)
+    asked = keep = rerank.top_k
+    if keep < runner.SCORE_DEPTH and not _reorders_by_count(rerank.method, rerank.parameters):
+        keep = runner.SCORE_DEPTH
+        params = replace(params, rerank=replace(rerank, top_k=keep))
+    return _ScoringPlan(params, base, asked, min(keep, params.top_k), reranked=True)
+
+
+def _reorders_by_count(method: str, parameters: Mapping[str, Any]) -> bool:
+    """Whether keeping more results changes the order of the first ones: `lost_in_middle` places
+    them by how many there are. (Cascade stages keep their own counts, whatever is asked.)"""
+    try:
+        name = rerank_registry.get_info(method).name
+    except RerankerError:
+        return False  # the reranker's own error is raised when it is built
+    if name == "contextual":
+        base = parameters.get("base")
+        if isinstance(base, Mapping) and isinstance(base.get("method"), str):
+            return _reorders_by_count(base["method"], base.get("parameters") or {})
+    return name == "lost_in_middle"
+
+
+def _too_long(item: GoldenItem) -> str | None:
+    """Why the metrics cannot take this dataset item, or None. Checked before anything is paid
+    for; the text is not repeated."""
+    try:
+        EvaluateItem(
+            question=item.question,
+            ground_truth=item.answer or None,
+            context_chunks=[ContextChunk(text="-")],
+        )
+    except ValidationError as exc:
+        names = {"question": "question", "ground_truth": "expected answer"}
+        return "; ".join(
+            f"the {names.get(str(e['loc'][0]), e['loc'][0])} of this item cannot be evaluated "
+            f"({e['type']}, limit {e.get('ctx', {}).get('max_length')} characters)"
+            for e in exc.errors()
+        )
+    return None
+
+
+def _metric_cost(cost: float | None, results: Sequence[MetricResult]) -> float | None:
+    """`cost` plus the model calls the metrics made; None when any of it is unknown."""
+    for result in results:
+        spent = result.details.get("cost_usd", 0.0)
+        cost = None if cost is None or spent is None else cost + spent
+    return cost
+
+
 async def _run_item(
     session: AsyncSession,
     ctx: JobContext,
@@ -824,6 +962,10 @@ async def _run_item(
 ) -> _ItemRun:
     out = _ItemRun()
     settings = ctx.settings
+    if cfg.generation is not None and (problem := _too_long(item)) is not None:
+        out.error = problem
+        out.cost_usd = 0.0
+        return out
     try:
         if cfg.generation is not None:
             params = pipeline_test.params_from_config(
@@ -835,16 +977,22 @@ async def _run_item(
                     judge=cfg.judge,
                 ),
             )
+            plan = _scoring_plan(params.query)
+            params = replace(
+                params,
+                query=plan.query,
+                # The answer is written from what the configured pipeline returns, no deeper.
+                returned=plan.returned,
+                judged_by=None if tools is None else pipeline_test.Grader(model=tools.model),
+            )
             piped = await pipeline_test.run_pipeline_test(session, settings, project, params)
             outcome = piped.query
         else:
             piped = None
-            outcome = await query_service.run_query(
-                session,
-                settings,
-                project,
-                pipeline_test.query_params_from_config(item.question, cfg.retrieval, cfg.rerank),
+            plan = _scoring_plan(
+                pipeline_test.query_params_from_config(item.question, cfg.retrieval, cfg.rerank)
             )
+            outcome = await query_service.run_query(session, settings, project, plan.query)
     except (ProviderError, RerankerFailed) as exc:  # a call failed on this item; the run goes on
         await session.rollback()
         if isinstance(exc, RerankerFailed) and _cannot_run(exc):
@@ -856,13 +1004,19 @@ async def _run_item(
         raise  # the config cannot run: the evaluation fails with this error
 
     ranking = outcome.chunks
-    out.chunk_ids = [str(c.chunk_id) for c in ranking]
+    returned, depth = plan.returned(ranking), plan.depth
+    # A reranker that keeps fewer than asked (a cascade's last stage) ends the ranking there.
+    if outcome.rerank is not None and len(ranking) < min(depth, len(outcome.candidates)):
+        depth = len(ranking)
+    out.chunk_ids = [str(c.chunk_id) for c in ranking[:returned]]
     out.score = runner.score_retrieval(
         item,
         ranking,
         evidence_names,
         relevant_in_index,
         rerank_kind=outcome.rerank.score_kind if outcome.rerank is not None else None,
+        returned=returned,
+        depth=depth,
     )
     out.cost_usd = outcome.trace.cost_usd
     out.providers = {"embedding": outcome.embedding_provider}
@@ -885,12 +1039,17 @@ async def _run_item(
     if piped.answer.error:
         out.info["answer_error"] = piped.answer.error
     if piped.answer.status == "ok" and piped.context:
+        assert cfg.generation is not None
         names = [*ANSWER_METRICS, *(["context_recall"] if item.answer.strip() else [])]
+        # The claim metrics read the passages as the answer model got them, cut included.
+        chars = cfg.generation.context_chars
         results = await evaluation_service.evaluate_item(
             EvaluateItem(
                 question=item.question,
                 answer=piped.answer.text,
-                context_chunks=[ContextChunk(text=c.text) for c in piped.context],
+                context_chunks=[
+                    ContextChunk(text=passage_as_sent(c.text, chars) or " ") for c in piped.context
+                ],
                 ground_truth=item.answer or None,
             ),
             names,
@@ -898,8 +1057,19 @@ async def _run_item(
             len(piped.context),
         )
         out.answer_scores, problems = _answer_scores(results)
+        out.cost_usd = _metric_cost(out.cost_usd, results)
         if problems:
             out.info["answer_metric_problems"] = problems
+        sources = {
+            r.name: r.details["claim_source"] for r in results if "claim_source" in r.details
+        }
+        if sources:
+            out.info["claim_source"] = sources
+        if truncated := [r.name for r in results if r.details.get("claims_truncated")]:
+            out.info["claims_truncated"] = truncated
+        assert tools.llm is not None and tools.embedder is not None
+        out.providers["grader"] = tools.llm.provider
+        out.providers["relevancy_embedding"] = tools.embedder.provider
     judged = piped.judge
     out.info["judge_status"] = judged.status
     if judged.status == "ok" and judged.scores is not None:

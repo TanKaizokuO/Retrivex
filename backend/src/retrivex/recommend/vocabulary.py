@@ -294,8 +294,9 @@ def _retrieval() -> list[Technique]:
             id="contextual_retrieval",
             stage="retrieval",
             label="Contextual retrieval",
-            description="Embeds each chunk with a generated context (about 1.02 USD per million "
-            "document tokens with an LLM; the offline context is free).",
+            description="Embeds each chunk with a generated context (about 2 to 9 USD per "
+            "million document tokens with an LLM, more for longer documents; the offline context "
+            "is free).",
             status="available" if contextual.implemented else "planned",
             origin="recommender",
             executes_as="chunking:contextual",
