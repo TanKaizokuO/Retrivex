@@ -162,7 +162,7 @@ async def sentence_window(backend: SearchBackend, request: RetrievalRequest) -> 
                 },
             )
         )
-    scored.sort(key=lambda c: (-c.score, c.chunk_id.int))
+    scored.sort(key=lambda c: (-c.score, c.tie_key))
     kept: list[RetrievedChunk] = []
     for candidate in scored:  # best first: a window overlapping a better one is dropped
         if len(kept) >= request.top_k:

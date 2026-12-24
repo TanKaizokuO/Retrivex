@@ -45,7 +45,7 @@ def rrf_fuse(
             ranks.setdefault(hit.chunk_id, {})[f"rank:{name}"] = float(position)
             if hit.chunk_id not in best or position < best[hit.chunk_id][0]:
                 best[hit.chunk_id] = (position, hit)
-    order = sorted(totals, key=lambda cid: (-totals[cid], cid.int))[:top_k]
+    order = sorted(totals, key=lambda cid: (-totals[cid], best[cid][1].tie_key))[:top_k]
     return [
         best[cid][1].with_(
             score=totals[cid],

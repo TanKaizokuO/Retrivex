@@ -154,6 +154,13 @@ class RetrievedChunk:
     # What the retriever indexed when that differs from `text` (the context prefix of a
     # contextual chunk). Rerankers score it; answers and displays use `text`.
     index_text: str | None = field(default=None, repr=False, compare=False)
+    # (document id, chunk index), set by a backend whose chunk ids are random, to order ties.
+    position: tuple[uuid.UUID, int] | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def tie_key(self) -> tuple[tuple[uuid.UUID, int] | tuple[()], int]:
+        """What orders equal scores: the position when the backend gave one, else the id."""
+        return (self.position or (), self.chunk_id.int)
 
     @property
     def ranking_text(self) -> str:

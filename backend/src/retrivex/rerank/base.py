@@ -5,6 +5,7 @@ Scores go to `scores["rerank"]` (and `score`); the earlier `score` is kept as `s
 method cannot run here: missing extra, key or not built yet) and `RerankerFailed` (it ran and could
 not rank). A reranker never invents positional scores to look successful: documents it could not
 score are listed in `unscored_ids`, carry no `scores["rerank"]` and `status` is `partial`.
+`degraded` means the method had nothing to rank by (no query term) and kept the input order.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from typing import Literal, Protocol
 
 from retrivex.retrieval.base import RetrievedChunk
 
-RerankStatus = Literal["ok", "partial"]
+RerankStatus = Literal["ok", "partial", "degraded"]
 # What `scores["rerank"]` means: a model score, a lexical (BM25) score, a 0-10 LLM grade, a
 # rank-fusion score, cosine relevance, a position derived from an ordering, or no score at all.
 ScoreKind = Literal[
@@ -94,7 +95,7 @@ class StageReport:
 
     method: str
     keep: int
-    status: Literal["ok", "partial", "skipped"]
+    status: Literal["ok", "partial", "degraded", "skipped"]
     implementation: str
     input_count: int
     output_count: int
@@ -107,7 +108,7 @@ class RerankResult:
     implementation: str
     score_kind: ScoreKind
     status: RerankStatus = "ok"
-    error: str | None = None  # why `status` is partial
+    error: str | None = None  # why `status` is not ok
     provider: str = "retrivex"  # who computed the scores: retrivex, local, or the LLM / embedder
     model: str | None = None
     notes: tuple[str, ...] = ()

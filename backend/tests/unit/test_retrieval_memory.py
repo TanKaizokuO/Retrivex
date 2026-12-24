@@ -327,3 +327,55 @@ async def test_neighbors_stay_in_the_document() -> None:
     )
     near = await backend.neighbors(uuid.UUID(int=2), 5, 5)
     assert [c.chunk_id.int for c in near] == [1, 3]
+
+
+# --- review B1 / A5 leftovers -------------------------------------------------------------------
+
+
+async def test_mmr_at_top_k_20_chooses_from_more_than_semantic_returns() -> None:
+    """With `fetch_k` = `top_k`, MMR returned the semantic set (review B1-1)."""
+    vocabulary = ["kettle", "steam", "pot", "lid", "stove", "salt", "pasta", "rice", "egg", "tea"]
+    texts = [f"boil water {vocabulary[i % 10]} {vocabulary[i // 10]} note{i}" for i in range(100)]
+    chunks = [_mem(t, i, contract.hash_embed(t, contract.DIM)) for i, t in enumerate(texts)]
+    backend = MemorySearchBackend(chunks, contract.PROJECT_A)
+    req = contract.request("boil water", top_k=20)
+    near = await semantic(backend, req)
+    diverse = await get_strategy("mmr")(backend, req)
+    assert len(near.chunks) == len(diverse.chunks) == 20
+    assert {c.chunk_id for c in diverse.chunks} != {c.chunk_id for c in near.chunks}
+
+
+@pytest.mark.parametrize(
+    ("query", "text"),
+    [
+        ("机器学习", "机器学习是人工智能的一个分支。"),
+        ("人工智能", "机器学习是人工智能的一个分支。"),
+        ("кошка", "Маленькая кошка спит на окне."),
+        ("Café", "The café opens at nine."),
+        ("プログラム", "このプログラムは便利です。"),
+    ],
+)
+async def test_keyword_search_reads_words_of_any_script(query: str, text: str) -> None:
+    chunks = [_mem(text, 0), _mem("Nothing to see here.", 1)]
+    hits = await MemorySearchBackend(chunks, contract.PROJECT_A).keyword_search(query, 5)
+    assert [h.text for h in hits] == [text]
+
+
+def test_tokens_keep_accents_marks_and_split_cjk_into_bigrams() -> None:
+    assert tokenize("café") == ["café"]
+    assert tokenize("cafe\u0301") == ["café"]  # decomposed input
+    assert tokenize("हिन्दी भाषा") == ["हिन्दी", "भाषा"]
+    assert tokenize("机器学习") == ["机器", "器学", "学习"]
+    assert tokenize("GPT模型 v2") == ["gpt", "模型", "v2"]
+    assert tokenize("snake_case can't e.g.") == ["snake", "case", "can", "t", "e", "g"]
+
+
+@pytest.mark.parametrize("method", ["keyword", "hybrid"])
+@pytest.mark.parametrize("query", ["???", "the of and to", "🙂"])
+async def test_a_query_without_a_searchable_term_is_degraded(method: str, query: str) -> None:
+    chunks = [_mem("apple pie", 0, contract.hash_embed("apple pie", contract.DIM))]
+    backend = MemorySearchBackend(chunks, contract.PROJECT_A)
+    result = await get_strategy(method)(backend, contract.request(query))
+    assert result.status == "degraded"
+    assert any("no searchable terms" in n for n in result.notes)
+    assert "keyword" not in result.legs

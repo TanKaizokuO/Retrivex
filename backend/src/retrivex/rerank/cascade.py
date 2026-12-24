@@ -73,7 +73,9 @@ class CascadeReranker:
                 except RerankerError:
                     raise
                 else:
-                    last = result
+                    # A stage with nothing to rank by leaves an earlier stage's scores in charge.
+                    if last is None or result.status != "degraded":
+                        last = result
                     usage.merge(result.usage)
                     current = result.items
                     reports.append(
@@ -107,7 +109,7 @@ class CascadeReranker:
                 stages=[dataclasses.asdict(r) for r in reports],
             )
         skipped = [r for r in reports if r.status == "skipped"]
-        degraded = skipped or [r for r in reports if r.status == "partial"]
+        degraded = skipped or [r for r in reports if r.status != "ok"]
         final = current[:top_k]
         ranked = [c.with_(rank=i) for i, c in enumerate(final, start=1)]
         return RerankResult(

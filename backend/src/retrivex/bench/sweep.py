@@ -629,7 +629,7 @@ async def _run_cell(
                 reranked = await reranker.rerank(item.question, ranking, spec.depth)
                 ranking = list(reranked.items)
                 rerank_kind = reranked.score_kind
-                degraded += reranked.status == "partial"
+                degraded += reranked.status != "ok"
             ranking = ranking[: spec.depth]
         except (RetrievalError, RerankerError, ProviderError, EmbedFailure) as exc:
             failed += 1

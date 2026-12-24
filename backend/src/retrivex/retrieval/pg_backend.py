@@ -6,8 +6,11 @@
   without an index (above 2000) fall back to an exact scan with the same SQL.
 * Keyword search matches a chunk that has **any** of the query's terms (as BM25 does), ranked by
   `ts_rank_cd` on the generated `chunks.tsv`. The terms are the lexemes `to_tsvector('english', :q)`
-  extracts, so the query is read as plain text: quotes, `-`, `or`, `&` and stray punctuation are
-  never operators, and a query with no lexeme (empty, stop words only) matches nothing.
+  extracts, and the parts of punctuated tokens (`client.connect` also searches `client` and
+  `connect`, as `tsv` indexes both). The query is read as plain text: quotes, `-`, `or`, `&` and
+  stray punctuation are never operators, and a query with no lexeme (empty, stop words only)
+  matches nothing.
+* Equal scores are ordered by (`document_id`, `chunk_index`), not by the random chunk id.
 * Metadata filters are WHERE conditions, so they apply before ranking. With HNSW, pgvector's
   iterative scan (0.8+) keeps scanning until `k` rows pass the filters.
 All values are bound parameters; only integers (dimension) are formatted into the SQL.
@@ -41,11 +44,13 @@ _ANY_TERM_TSQUERY = (
     "SELECT CAST(string_agg("
     "'''' || replace(replace(lexeme, '\\', '\\\\'), '''', '''''') || '''', "
     "' | ') AS tsquery) AS tsq "
-    "FROM unnest(tsvector_to_array(to_tsvector('english', :q))) AS lexeme"
+    "FROM unnest(tsvector_to_array(to_tsvector('english', CAST(:q AS text)) || "
+    "to_tsvector('english', retrivex_compound_parts(CAST(:q AS text))))) AS lexeme"
 )
 _CHUNK_COLUMNS = (
     "c.id AS id, c.document_id AS document_id, c.text AS text, c.start_char AS start_char, "
-    "c.end_char AS end_char, c.metadata AS meta, c.embed_text AS index_text"
+    "c.end_char AS end_char, c.metadata AS meta, c.embed_text AS index_text, "
+    "c.chunk_index AS chunk_index"
 )
 
 
@@ -102,6 +107,7 @@ def _record(row: Any, score: float, scores: dict[str, float]) -> RetrievedChunk:
         score=score,
         scores=scores,
         index_text=row.index_text,
+        position=(row.document_id, row.chunk_index),
     )
 
 
@@ -160,7 +166,7 @@ class PgSearchBackend:
             f"SELECT {_CHUNK_COLUMNS}, 1 - ({column} <=> {cast}) AS score{extra} "
             f"FROM chunk_embeddings e JOIN chunks c ON c.id = e.chunk_id {joins} "
             f"WHERE c.project_id = :p AND e.model_id = :m AND e.dim = {n}{where} "
-            f"ORDER BY {column} <=> {cast}, c.id LIMIT :k"
+            f"ORDER BY {column} <=> {cast}, c.document_id, c.chunk_index, c.id LIMIT :k"
         )
         statement = text(sql).bindparams(*arrays)
         await self._enable_iterative_scan()
@@ -188,7 +194,7 @@ class PgSearchBackend:
             f"SELECT {_CHUNK_COLUMNS}, ts_rank_cd(c.tsv, q.tsq) AS score "
             f"FROM chunks c CROSS JOIN q {joins} "
             f"WHERE c.project_id = :p AND c.tsv @@ q.tsq{where} "
-            "ORDER BY score DESC, c.id LIMIT :k"
+            "ORDER BY score DESC, c.document_id, c.chunk_index, c.id LIMIT :k"
         )
         rows = (await self.session.execute(text(sql).bindparams(*arrays), params)).all()
         return [_record(row, float(row.score), {"keyword": float(row.score)}) for row in rows]

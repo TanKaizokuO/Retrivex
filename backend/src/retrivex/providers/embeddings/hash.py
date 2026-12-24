@@ -4,6 +4,10 @@ Lowercase word tokens, light suffix stripping, unigrams + bigrams, signed featur
 blake2b, sublinear term frequency, L2 normalisation. The same text gives the same vector on every
 run and machine. It is lexical, not semantic: related texts share words. Every result that uses it
 is labelled with provider `retrivex`.
+
+Its words are ASCII `[a-z0-9]+` only, unlike BM25's (`retrieval.tokens`): accented letters split a
+word and text in other scripts gives no token at all, so it cannot tell such texts apart. Changing
+that would change stored vectors under the same model id, so it is left as it is.
 """
 
 import hashlib

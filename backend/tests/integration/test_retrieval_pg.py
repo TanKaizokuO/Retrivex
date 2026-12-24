@@ -5,9 +5,14 @@ covers: F-RET-01, F-RET-02, F-RET-03, F-RET-04, F-RET-05, F-RET-09, F-RET-17
 
 from __future__ import annotations
 
+import asyncio
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -199,3 +204,99 @@ async def test_keyword_search_returns_the_indexed_text_of_a_contextual_chunk(
     )
     (hit,) = await env.a.keyword_search("zeppelin", 5)
     assert hit.text == chunk.text and hit.ranking_text == indexed
+
+
+# --- review B1 leftovers ------------------------------------------------------------------------
+
+
+async def _set_text(session: AsyncSession, chunk_id: uuid.UUID, value: str) -> None:
+    await session.execute(
+        text("UPDATE chunks SET text = :t WHERE id = :id"), {"t": value, "id": chunk_id}
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "query"),
+    [
+        ("Call client.connect(x) before sending.", "connect"),
+        ("Call client.connect(x) before sending.", "client.connect"),
+        ("Edit config.py to change it.", "config"),
+        ("Call connect before sending.", "client.connect"),
+        ("See docs/setup.md for more.", "setup"),
+        ("Mail admin@example.com today.", "admin"),
+    ],
+)
+async def test_keyword_search_splits_compound_tokens(
+    env: contract.ContractEnv, session: AsyncSession, body: str, query: str
+) -> None:
+    """Postgres keeps `client.connect` as one host token (review B1-5)."""
+    chunk = env.corpus.of(contract.PROJECT_A)[0]
+    await _set_text(session, chunk.chunk_id, body)
+    assert chunk.chunk_id in {h.chunk_id for h in await env.a.keyword_search(query, 5)}
+
+
+async def test_compound_splitting_is_fast_on_a_long_word(
+    env: contract.ContractEnv, session: AsyncSession
+) -> None:
+    chunk = env.corpus.of(contract.PROJECT_A)[0]
+    await session.execute(text("SET LOCAL statement_timeout = '5s'"))
+    await _set_text(session, chunk.chunk_id, "a" * 8000 + " " + "b." * 4000)
+
+
+@pytest.mark.parametrize("first_ids", [(1, 2, 3), (3, 2, 1)])
+async def test_equal_scores_are_ordered_by_position_not_chunk_id(
+    env: contract.ContractEnv, session: AsyncSession, first_ids: tuple[int, int, int]
+) -> None:
+    """Re-chunking gives new random ids; the order of tied chunks must not change (review B1-6)."""
+    source = env.corpus.of(contract.PROJECT_A)[0]
+    for index, number in enumerate(first_ids):
+        session.add(
+            Chunk(
+                id=uuid.UUID(int=number),
+                document_id=source.document_id,
+                project_id=contract.PROJECT_A,
+                chunk_index=500 + index,
+                text="quixotic zeppelin",
+                start_char=0,
+                end_char=17,
+                chunking_method="fixed",
+                chunk_size=512,
+                chunk_overlap=50,
+                config_hash="h",
+                chunk_metadata={},
+            )
+        )
+    await session.flush()
+    in_order = [uuid.UUID(int=n) for n in first_ids]
+    hits = await env.a.keyword_search("zeppelin", 2)
+    assert [h.chunk_id for h in hits] == in_order[:2]
+    result = await keyword(env.a, contract.request("zeppelin", top_k=3))
+    assert [c.chunk_id for c in result.chunks] == in_order
+
+
+def test_migration_0009_downgrades_and_upgrades(database_url: str) -> None:
+    backend_dir = Path(__file__).resolve().parents[2]
+    config = Config(str(backend_dir / "alembic.ini"))
+    config.set_main_option("script_location", str(backend_dir / "src/retrivex/db/migrations"))
+    config.attributes["sqlalchemy_url"] = database_url
+
+    async def expression() -> str:
+        engine = create_async_engine(database_url)
+        try:
+            async with engine.connect() as conn:
+                row = await conn.execute(
+                    text(
+                        "SELECT generation_expression FROM information_schema.columns "
+                        "WHERE table_name = 'chunks' AND column_name = 'tsv'"
+                    )
+                )
+                return str(row.scalar_one())
+        finally:
+            await engine.dispose()
+
+    try:
+        command.downgrade(config, "0008")
+        assert "retrivex_compound_parts" not in asyncio.run(expression())
+    finally:
+        command.upgrade(config, "head")  # put the schema back for the tests that follow
+    assert "retrivex_compound_parts" in asyncio.run(expression())

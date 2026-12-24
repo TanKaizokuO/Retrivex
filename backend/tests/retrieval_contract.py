@@ -401,8 +401,9 @@ async def case_hybrid_is_the_weighted_sum_of_normalised_legs(env: ContractEnv) -
 
 
 async def case_mmr_selection(env: ContractEnv) -> None:
-    """lambda 1 keeps similarity order, lambda 0 picks the least similar second, fewer candidates
-    than top_k returns them all, a zero or empty vector does not fail (F-RET-04)."""
+    """lambda 1 keeps similarity order, lambda 0 picks the least similar second, the pool is at
+    least twice top_k, fewer chunks than top_k returns them all, a zero or empty vector does not
+    fail (F-RET-04)."""
     req_args = {"top_k": 5, "fetch_k": 12}
     relevant = await get_strategy("mmr")(env.a, request(mmr_lambda=1.0, **req_args))  # type: ignore[arg-type]
     base = request()
@@ -427,8 +428,11 @@ async def case_mmr_selection(env: ContractEnv) -> None:
     )
     assert diverse.chunks[1].chunk_id == least_similar.chunk_id
 
-    few = await get_strategy("mmr")(env.a, request(top_k=10, fetch_k=3))
-    assert len(few.chunks) == 3
+    widened = await get_strategy("mmr")(env.a, request(top_k=10, fetch_k=3))
+    assert len(widened.chunks) == 10  # a small fetch_k does not cut the result short
+    embedded = [c for c in env.corpus.chunks if c.project_id == PROJECT_A and c.vector is not None]
+    few = await get_strategy("mmr")(env.a, request(top_k=100, fetch_k=3))
+    assert len(few.chunks) == len(embedded) < 100
     zero = await get_strategy("mmr")(
         env.a, RetrievalRequest(query="x", query_vector=[0.0] * DIM, top_k=5)
     )

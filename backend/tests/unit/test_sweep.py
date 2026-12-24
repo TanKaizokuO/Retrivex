@@ -375,3 +375,13 @@ def test_chunker_label_variants() -> None:
         chunker_label(ChunkConfig(method="contextual", base_method="recursive"))
         == "contextual(recursive)-512/50"
     )
+
+
+def test_a_reranked_sweep_needs_candidates_for_the_whole_depth() -> None:
+    """Fewer candidates than `depth` turns a reranked hit@10 into hit@5 (review A5-7)."""
+    with pytest.raises(ValueError, match="candidates"):
+        tiny_spec(rerankers=["none", "bm25"], candidates=5)
+    with pytest.raises(ValueError, match="candidates"):
+        tiny_spec(rerankers=["bm25"], k_values=[25])
+    assert tiny_spec(rerankers=["bm25"], candidates=10).candidates == 10
+    assert tiny_spec(rerankers=["none"], candidates=5).candidates == 5

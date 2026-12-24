@@ -677,3 +677,59 @@ async def test_results_keep_the_input_score_and_rewrite_rank() -> None:
     best = result.items[0]
     assert best.scores["input"] == pytest.approx(1.0 - BEST / 100)
     assert best.rank == 1 and best.score == best.scores["rerank"]
+
+
+# --- review B1 / A5 leftovers -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("query", "texts"),
+    [
+        ("机器学习", ["天气很好。", "机器学习是人工智能的一个分支。"]),
+        ("кошка", ["Собака лает.", "Маленькая кошка спит."]),
+        ("café", ["The cafeteria closed.", "The café opens at nine."]),
+    ],
+)
+async def test_bm25_ranks_text_of_any_script(query: str, texts: list[str]) -> None:
+    result = await BM25Reranker().rerank(query, chunks(texts), 2)
+    assert result.status == "ok"
+    assert order_of(result) == [1, 0]
+    assert result.items[0].score > 0.0
+
+
+async def test_bm25_without_a_query_term_says_degraded_and_scores_nothing() -> None:
+    result = await BM25Reranker().rerank("?! 🙂", chunks(["a cat", "a dog"]), 2)
+    assert result.status == "degraded" and result.error
+    assert order_of(result) == [0, 1]
+    assert result.unscored_ids == {c.chunk_id for c in result.items}
+    assert all("rerank" not in c.scores for c in result.items)
+
+
+async def test_cascade_reports_a_degraded_stage() -> None:
+    cascade = CascadeReranker([CascadeStage("bm25", 2, BM25Reranker())])
+    result = await cascade.rerank("???", chunks(["a", "b", "c"]), 2)
+    assert result.status == "partial"
+    assert [s.status for s in result.stages] == ["degraded"]
+    assert order_of(result) == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ("reply", "size", "order"),
+    [
+        (
+            "The ranking is 3 > 1 > 2. Passages 4, 5, 6, 7 are irrelevant.",
+            7,
+            [3, 1, 2, 4, 5, 6, 7],
+        ),
+        ("3 > 1 = 2 > 4", 4, [3, 1, 2, 4]),
+        (
+            "Ranking: 5 > 2 > 8. Not relevant: 1, 3, 4, 6, 7, 9, 10",
+            10,
+            [5, 2, 8, 1, 3, 4, 6, 7, 9, 10],
+        ),
+    ],
+)
+def test_parse_permutation_prefers_a_ranking_chain_over_a_list(
+    reply: str, size: int, order: list[int]
+) -> None:
+    assert parse_permutation(reply, size) == [n - 1 for n in order]

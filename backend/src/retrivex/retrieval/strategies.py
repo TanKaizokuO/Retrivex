@@ -31,6 +31,7 @@ from retrivex.retrieval.base import (
     is_zero_vector,
     window_index_text,
 )
+from retrivex.retrieval.tokens import has_search_terms
 
 Strategy = Callable[[SearchBackend, RetrievalRequest], Awaitable[RetrievalResult]]
 
@@ -88,7 +89,7 @@ async def _fused(
         elif note is not None:
             notes.append(note)
     if alpha < 1.0:
-        if request.query.strip():
+        if has_search_terms(request.query):
             keyword_hits = await backend.keyword_search(request.query, pool, filters)
             legs.append("keyword")
         else:
@@ -107,7 +108,7 @@ async def _fused(
             "keyword_norm", 0.0
         )
         combined.append(chunk.with_(score=score))
-    combined.sort(key=lambda c: (-c.score, c.chunk_id.int))
+    combined.sort(key=lambda c: (-c.score, c.tie_key))
     wanted = {"vector"} if alpha >= 1.0 else {"keyword"} if alpha <= 0.0 else {"vector", "keyword"}
     status: Literal["ok", "degraded"] = "ok" if wanted <= set(legs) else "degraded"
     return RetrievalResult(
@@ -199,12 +200,13 @@ def mmr_order(
 
 
 async def mmr(backend: SearchBackend, request: RetrievalRequest) -> RetrievalResult:
-    """Maximal marginal relevance over the `fetch_k` most similar chunks (F-RET-04)."""
+    """Maximal marginal relevance over the `max(fetch_k, 2 * top_k)` most similar chunks
+    (F-RET-04). With no more candidates than results it could only return the semantic set."""
     usable, note = _vector_usable(request)
     if not usable:
         return RetrievalResult([], "mmr", "degraded", (note or NO_VECTOR_NOTE,))
     assert request.query_vector is not None
-    pool = request.fetch_k  # fewer candidates than top_k: all of them are returned
+    pool = max(request.fetch_k, 2 * request.top_k)
     candidates = [
         c
         for c in await backend.vector_search(

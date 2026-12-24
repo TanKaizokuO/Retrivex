@@ -282,7 +282,7 @@ async def run_query(
                     results=len(reranked.items),
                     calls=usage.calls,
                 )
-                if reranked.status == "partial":
+                if reranked.status != "ok":
                     stage.status = "degraded"
                     stage.detail["error"] = reranked.error
 

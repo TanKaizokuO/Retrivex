@@ -162,8 +162,8 @@ async def run_pipeline_test(
     notes: list[str] = []
     if outcome.result.status == "degraded":
         notes.append("retrieval degraded: " + "; ".join(outcome.result.notes))
-    if outcome.rerank is not None and outcome.rerank.status == "partial":
-        notes.append(f"rerank partial: {outcome.rerank.error}")
+    if outcome.rerank is not None and outcome.rerank.status != "ok":
+        notes.append(f"rerank {outcome.rerank.status}: {outcome.rerank.error}")
 
     with trace.stage("generate", context_chunks=len(context)) as stage:
         answer = await generate_answer(

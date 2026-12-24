@@ -186,6 +186,15 @@ class SweepSpec(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _reranker_candidates(self) -> Self:
+        if any(r.enabled for r in self.rerankers) and self.candidates < self.depth:
+            raise ValueError(
+                f"candidates must be at least {self.depth}, the depth of this sweep: a reranker "
+                "cannot return more chunks than it is given"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _retriever_breadth(self) -> Self:
         for retriever in self.retrievers:
             value = retriever.params.get("fetch_k", self.breadth)

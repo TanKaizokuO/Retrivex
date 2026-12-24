@@ -1426,9 +1426,9 @@ def _mmr_section(document: Mapping[str, Any]) -> list[str]:
     if pool := document["environment"].get("candidate_pool"):
         lines += [
             "",
-            f"MMR here chooses from {pool} candidates. The product's MMR chooses from "
-            f"{DEFAULT_FETCH_K} by default (`fetch_k`), so these cells choose from more than the "
-            "product does.",
+            f"MMR here chooses from {pool} candidates. The product's MMR chooses from the larger "
+            f"of `fetch_k` ({DEFAULT_FETCH_K} by default) and twice the number of chunks asked "
+            "for, so at its defaults without a reranker it chooses from fewer than these cells do.",
         ]
     return lines
 

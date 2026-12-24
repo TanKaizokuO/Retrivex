@@ -1,15 +1,14 @@
 """In-memory `SearchBackend`: numpy cosine similarity plus an own BM25 (k1 1.2, b 0.75).
 
-Used by the benchmark harness and the exported app. Keyword scoring is BM25 over lower-cased
-alphanumeric tokens with light suffix stripping. Like the Postgres backend it ranks chunks that
-match any query term; Postgres ranks them by `ts_rank_cd`, which has no IDF, so the two agree on
-behaviour, not on scores (decision D18; `retrivex bench parity` measures the difference).
+Used by the benchmark harness and the exported app. Keyword scoring is BM25 over the words of
+`retrieval.tokens` with light English suffix stripping. Like the Postgres backend it ranks chunks
+that match any query term; Postgres ranks them by `ts_rank_cd`, which has no IDF, so the two agree
+on behaviour, not on scores (decision D18; `retrivex bench parity` measures the difference).
 """
 
 from __future__ import annotations
 
 import math
-import re
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -25,19 +24,12 @@ from retrivex.retrieval.base import (
     check_finite,
     is_zero_vector,
 )
+from retrivex.retrieval.tokens import STOPWORDS, words
 
 BM25_K1 = 1.2
 BM25_B = 0.75
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
 _SUFFIXES = ("ing", "ed", "es", "s")
-_STOPWORDS = frozenset(
-    {
-        *("a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "if", "in", "into"),
-        *("is", "it", "no", "not", "of", "on", "or", "such", "that", "the", "their", "then"),
-        *("there", "these", "they", "this", "to", "was", "will", "with"),
-    }
-)
 
 
 def stem(token: str) -> str:
@@ -50,8 +42,8 @@ def stem(token: str) -> str:
 
 
 def tokenize(text: str) -> list[str]:
-    """Lower-cased alphanumeric tokens, stop words dropped, light suffix stripping."""
-    return [stem(t) for t in _TOKEN_RE.findall(text.lower()) if t not in _STOPWORDS]
+    """The words of `text`, stop words dropped, light suffix stripping."""
+    return [stem(t) for t in words(text) if t not in STOPWORDS]
 
 
 @dataclass

@@ -121,7 +121,7 @@ class RerankInfoOut(BaseModel):
 
     method: str
     implementation: str  # what actually ran (flashrank -> bm25)
-    status: Literal["ok", "partial"]
+    status: Literal["ok", "partial", "degraded"]
     error: str | None
     score_kind: str
     provider: str  # who computed the scores; `retrivex` for the lexical and rank methods

@@ -38,6 +38,8 @@ MAX_SCORE = 10.0
 _NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
 _RANGE_RE = re.compile(r"\d\s*(?:-|to)\s*\d")
 _INT_RE = re.compile(r"\d+")
+# A stated ranking: numbers joined by `>` (`=` for a tie), each optionally bracketed.
+_CHAIN_RE = re.compile(r"\[?\s*\d+\s*\]?(?:\s*[>=]\s*\[?\s*\d+\s*\]?)+")
 # Numbers joined by `,` or `>`, each optionally bracketed: `[3, 1, 2]`, `3 > 1`, `[3] > [1]`.
 _ORDER_RE = re.compile(r"\[?\s*\d+\s*\]?(?:\s*[,>]\s*\[?\s*\d+\s*\]?)+")
 _BRACKETED_RE = re.compile(r"\[\s*(\d+)\s*\]")
@@ -152,8 +154,10 @@ def window_starts(count: int, size: int, step: int) -> list[int]:
 
 def _numbers_in_prose(reply: str) -> list[int]:
     """The ordering a prose reply states, so a count in it ("the 10 passages") is not read as a
-    passage number: the longest list of joined numbers, else the bracketed ones, else all."""
-    lists = [_INT_RE.findall(m) for m in _ORDER_RE.findall(reply)]
+    passage number: the longest `>` chain, else the longest list of joined numbers, else the
+    bracketed ones, else all. A chain wins because a comma list is often the rejected passages."""
+    chains = [m for m in _CHAIN_RE.findall(reply) if ">" in m]
+    lists = [_INT_RE.findall(m) for m in chains or _ORDER_RE.findall(reply)]
     if lists:
         found = max(reversed(lists), key=len)  # of equally long lists, the last one
     else:

@@ -47,7 +47,7 @@ class RerankedDocument(BaseModel):
 class RerankStageOut(BaseModel):
     method: str
     keep: int
-    status: Literal["ok", "partial", "skipped"]
+    status: Literal["ok", "partial", "degraded", "skipped"]
     implementation: str
     input_count: int
     output_count: int
@@ -64,7 +64,7 @@ class RerankUsageOut(BaseModel):
 class RerankOut(BaseModel):
     method: str
     implementation: str  # what actually ran (flashrank -> bm25)
-    status: Literal["ok", "partial"]
+    status: Literal["ok", "partial", "degraded"]
     error: str | None
     score_kind: str
     provider: str
