@@ -1,0 +1,63 @@
+{
+  "builtin_key": "document-summarization",
+  "version": 1,
+  "name": "Document Summarization",
+  "category": "analysis",
+  "description": "Long passages chosen for variety, combined into one longer answer about the question asked.",
+  "use_cases": [
+    "Overviews of long reports",
+    "Summaries of a topic across documents"
+  ],
+  "document_types": [
+    "pdf",
+    "docx",
+    "txt",
+    "markdown"
+  ],
+  "tags": [
+    "summarization",
+    "long-context"
+  ],
+  "configuration": {
+    "chunker": {
+      "primary": "recursive",
+      "chunk_size": 3000,
+      "overlap": 200
+    },
+    "embedder": {
+      "model": null
+    },
+    "retriever": {
+      "primary": "mmr",
+      "mmr_lambda": 0.5,
+      "fetch_k": 30,
+      "top_k": 10
+    },
+    "reranker": null,
+    "generator": {
+      "model": null,
+      "temperature": 0.3,
+      "max_tokens": 4000,
+      "context_chunks": 10,
+      "context_chars": 3000
+    }
+  },
+  "recommended": {
+    "embedding_model": "text-embedding-3-small",
+    "reranker": null,
+    "llm_model": "gpt-4o-mini"
+  },
+  "limitations": [
+    "No map-reduce: one prompt over the 10 retrieved passages. It is not a summary of a whole document.",
+    "MMR replaces the spec's similarity search, to vary the passages. That gain was not measured, and MMR scored below semantic and hybrid search in the sample-corpus benchmark.",
+    "The spec's gpt-3.5-turbo-16k is not used: the generator uses the server's language model."
+  ],
+  "expected_metrics": {
+    "accuracy_min": 0.85,
+    "accuracy_max": 0.92,
+    "latency_ms": 8000,
+    "cost_per_1000_queries_usd": 0.4,
+    "measured": false,
+    "source": "Product spec estimate for hosted models; not measured"
+  }
+}

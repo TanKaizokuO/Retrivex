@@ -1290,3 +1290,46 @@ delete-versus-resume lock order under load.
 Follow-ups:
 - A single step on the chunker that re-chunks leaves those chunks without vectors until an embedder node runs.
 - There is no "cancel" or "resume" for `pipeline.execute` beyond `POST /jobs/{id}/cancel`.
+
+## P26 — presets — DONE
+
+Features: F-PRE-01, F-PRE-02, F-PRE-03, F-PRE-04, F-PRE-05. Migration 0010 (revises 0009), no new dependency;
+API contract regenerated. New setting `RETRIVEX_SEED_PRESETS` (default true); new command `retrivex seed-presets`.
+Routes (signed in): `GET /presets` (`category`, `page`, `per_page`), `GET /presets/{id}`,
+`POST /presets/{id}/apply` (201); admin only: `POST /presets/initialize`, `PATCH /presets/{id}`.
+`{id}` is a UUID or `default` (General Purpose QA).
+
+- `presets/builtin/*.json`: ten presets (qa 3, search 2, analysis 3, chatbot 2), each with its configuration,
+  recommended hosted models, limitations and the spec's metrics marked `measured: false`.
+- `presets/service.py`: upsert by `builtin_key` at startup, on the command and on `initialize`; visibility, admin
+  edit and apply. `presets/graph.py` turns a configuration into the usual linear graph.
+- `pipelines.preset_id` is now a foreign key (`ON DELETE SET NULL`); 0010 first nulls ids that name no preset.
+
+Acceptance: `tests/unit/test_presets.py` and `tests/integration/test_presets_api.py` (new; every preset runs on the
+sample corpus, offline, to `completed` with a non-empty answer) and the pipeline, project, retrieval and CLI
+integration files pass; `retrivex seed-presets` twice on a fresh database gave 10 inserted, then 10 unchanged;
+`make check` green.
+
+Deviations and decisions:
+- A newer file replaces a row only if its `version` is higher and no admin changed the row (`edited`). An older
+  process never downgrades it, and `is_public` is never taken from the file on update.
+- Startup gives seeding 15 s; a database error, a missing table or a timeout is logged (error type only) and the API
+  starts. The command exits 1 on a database error or a preset file that does not load.
+- An override or admin edit needs chunker, embedder, retriever and generator. An unknown technique, model id or
+  parameter is 422; a known but unavailable one is saved and reported by validation, so `use_recommended` on a
+  keyless server makes a draft with errors.
+- `PATCH` by a non-admin is 403 whatever the id; on a visible preset that is not builtin it is 400.
+- The detail adds `is_public` and `edited`. The recommended LLM is shown and never applied.
+- The spec's features that do not exist (chat memory, map-reduce, score thresholds, Cohere rerank, voyage
+  embeddings, HyDE with multi-query) are listed in each preset's `limitations`.
+- `docs/benchmark-report.md` supports the settings as planned: hybrid scores above semantic for both embedders, and
+  BM25 reranking lowers MRR for bge (it helps hybrid with the hash embedder), so no preset reranks by default.
+
+Not verified: the whole `make test-int` (left to the orchestrator); any real paid provider or the cross-encoder
+(stubs only, the `local` extra is not installed); whether the recommended models, chunk sizes of 1500 and more,
+alpha 0.4/0.5/0.6, MMR or the query augmentations improve anything: the benchmark measured none of them, and the
+held-out report says nothing about cross-encoders.
+
+Follow-ups:
+- Bump `version` in a preset file whenever its content changes, or existing databases keep the old row.
+- There is no way to return an edited builtin to the file's content, or to create or delete user presets.

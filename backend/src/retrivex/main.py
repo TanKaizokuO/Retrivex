@@ -23,6 +23,7 @@ from retrivex.api import (
     guide,
     health,
     pipelines,
+    presets,
     preview,
     projects,
     query,
@@ -40,6 +41,7 @@ from retrivex.ingest import processing as _processing  # noqa: F401  registers d
 from retrivex.jobs import routes as job_routes
 from retrivex.jobs.worker import Worker
 from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging
+from retrivex.presets import service as preset_service
 from retrivex.ratelimit import SlidingWindowLimiter
 from retrivex.services import ai_analyze as _ai_analyze  # noqa: F401  registers project.ai_analyze
 from retrivex.services import chunking_service as _chunking_service  # noqa: F401  registers project.chunk
@@ -73,6 +75,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if settings.seed_presets:
+            await preset_service.seed_at_startup(app.state.sessionmaker)
         worker: Worker | None = None
         if settings.run_worker:
             worker = Worker(app.state.sessionmaker, settings, ledger=app.state.usage)
@@ -134,6 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(evaluations.router)
     api.include_router(pipelines.router)
     api.include_router(pipelines.execute_router)
+    api.include_router(presets.router)
     api.include_router(analyze.router)
     api.include_router(suggest.router)
     api.include_router(recommend.router)

@@ -1096,6 +1096,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Presets
+         * @description By category, then name.
+         */
+        get: operations["list_presets_api_v1_presets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/presets/initialize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Initialize Presets
+         * @description Insert the builtins, and update those nobody edited from a newer version.
+         */
+        post: operations["initialize_presets_api_v1_presets_initialize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/presets/{preset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Preset */
+        get: operations["get_preset_api_v1_presets__preset_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Preset
+         * @description Edit a builtin. Seeding keeps the edit.
+         */
+        patch: operations["update_preset_api_v1_presets__preset_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/presets/{preset_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Preset
+         * @description Create a draft pipeline from the preset. Nothing runs and no model is called.
+         */
+        post: operations["apply_preset_api_v1_presets__preset_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/preview/chunking": {
         parameters: {
             query?: never;
@@ -3383,6 +3464,27 @@ export interface components {
              */
             status: "ok" | "error";
         };
+        /**
+         * ExpectedMetrics
+         * @description The product spec's estimate for hosted models. Never a measurement.
+         */
+        ExpectedMetrics: {
+            /** Accuracy Max */
+            accuracy_max: number;
+            /** Accuracy Min */
+            accuracy_min: number;
+            /** Cost Per 1000 Queries Usd */
+            cost_per_1000_queries_usd: number;
+            /** Latency Ms */
+            latency_ms: number;
+            /**
+             * Measured
+             * @constant
+             */
+            measured: false;
+            /** Source */
+            source: string;
+        };
         /** ExplainOut */
         ExplainOut: {
             /** Explanation */
@@ -4089,6 +4191,17 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** Page[PresetSummaryOut] */
+        Page_PresetSummaryOut_: {
+            /** Items */
+            items: components["schemas"]["PresetSummaryOut"][];
+            /** Page */
+            page: number;
+            /** Per Page */
+            per_page: number;
+            /** Total */
+            total: number;
+        };
         /** Page[ProjectOut] */
         Page_ProjectOut_: {
             /** Items */
@@ -4584,6 +4697,157 @@ export interface components {
              * @default 0
              */
             y: number;
+        };
+        /**
+         * PresetApplied
+         * @description The draft is saved even when `validation.valid` is false.
+         */
+        PresetApplied: {
+            /** Message */
+            message: string;
+            /**
+             * Pipeline Id
+             * Format: uuid
+             */
+            pipeline_id: string;
+            /** Pipeline Name */
+            pipeline_name: string;
+            validation: components["schemas"]["ValidationOut"];
+        };
+        /**
+         * PresetApply
+         * @description `config_override` replaces the preset's whole configuration (no merge). `use_recommended`
+         *     cannot be sent with it: which one wins would be unclear.
+         */
+        PresetApply: {
+            config_override?: components["schemas"]["PresetConfiguration"] | null;
+            /** Pipeline Name */
+            pipeline_name?: string | null;
+            /** Project Id */
+            project_id?: string | null;
+            /**
+             * Use Recommended
+             * @default false
+             */
+            use_recommended: boolean;
+        };
+        /**
+         * PresetConfiguration
+         * @description The configs of the nodes a preset sets. The source is the whole project and the vector
+         *     store has no options. `reranker` null: the graph has no reranker node.
+         *
+         *     The four others are required: a configuration replaces another as a whole, so a part left out
+         *     must not be filled with defaults.
+         */
+        PresetConfiguration: {
+            chunker: components["schemas"]["ChunkerConfig"];
+            embedder: components["schemas"]["EmbedderConfig"];
+            generator: components["schemas"]["GeneratorConfig"];
+            reranker?: components["schemas"]["RerankerConfig"] | null;
+            retriever: components["schemas"]["RetrieverConfig"];
+        };
+        /**
+         * PresetOut
+         * @description `limitations`: what the preset's name or the product spec promises and this build does not
+         *     do. `edited`: an admin changed it, so seeding no longer updates it.
+         */
+        PresetOut: {
+            /** Builtin Key */
+            builtin_key: string | null;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "qa" | "search" | "analysis" | "chatbot";
+            configuration: components["schemas"]["PresetConfiguration"];
+            /** Description */
+            description: string | null;
+            /** Document Types */
+            document_types: string[];
+            /** Edited */
+            edited: boolean;
+            expected_metrics: components["schemas"]["ExpectedMetrics"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Public */
+            is_public: boolean;
+            /** Limitations */
+            limitations: string[];
+            /** Name */
+            name: string;
+            recommended: components["schemas"]["RecommendedOut"];
+            /** Tags */
+            tags: string[];
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
+            /** Use Cases */
+            use_cases: string[];
+        };
+        /** PresetSeedOut */
+        PresetSeedOut: {
+            /** Failed Files */
+            failed_files: string[];
+            /** Inserted */
+            inserted: number;
+            /** Message */
+            message: string;
+            /** Unchanged */
+            unchanged: number;
+            /** Updated */
+            updated: number;
+        };
+        /**
+         * PresetSummaryOut
+         * @description `builtin_key` is null for a preset that is not builtin. `expected_metrics` is an estimate
+         *     from the product spec (`measured` is always false): never show it as a result.
+         */
+        PresetSummaryOut: {
+            /** Builtin Key */
+            builtin_key: string | null;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "qa" | "search" | "analysis" | "chatbot";
+            /** Description */
+            description: string | null;
+            expected_metrics: components["schemas"]["ExpectedMetrics"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Tags */
+            tags: string[];
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
+            /** Use Cases */
+            use_cases: string[];
+        };
+        /**
+         * PresetUpdate
+         * @description An admin's edit of a builtin. Only what is sent changes; only `description` can be
+         *     cleared with null. `configuration` replaces the whole configuration.
+         */
+        PresetUpdate: {
+            configuration?: components["schemas"]["PresetConfiguration"] | null;
+            /** Description */
+            description?: string | null;
+            /** Document Types */
+            document_types?: string[] | null;
+            /** Is Public */
+            is_public?: boolean | null;
+            /** Name */
+            name?: string | null;
+            /** Tags */
+            tags?: string[] | null;
+            /** Use Cases */
+            use_cases?: string[] | null;
         };
         /** PreviewChunk */
         PreviewChunk: {
@@ -5188,6 +5452,36 @@ export interface components {
             embedding_model: string;
             /** Rule Id */
             rule_id: string;
+        };
+        /**
+         * RecommendedModelOut
+         * @description `reason`: why it cannot be used on this server (null when it can).
+         */
+        RecommendedModelOut: {
+            /** Available */
+            available: boolean;
+            /** Model */
+            model: string;
+            /** Reason */
+            reason: string | null;
+        };
+        /**
+         * RecommendedOut
+         * @description The real-model choice. `use_recommended` applies the embedder and the reranker;
+         *     `llm_model` is for display and is never applied.
+         */
+        RecommendedOut: {
+            embedding_model: components["schemas"]["RecommendedModelOut"] | null;
+            llm_model: components["schemas"]["RecommendedModelOut"] | null;
+            reranker: components["schemas"]["RecommendedRerankerOut"] | null;
+        };
+        /** RecommendedRerankerOut */
+        RecommendedRerankerOut: {
+            /** Available */
+            available: boolean;
+            config: components["schemas"]["RerankerConfig"];
+            /** Reason */
+            reason: string | null;
         };
         /**
          * RerankDocument
@@ -8820,6 +9114,160 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_presets_api_v1_presets_get: {
+        parameters: {
+            query?: {
+                category?: ("qa" | "search" | "analysis" | "chatbot") | null;
+                page?: number;
+                per_page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PresetSummaryOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    initialize_presets_api_v1_presets_initialize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetSeedOut"];
+                };
+            };
+        };
+    };
+    get_preset_api_v1_presets__preset_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_preset_api_v1_presets__preset_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_preset_api_v1_presets__preset_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetApply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetApplied"];
                 };
             };
             /** @description Validation Error */

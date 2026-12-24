@@ -1,0 +1,67 @@
+{
+  "builtin_key": "financial-report",
+  "version": 1,
+  "name": "Financial Report Analysis",
+  "category": "analysis",
+  "description": "Chunks that follow headings and an even mix of keyword and vector search, with a low temperature for figures.",
+  "use_cases": [
+    "Annual and quarterly report questions",
+    "Finding figures and the text around them"
+  ],
+  "document_types": [
+    "pdf",
+    "docx",
+    "markdown"
+  ],
+  "tags": [
+    "finance",
+    "analysis",
+    "headings"
+  ],
+  "configuration": {
+    "chunker": {
+      "primary": "heading_based",
+      "chunk_size": 1500,
+      "overlap": 200
+    },
+    "embedder": {
+      "model": null
+    },
+    "retriever": {
+      "primary": "hybrid",
+      "alpha": 0.5,
+      "top_k": 8
+    },
+    "reranker": null,
+    "generator": {
+      "model": null,
+      "temperature": 0.1,
+      "max_tokens": 1500,
+      "context_chunks": 8,
+      "context_chars": 1500
+    }
+  },
+  "recommended": {
+    "embedding_model": "text-embedding-3-large",
+    "reranker": {
+      "primary": "cross_encoder",
+      "top_n": 50,
+      "top_k": 8
+    },
+    "llm_model": "gpt-4o"
+  },
+  "limitations": [
+    "No reranker by default, although the spec lists Cohere rerank, which is not built.",
+    "The recommended cross-encoder stands in for Cohere rerank. It needs the `local` extra, and its effect was not measured in this repository.",
+    "Retrieves 8 passages where the spec names 10.",
+    "These chunk sizes and alpha 0.5 were not measured in the sample-corpus benchmark."
+  ],
+  "expected_metrics": {
+    "accuracy_min": 0.88,
+    "accuracy_max": 0.94,
+    "latency_ms": 2000,
+    "cost_per_1000_queries_usd": 0.12,
+    "measured": false,
+    "source": "Product spec estimate for hosted models; not measured"
+  }
+}
