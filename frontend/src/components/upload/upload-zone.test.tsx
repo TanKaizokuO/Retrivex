@@ -74,6 +74,21 @@ describe("UploadZone", () => {
     expect(upload()).toBeDisabled();
   });
 
+  it("says how many refused files the list is too short to show", async () => {
+    const actor = await zone();
+    await actor.upload(input(), [
+      ...Array.from({ length: 200 }, (_, n) => text(`${n}.txt`)),
+      text("old.doc"),
+      text("older.doc"),
+      text("last.txt"),
+    ]);
+    expect(
+      screen.getByText(
+        /Showing the first 200 of 203\. 2 of those not shown are refused and will be left out\./,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("takes the same file twice", async () => {
     const actor = await zone();
     const file = text("a.txt");
