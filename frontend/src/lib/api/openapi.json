@@ -8612,6 +8612,19 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "template": {
+            "default": "blank",
+            "enum": [
+              "legal",
+              "code",
+              "academic",
+              "financial",
+              "support",
+              "blank"
+            ],
+            "title": "Template",
+            "type": "string"
           }
         },
         "required": [
@@ -8924,6 +8937,86 @@
           }
         },
         "title": "ProjectRecommendRequest",
+        "type": "object"
+      },
+      "ProjectStatsOut": {
+        "description": "Totals over the caller's projects of one status.",
+        "properties": {
+          "chunks": {
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "document_types": {
+            "title": "Document Types",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "projects": {
+            "title": "Projects",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "archived"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "projects",
+          "files",
+          "chunks",
+          "document_types"
+        ],
+        "title": "ProjectStatsOut",
+        "type": "object"
+      },
+      "ProjectTemplateOut": {
+        "properties": {
+          "chunking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TemplateChunkingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "enum": [
+              "legal",
+              "code",
+              "academic",
+              "financial",
+              "support",
+              "blank"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "chunking"
+        ],
+        "title": "ProjectTemplateOut",
         "type": "object"
       },
       "ProjectUpdate": {
@@ -12421,6 +12514,29 @@
           "id"
         ],
         "title": "TechniqueRow",
+        "type": "object"
+      },
+      "TemplateChunkingOut": {
+        "properties": {
+          "chunk_size": {
+            "title": "Chunk Size",
+            "type": "integer"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "overlap": {
+            "title": "Overlap",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "chunk_size",
+          "overlap"
+        ],
+        "title": "TemplateChunkingOut",
         "type": "object"
       },
       "TraceOut": {
@@ -17252,6 +17368,80 @@
           }
         },
         "summary": "Create Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/stats": {
+      "get": {
+        "description": "Totals over all the caller's projects of one status, counted by the database.",
+        "operationId": "project_stats_api_v1_projects_stats_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "active",
+              "enum": [
+                "active",
+                "archived"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectStatsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Project Stats",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/templates": {
+      "get": {
+        "description": "The templates a project can be created from, `blank` last.",
+        "operationId": "list_templates_api_v1_projects_templates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectTemplateOut"
+                  },
+                  "title": "Response List Templates Api V1 Projects Templates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Templates",
         "tags": [
           "projects"
         ]
