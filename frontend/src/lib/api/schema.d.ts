@@ -1232,6 +1232,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Stats
+         * @description Totals over all the caller's projects of one status, counted by the database.
+         */
+        get: operations["project_stats_api_v1_projects_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Templates
+         * @description The templates a project can be created from, `blank` last.
+         */
+        get: operations["list_templates_api_v1_projects_templates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}": {
         parameters: {
             query?: never;
@@ -5054,6 +5094,12 @@ export interface components {
             description?: string | null;
             /** Name */
             name: string;
+            /**
+             * Template
+             * @default blank
+             * @enum {string}
+             */
+            template: "legal" | "code" | "academic" | "financial" | "support" | "blank";
         };
         /**
          * ProjectDetail
@@ -5178,6 +5224,38 @@ export interface components {
              * @enum {string}
              */
             query_type: "factoid" | "multi-hop" | "analytical" | "conversational";
+        };
+        /**
+         * ProjectStatsOut
+         * @description Totals over the caller's projects of one status.
+         */
+        ProjectStatsOut: {
+            /** Chunks */
+            chunks: number;
+            /** Document Types */
+            document_types: number;
+            /** Files */
+            files: number;
+            /** Projects */
+            projects: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "archived";
+        };
+        /** ProjectTemplateOut */
+        ProjectTemplateOut: {
+            chunking: components["schemas"]["TemplateChunkingOut"] | null;
+            /** Description */
+            description: string;
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "legal" | "code" | "academic" | "financial" | "support" | "blank";
+            /** Name */
+            name: string;
         };
         /**
          * ProjectUpdate
@@ -6515,6 +6593,15 @@ export interface components {
              * @default
              */
             reasoning: string;
+        };
+        /** TemplateChunkingOut */
+        TemplateChunkingOut: {
+            /** Chunk Size */
+            chunk_size: number;
+            /** Method */
+            method: string;
+            /** Overlap */
+            overlap: number;
         };
         /** TraceOut */
         TraceOut: {
@@ -9376,6 +9463,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_stats_api_v1_projects_stats_get: {
+        parameters: {
+            query?: {
+                status?: "active" | "archived";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectStatsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_templates_api_v1_projects_templates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTemplateOut"][];
                 };
             };
         };

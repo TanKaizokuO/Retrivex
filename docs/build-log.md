@@ -1321,6 +1321,48 @@ Follow-ups:
 - A single step on the chunker that re-chunks leaves those chunks without vectors until an embedder node runs.
 - There is no "cancel" or "resume" for `pipeline.execute` beyond `POST /jobs/{id}/cancel`.
 
+## P29 — dashboard, projects list and upload zone — DONE
+
+Features: F-UI-06, F-UI-07, F-UI-08, F-UI-09, F-UI-24. Commits: P29a templates and totals, P29b pages, a
+small P29b fix, P29c upload. No migration, no new dependency; API contract regenerated in P29a.
+
+- P29a: `services/project_templates.py`; `ProjectCreate.template` (default `blank`) stores the recommender's chunking
+  row in `corpus_config`; `GET /projects/templates`; `GET /projects/stats?status=active|archived`.
+- P29b: `components/dashboard/dashboard-view.tsx`, `components/projects/` (`ProjectsView`, `ProjectCard`,
+  `CreateProjectDialog`, `useProjectActions`, `useRefreshProjects`), `formatRecent`.
+- P29c: `lib/{upload-selection,read-entries,zip-listing}.ts`, `components/upload/` (`UploadZone`, `useUpload`,
+  `UploadStatus`).
+
+Acceptance: `test_projects.py`, `test_project_templates.py` and `test_openapi_cli.py` pass (integration on
+`rtx_p28_1`); `make check` green (1941 backend unit, 303 frontend); `pnpm build` green. Checked by hand on the
+production build in headless Chrome against the real API with the stub model, light and dark, 360 and 1280 px:
+empty dashboard, create from a template, upload with two files refused in the browser and one by the server,
+folder drop, ZIP with an entry left out, a drop beside the zone, archive, delete, a blocked stats request. No
+page scrolled sideways. The console showed the 401 of the signed-out session check and 404s for pages not built yet.
+The upload components are on no page yet, so they were checked on a temporary page that was not committed.
+
+Fixed after looking: a very long project name filled its card (now three lines); "Not available" wrapped in the
+recent-projects table; a zone that takes one file still offered and accepted folders.
+
+Deviations and decisions:
+- `useUpload` and `UploadStatus` are beyond the plan: progress, cancel, retry and per-file errors need an owner.
+  `UploadZone.onSubmit` returns nothing and the selection clears on submit; `retry` resends it.
+- A new pick replaces the earlier one. `multiple`, `folders` and `zip` default to true; `zip={false}` refuses archives.
+- A folder drop leaves out what the server leaves out of a ZIP (also `node_modules`, `__pycache__`, `.git`, `.pyc`),
+  not only the four names of the plan. A ZIP's listing omits what the server would skip and shows the count.
+- The dashboard's "Create a project" opens the dialog instead of linking; recent projects are a table.
+- `ProjectCard` takes `now`. `CreateProjectDialog`'s `onCreated` replaces the default move to the project.
+- No frozen file changed; `lib/api/types.ts` was appended to.
+
+Not verified: the whole `make test-int` (left to the orchestrator); a screen reader; browsers other than Chrome;
+a folder chosen with the folder picker or dragged by a person (the drop was driven over DevTools); cancel of a
+large upload in a real browser (unit tests only); "Load more" past 24 projects in a real browser.
+
+Follow-ups:
+- `/projects/{id}` is built in P30: until then opening or creating a project lands on "not found".
+- Mount `UploadZone`, `useUpload` and `UploadStatus` on the pages of P30, P31 and P35.
+||||||| 552c1df
+
 ## P26 — presets — DONE
 
 Features: F-PRE-01, F-PRE-02, F-PRE-03, F-PRE-04, F-PRE-05. Migration 0010 (revises 0009), no new dependency;

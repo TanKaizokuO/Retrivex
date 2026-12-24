@@ -25,9 +25,13 @@ from retrivex.schemas.projects import (
     ProjectDetail,
     ProjectFileOut,
     ProjectOut,
+    ProjectStatsOut,
+    ProjectTemplateOut,
     ProjectUpdate,
+    TemplateChunkingOut,
 )
 from retrivex.services import project_jobs, validate
+from retrivex.services.project_templates import TEMPLATES, chunking_for, corpus_config_for
 
 router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[Depends(current_user)])
 logger = logging.getLogger(__name__)
@@ -69,7 +73,12 @@ class _ListParams:
 
 @router.post("", response_model=ProjectOut, status_code=201)
 async def create_project(body: ProjectCreate, user: CurrentUser, session: DbSession) -> Project:
-    project = Project(owner_id=user.id, name=body.name, description=body.description)
+    project = Project(
+        owner_id=user.id,
+        name=body.name,
+        description=body.description,
+        corpus_config=corpus_config_for(body.template),
+    )
     session.add(project)
     await session.commit()
     return project
@@ -100,6 +109,50 @@ async def list_projects(
         total=total,
         page=params.page,
         per_page=params.per_page,
+    )
+
+
+# The two fixed paths stand before `/{project_id}`, which would read them as an id.
+@router.get("/templates", response_model=list[ProjectTemplateOut])
+async def list_templates() -> list[ProjectTemplateOut]:
+    """The templates a project can be created from, `blank` last."""
+    listed = []
+    for template in TEMPLATES:
+        config = chunking_for(template)
+        listed.append(
+            ProjectTemplateOut(
+                id=template.id,
+                name=template.name,
+                description=template.description,
+                chunking=None
+                if config is None
+                else TemplateChunkingOut(
+                    method=config.method, chunk_size=config.chunk_size, overlap=config.overlap
+                ),
+            )
+        )
+    return listed
+
+
+@router.get("/stats", response_model=ProjectStatsOut)
+async def project_stats(
+    user: CurrentUser,
+    session: DbSession,
+    status: Literal["active", "archived"] = "active",
+) -> ProjectStatsOut:
+    """Totals over all the caller's projects of one status, counted by the database."""
+    row = (
+        await session.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(Project.total_files), 0),
+                func.coalesce(func.sum(Project.total_chunks), 0),
+                func.count(Project.dominant_doc_type.distinct()),
+            ).where(Project.owner_id == user.id, Project.status == status)
+        )
+    ).one()
+    return ProjectStatsOut(
+        status=status, projects=row[0], files=row[1], chunks=row[2], document_types=row[3]
     )
 
 

@@ -97,3 +97,23 @@ export function formatUsd(amount: Value): string {
   const small = amount !== 0 && Math.abs(amount) < 0.01;
   return (small ? fractions : dollars).format(amount);
 }
+
+const calendarDay = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+/** "just now", "3 hours ago", up to 7 days; after that the date ("12 Dec 2026"). */
+export function formatRecent(
+  iso: string | null | undefined,
+  now: Date | number,
+): string {
+  const then = iso ? Date.parse(iso) : Number.NaN;
+  if (Number.isNaN(then)) return MISSING;
+  // A server clock slightly ahead of the browser's must not read "in 2 seconds".
+  const age = Math.max(0, Number(now) - then);
+  return age < 8 * 86_400_000
+    ? formatRelative(iso, then + age)
+    : calendarDay.format(then);
+}
