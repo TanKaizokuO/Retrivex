@@ -73,13 +73,15 @@ class NodeState:
 @dataclass
 class RunContext:
     """What every node of a run can read. `values` holds the `NodeResult.value` of each completed
-    node; a resume fills in those of the nodes it does not run again."""
+    node; a resume fills in those of the nodes it does not run again. `locks` are for the nodes to
+    share: two that would pay for the same work take turns."""
 
     query: str | None
     project_id: uuid.UUID
     owner_id: uuid.UUID
     graph: PipelineGraph
     values: dict[str, Any] = field(default_factory=dict)
+    locks: dict[str, asyncio.Lock] = field(default_factory=dict)
 
     def parent_id(self, node_id: str) -> str | None:
         """The node that feeds `node_id` (a valid graph has at most one), or None."""

@@ -18,6 +18,8 @@ from retrivex.services import (
     chunking_service,
     dataset_service,
     evaluation_runs,
+    index_guard,
+    pipeline_service,
     validate,
 )
 
@@ -52,6 +54,7 @@ def make_worker(app: FastAPI, settings: Settings) -> Worker:
             ai_analyze.JOB_KIND: ai_analyze.ai_analyze_project,
             validate.JOB_KIND: validate.validate_project_job,
             dataset_service.JOB_KIND: dataset_service.synthesize_dataset,
+            index_guard.PIPELINE_RUN_KIND: pipeline_service.run_pipeline,
         },
     )
 

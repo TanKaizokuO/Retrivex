@@ -244,10 +244,15 @@ async def embed_missing(
 
 
 async def count_truncated(
-    sessionmaker: SessionMaker, project_id: uuid.UUID, embedder: Embedder
+    sessionmaker: SessionMaker,
+    project_id: uuid.UUID,
+    embedder: Embedder,
+    *,
+    document_ids: Sequence[uuid.UUID] | None = None,
 ) -> int | None:
-    """How many of the project's chunks are longer than `embedder` reads (their vector covers the
-    start only). 0 for a model that does not cut its input, None when it could not be counted."""
+    """How many of the project's chunks (or of those of `document_ids`) are longer than
+    `embedder` reads (their vector covers the start only). 0 for a model that does not cut its
+    input, None when it could not be counted."""
     if not isinstance(embedder, TruncatingEmbedder):
         return 0
     total = 0
@@ -257,12 +262,13 @@ async def count_truncated(
         params: dict[str, Any] = {"p": project_id, "n": batch_size_for(embedder)}
         if last_id is not None:
             params["last"] = last_id
+        within = _in_documents(document_ids, params)
         async with sessionmaker() as session:
             rows = (
                 await session.execute(
                     text(
                         "SELECT c.id, coalesce(c.embed_text, c.text) AS body FROM chunks c "
-                        f"WHERE c.project_id = :p {keyset}ORDER BY c.id LIMIT :n"
+                        f"WHERE c.project_id = :p {keyset}{within}ORDER BY c.id LIMIT :n"
                     ),
                     params,
                 )

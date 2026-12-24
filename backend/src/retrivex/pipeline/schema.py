@@ -407,3 +407,21 @@ class PipelineGraph(StrictModel):
     def _ids_resolve(self) -> Self:
         check_references(self.nodes, self.edges)
         return self
+
+
+# --- reading a graph ---------------------------------------------------------------------------
+
+
+def children_of(graph: PipelineGraph, node_id: str) -> list[Node]:
+    """The nodes `node_id` feeds, in graph order."""
+    targets = {edge.target for edge in graph.edges if edge.source == node_id}
+    return [node for node in graph.nodes if node.id in targets]
+
+
+def retrieval_depth(graph: PipelineGraph, node: RetrieverNode) -> int:
+    """How many chunks `node` retrieves: its `top_k`, else 5, or enough candidates for the
+    rerankers that follow it."""
+    if node.config.top_k is not None:
+        return node.config.top_k
+    following = [c.config.top_n for c in children_of(graph, node.id) if isinstance(c, RerankerNode)]
+    return max(following, default=DEFAULT_TOP_K)
