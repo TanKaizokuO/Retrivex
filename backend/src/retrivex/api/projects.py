@@ -1,10 +1,12 @@
 """Project CRUD under /api/v1/projects (F-PRJ-01). Every project belongs to its owner."""
 
+import logging
 import uuid
 from typing import Annotated, Literal
 
 import anyio
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
@@ -17,6 +19,8 @@ from retrivex.ratelimit import limit_model_calls
 from retrivex.schemas.common import MessageOut, Page
 from retrivex.schemas.jobs import JobAccepted
 from retrivex.schemas.projects import (
+    ContentProfileOut,
+    ProjectAnalysisOut,
     ProjectCreate,
     ProjectDetail,
     ProjectFileOut,
@@ -26,6 +30,21 @@ from retrivex.schemas.projects import (
 from retrivex.services import project_jobs, validate
 
 router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[Depends(current_user)])
+logger = logging.getLogger(__name__)
+
+
+def _stored[T: BaseModel](
+    model: type[T], value: object, project_id: uuid.UUID
+) -> tuple[T | None, bool]:
+    """(JSON kept on a project as `model`, whether it no longer has that shape). JSON stored by an
+    earlier version is left out of the answer instead of failing it."""
+    if value is None:
+        return None, False
+    try:
+        return model.model_validate(value), False
+    except ValidationError:  # not logged: it quotes the stored values
+        logger.warning("outdated analysis stored on project %s", project_id)
+        return None, True
 
 
 def _purge_files(
@@ -96,9 +115,16 @@ async def get_project(
             .order_by(Document.created_at.desc(), Document.id)
         )
     ).scalars()
-    detail = ProjectDetail.model_validate(project)
-    detail.files = [ProjectFileOut.model_validate(d) for d in documents]
-    return detail
+    analysis, old_analysis = _stored(ProjectAnalysisOut, project.analysis_result, project.id)
+    profile, old_profile = _stored(ContentProfileOut, project.content_profile, project.id)
+    return ProjectDetail(
+        **ProjectOut.model_validate(project).model_dump(),
+        files=[ProjectFileOut.model_validate(d) for d in documents],
+        corpus_config=project.corpus_config,
+        analysis_result=analysis,
+        content_profile=profile,
+        analysis_outdated=old_analysis or old_profile,
+    )
 
 
 @router.patch("/{project_id}", response_model=ProjectOut)
