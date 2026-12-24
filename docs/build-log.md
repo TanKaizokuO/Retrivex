@@ -1164,3 +1164,27 @@ Features: F-RET-01, F-RET-02, F-CHK-13, F-EVL-10, F-PRJ-11, X-BEN-01. No migrati
 
 Follow-ups:
 - `samples/holdout/corpus` chunks differ with and without `file_type` (54 of 780 pairs, `contextual` and `heading_based` on `.py` files, where `#` comments were read as headings). The committed `bench/results/heldout_*` were measured without it, so a re-run at this code would chunk those cells differently. They stay as the record of what ran; the held-out test was not run.
+
+## P28b — API proxy, typed client, upload, job events, session redirect — DONE
+
+Features: X-CT-01 (frontend part), F-UI-01 to F-UI-03 (client side). Phase plan `P28.md` section 4 "P28b" and section 5. No backend, schema or contract change. No page was built (P28c).
+
+- **Proxy:** `server/api-proxy.ts` (`proxyRequest`) behind `app/api/v1/[...path]/route.ts`, with the rules of section 5. `proxy.ts` sends a visitor without a session cookie to `/login?next=...`; its matcher excludes `/api`.
+- **Client:** `lib/api/client.ts` (`api`, `$api`, `toApiError`), `errors.ts` (`ApiError`), `query-client.ts` (`getQueryClient`, `makeQueryClient`), `upload.ts` (`uploadFiles`), `types.ts`; `lib/sse.ts` (`useJobEvents`), `lib/safe-next.ts` (`safeNext`), `lib/session.ts`; `components/ui/toast.ts` (`toast`).
+- **New runtime dependencies:** `@tanstack/react-query`, `openapi-fetch`, `openapi-react-query`, `sonner`.
+- **New settings (web server):** `RETRIVEX_WEB_TRUSTED_PROXY` (default false), `RETRIVEX_WEB_API_TIMEOUT_SECONDS` (default and maximum 300). `RETRIVEX_API_URL` defaults to `http://127.0.0.1:8000`.
+
+Acceptance: `make check` green (1933 backend unit, 178 frontend tests); `pnpm build`. By hand on the production build against a local API and `rtx_p28_1`, with curl through the web port: register 201, login with the cookie, `/auth/me` 200 and 401, a small and a 12 MB upload 201, a `project.chunk` job's events arriving one by one with gzip offered, a 12 MB chunked body with the same hash, a client abort closing the upstream, traversal and encoded-separator paths refused, 502 with nothing listening. No browser was used. `make test-int` was not run (no API change).
+
+Deviations/decisions:
+- **A lost 401 is asked for again.** The API refuses an upload without a session before reading it and closes the connection, so `fetch` lost the 401 and the user was told the file might be too large (seen 5 times in 5 with 12 MB). After a broken multipart upload the proxy now calls `GET /auth/me` and passes a 401 on; otherwise the "upload was interrupted" message stands.
+- Stricter than section 5: paths whose decoded form has a `.` or `..` segment or a control character are 404 in the proxy; `safeNext` also refuses backslashes, control characters and a normalised `//` path, and returns the normalised path.
+- An upstream 5xx that is not JSON is replaced by the envelope (it could name internal hosts). An answer without `Cache-Control` gets `private, no-cache`; `nosniff` is always set.
+- The timeout counts from the end of the request body to the first response byte, so slow uploads and event streams are not cut.
+- `components/ui/toast.ts`, listed under P28c, was made here because mutation errors toast; P28c mounts `<Toaster />` and the query provider (`getQueryClient`).
+- `useJobEvents` reopens a refused stream for a still-running job up to 5 times, 2 s apart, so a short API restart does not end live progress.
+
+Follow-ups:
+- P28c: the error type of `$api` hooks is the contract's 422 body; narrow with `toApiError`. Read `GET /auth/me` with `meta: { anonymous: true }`. Run `uploadFiles` inside `useMutation`, so a 401 leads to the login page.
+- Without `RETRIVEX_WEB_TRUSTED_PROXY`, all visitors share one login throttle (note for P38).
+- Next itself answers 500 for a path with a bad escape (`/api/v1/x/%zz`) before any handler runs; the body says only "Internal Server Error". Next also rewrites `%20` in a query string as `+`, which the API reads the same.
