@@ -62,3 +62,16 @@ export type QueryCost = Schemas["retrivex__schemas__cost__QueryOut"];
 export type CostComparison = Schemas["retrivex__schemas__cost__CompareOut"];
 export type EmbeddingComparison =
   Schemas["retrivex__schemas__embeddings__CompareOut"];
+
+export type BenchReport = Schemas["BenchReportOut"];
+export type BenchSweep = Schemas["BenchSweepOut"];
+export type BenchCell = Schemas["BenchConfigSummary"];
+export type BenchCalibration = Schemas["BenchCalibrationOut"];
+export type BenchChoice = Schemas["BenchChoiceOut"];
+export type BenchGroupRow = Schemas["BenchGroupRow"];
+export type BenchGroupResult = Schemas["BenchGroupResult"];
+export type BenchContextual = Schemas["BenchContextualOut"];
+export type BenchParity = Schemas["BenchParityOut"];
+export type BenchHoldoutComparison = Schemas["BenchHoldoutComparisonOut"];
+export type SweepSpec = Schemas["SweepSpec"];
+export type GoldenItem = Schemas["GoldenItem"];
