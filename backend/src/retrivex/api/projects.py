@@ -216,9 +216,10 @@ async def delete_project(
     dependencies=[Depends(limit_model_calls)],
 )
 async def validate_project(
-    project_id: uuid.UUID, user: CurrentUser, session: DbSession
+    project_id: uuid.UUID, request: Request, user: CurrentUser, session: DbSession
 ) -> JobAccepted:
     """Retrieval self-test as a job: questions cut from the project's own documents are run
     against it and graded A to D. A project with nothing to test gives `insufficient_data`."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
-    return JobAccepted(job_id=await validate.enqueue_validation(session, user, project))
+    job_id = await validate.enqueue_validation(session, request.app.state.settings, user, project)
+    return JobAccepted(job_id=job_id)

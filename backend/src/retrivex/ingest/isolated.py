@@ -6,18 +6,23 @@ safe from a threaded asyncio process. Cancelling the awaiting task kills the chi
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import sys
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from retrivex import isolation
 from retrivex.config import Settings
+from retrivex.errors import AppError, ErrorCode
 from retrivex.ingest.extraction import Extraction, ExtractionError
 from retrivex.isolation import MB, OUTSIDE_SIGNALS
 
 logger = logging.getLogger(__name__)
+
+BUSY_RETRY_SECONDS = 10
 
 CHILD_MODULE = "retrivex.ingest.child"
 BUDGET_MESSAGE = "The time limit for extracting this request's files was reached"
@@ -60,6 +65,25 @@ class TimeBudget:
     seconds: float
 
 
+@contextlib.asynccontextmanager
+async def _turn(size: int) -> AsyncIterator[None]:
+    """One extraction per caller (`isolation.turn`): a request waits only so long for it."""
+    held = False
+    try:
+        async with isolation.turn("extraction", size):
+            held = True
+            yield
+    except TimeoutError:
+        if held:
+            raise
+        raise AppError(
+            ErrorCode.RATE_LIMIT_EXCEEDED,
+            "The server is busy reading other files; try again in a moment",
+            details={"reason": "busy"},
+            headers={"Retry-After": str(BUSY_RETRY_SECONDS)},
+        ) from None
+
+
 async def extract_isolated(
     path: Path,
     file_type: str,
@@ -70,11 +94,12 @@ async def extract_isolated(
 ) -> Extraction:
     """`extract_file` in a child process. Raises `ExtractionError` (bad file),
     `ExtractionLimitError` (a cap was hit) or `ExtractionCrashedError` (retryable, including
-    `ExtractionKilledError`)."""
+    `ExtractionKilledError`), and `AppError` 429 `busy` when a request's wait for a turn is
+    over."""
     loop = asyncio.get_running_loop()
     if sys.platform != "linux":
         logger.warning("the extraction memory cap is not enforced on this platform")
-    async with isolation.slot("extraction", limits.max_concurrency):
+    async with _turn(limits.max_concurrency):
         timeout = limits.timeout_seconds
         if budget is not None:
             if budget.seconds <= 0:

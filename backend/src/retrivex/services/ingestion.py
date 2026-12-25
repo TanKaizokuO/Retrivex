@@ -9,6 +9,7 @@ error leaves no file without a row and no row without a file. No FastAPI imports
 translate `UploadRejected` and `ArchiveRejected` into the error envelope.
 """
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
@@ -16,6 +17,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import anyio
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.config import Settings
@@ -163,7 +166,7 @@ class _Staging:
     async def admit(self, session: AsyncSession) -> list[Document]:
         """One transaction: the quota lock, then in order each file that still fits, with its row
         and processing job; committed. A file that no longer fits is deleted and listed as
-        refused. On any error nothing is kept."""
+        refused. On an error before the commit nothing is kept."""
         if not self.stored:
             return []
         try:
@@ -187,12 +190,49 @@ class _Staging:
                 await enqueue_processing(session, self.owner_id, document.id)
             if self.project_id is not None and admitted:
                 await project_stats.recompute(session, self.project_id)
-            await session.commit()
         except BaseException:
             await session.rollback()
             await self.discard()
             raise
+        await self._commit(session, admitted)
         return admitted
+
+    async def _commit(self, session: AsyncSession, admitted: list[Document]) -> None:
+        """Commit, through a cancel: once the database has the rows their files must stay. A
+        commit that fails may still have reached it, so only files without a row are deleted."""
+        # Read now: a failed commit expires the rows.
+        files = {document.id: document.file_path for document in admitted}
+        committing = asyncio.ensure_future(session.commit())
+        cancelled = False
+        while not committing.done():
+            try:
+                await asyncio.wait({committing})  # leaves the commit running when cancelled
+            except asyncio.CancelledError:
+                cancelled = True
+        error = committing.exception()
+        if error is not None:
+            with anyio.CancelScope(shield=True):
+                await self._delete_unstored(session, files)
+        if cancelled:
+            raise asyncio.CancelledError
+        if error is not None:
+            raise error
+
+    async def _delete_unstored(self, session: AsyncSession, files: dict[uuid.UUID, str]) -> None:
+        try:
+            await session.rollback()
+            found = set(
+                (
+                    await session.execute(select(Document.id).where(Document.id.in_(list(files))))
+                ).scalars()
+            )
+            await session.rollback()
+        except (SQLAlchemyError, OSError) as exc:
+            logger.warning(
+                "upload commit unconfirmed, files kept", extra={"error_type": type(exc).__name__}
+            )
+            return
+        await _delete_keys(self.settings, [key for i, key in files.items() if i not in found])
 
     async def result(self, session: AsyncSession, skipped: list[Failure]) -> IngestResult:
         documents = await self.admit(session)

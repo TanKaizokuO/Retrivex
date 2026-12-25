@@ -3,7 +3,7 @@ none left running once the project is deleted."""
 
 import uuid
 
-from sqlalchemy import String, cast, or_, select
+from sqlalchemy import ColumnElement, String, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.db.models.document import Document
@@ -29,21 +29,23 @@ async def refuse_second_job(
         )
 
 
-async def cancel_project_jobs(session: AsyncSession, project_id: uuid.UUID) -> None:
-    """Cancel every queued or running job of the project, so that no paid work goes on for it.
-    A job names its project, one of its documents or one of its runs. Each cancel commits."""
+def of_project(project_id: uuid.UUID) -> ColumnElement[bool]:
+    """Jobs of the project: a job names its project, one of its documents or one of its runs."""
     documents = select(cast(Document.id, String)).where(Document.project_id == project_id)
     runs = select(Evaluation.job_id).where(Evaluation.project_id == project_id)
+    return or_(
+        Job.payload["project_id"].astext == str(project_id),
+        Job.payload["document_id"].astext.in_(documents),
+        Job.id.in_(runs),
+    )
+
+
+async def cancel_project_jobs(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """Cancel every queued or running job of the project, so that no paid work goes on for it.
+    Each cancel commits."""
     jobs = (
         await session.execute(
-            select(Job).where(
-                Job.status.in_(queue.ACTIVE_STATUSES),
-                or_(
-                    Job.payload["project_id"].astext == str(project_id),
-                    Job.payload["document_id"].astext.in_(documents),
-                    Job.id.in_(runs),
-                ),
-            )
+            select(Job).where(Job.status.in_(queue.ACTIVE_STATUSES), of_project(project_id))
         )
     ).scalars()
     for job in jobs.all():

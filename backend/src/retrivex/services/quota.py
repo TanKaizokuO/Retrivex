@@ -13,8 +13,8 @@ Lock order. A transaction that takes more than one of these takes them in this o
 4. the project row.
 
 An upload takes its project row before it inserts documents, which no other transaction can see
-yet. Chunk writes hold the project only through their foreign key. Deleting a project is the one
-exception (project row, then its documents by cascade): PostgreSQL detects a deadlock with it.
+yet. Chunk writes hold the project only through their foreign key. Deleting a project locks its
+documents, in the order of their ids, before the delete takes the project row.
 """
 
 import uuid
@@ -33,6 +33,7 @@ from retrivex.ingest.validation import UploadRejected
 from retrivex.jobs import queue
 
 MB = 1024 * 1024
+SYNTHESIS_KIND = "dataset.synthesize"  # the job kind that will add a dataset
 LOCK_WAIT_SECONDS = 5
 RETRY_AFTER_SECONDS = 5
 _LOCK_NOT_AVAILABLE = "55P03"
@@ -144,23 +145,28 @@ async def require_room(session: AsyncSession, settings: Settings, user_id: uuid.
 
 
 async def require_dataset_room(
-    session: AsyncSession, settings: Settings, user_id: uuid.UUID, *, pending: str | None = None
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    *,
+    pending: str | None = None,
+    own_job: uuid.UUID | None = None,
 ) -> None:
     """409 when the user is already at the dataset limit. Takes no lock. With ``pending``, each of
-    the user's queued or running jobs of that kind counts as the dataset it will add."""
+    the user's queued or running jobs of that kind, but ``own_job``, counts as the dataset it will
+    add."""
     count = await session.scalar(
         select(func.count()).select_from(TestDataset).where(TestDataset.owner_id == user_id)
     )
     if pending is not None:
-        jobs = await session.scalar(
-            select(func.count())
-            .select_from(Job)
-            .where(
-                Job.owner_id == user_id,
-                Job.kind == pending,
-                Job.status.in_(queue.ACTIVE_STATUSES),
-            )
-        )
+        others = [
+            Job.owner_id == user_id,
+            Job.kind == pending,
+            Job.status.in_(queue.ACTIVE_STATUSES),
+        ]
+        if own_job is not None:
+            others.append(Job.id != own_job)
+        jobs = await session.scalar(select(func.count()).select_from(Job).where(*others))
         count = (count or 0) + (jobs or 0)
     if (count or 0) >= settings.max_datasets_per_user:
         raise AppError(
@@ -178,7 +184,9 @@ async def reserve_dataset(
     user_id: uuid.UUID,
     *,
     wait_seconds: int = LOCK_WAIT_SECONDS,
+    own_job: uuid.UUID | None = None,
 ) -> None:
-    """Admit one more dataset; the caller adds it in this transaction."""
+    """Admit one more dataset; the caller adds it in this transaction. A queued or running
+    synthesis keeps its place, except `own_job`, which is the caller."""
     await lock_datasets(session, user_id, wait_seconds=wait_seconds)
-    await require_dataset_room(session, settings, user_id)
+    await require_dataset_room(session, settings, user_id, pending=SYNTHESIS_KIND, own_job=own_job)

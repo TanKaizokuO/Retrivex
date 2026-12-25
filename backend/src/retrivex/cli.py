@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import signal
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -129,11 +130,46 @@ def _alembic_config() -> Config:
     return config
 
 
+# How long `migrate` waits for a database that cannot be reached yet (after a reboot, say).
+MIGRATE_WAIT_SECONDS = 60.0
+MIGRATE_RETRY_SECONDS = 1.0
+
+
+def _unreachable(exc: BaseException) -> bool:
+    """A failed connection that may work later; not a wrong password or database name."""
+    code = getattr(getattr(exc, "orig", None), "sqlstate", None) or ""
+    # OSError: refused, unknown host, timed out. 57P03: the server is starting up.
+    return isinstance(exc, OSError) or code == "57P03" or code.startswith("08")
+
+
+async def _wait_for_database(settings: Settings) -> None:
+    """Connect once, trying again while the database cannot be reached."""
+    engine = create_unpooled_engine(settings)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + MIGRATE_WAIT_SECONDS
+    waiting = False
+    try:
+        while True:
+            try:
+                async with engine.connect():
+                    return
+            except (SQLAlchemyError, OSError) as exc:
+                if not _unreachable(exc) or loop.time() >= deadline:
+                    raise
+            if not waiting:
+                typer.echo("waiting for the database", err=True)
+                waiting = True
+            await asyncio.sleep(MIGRATE_RETRY_SECONDS)
+    finally:
+        await engine.dispose()
+
+
 @app.command("migrate")
 def migrate_command() -> None:
     """Bring the database schema up to date (safe to repeat)."""
     configure_logging(get_settings().debug)
     try:
+        asyncio.run(_wait_for_database(get_settings()))
         command.upgrade(_alembic_config(), "head")
     except (SQLAlchemyError, OSError) as exc:
         typer.echo(f"error: {describe_database_error(exc)}", err=True)
@@ -194,6 +230,10 @@ async def _run_worker(concurrency: int | None, once: bool) -> int:
     usage_engine = create_unpooled_engine(settings)
     ledger = UsageLedger(create_sessionmaker(usage_engine), settings.daily_model_call_cap)
     worker = Worker(create_sessionmaker(engine), settings, ledger=ledger)
+    # What `docker stop` sends: the running jobs go back to the queue before the process ends.
+    # A loop outside the main thread (a test's) cannot take signals.
+    with contextlib.suppress(RuntimeError, NotImplementedError):
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, worker.request_stop)
     try:
         await worker.requeue_stale()
         if once:

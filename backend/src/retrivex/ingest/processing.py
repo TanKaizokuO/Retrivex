@@ -96,9 +96,13 @@ async def _store(
         document = await session.get(Document, document_id, with_for_update={"key_share": True})
         if document is None:
             return {"document_id": str(document_id), "status": "missing"}
-        message = await quota.text_over_limit(
-            session, ctx.settings, ctx.owner_id, document_id, extraction.text
-        )
+        # The text it already has takes no new room. Measured as new text it could be refused
+        # and dropped, as stored text is compressed.
+        message = None
+        if document.extracted_text != extraction.text:
+            message = await quota.text_over_limit(
+                session, ctx.settings, ctx.owner_id, document_id, extraction.text
+            )
         if message is None:
             document.status = "ready"
             document.is_processed = True

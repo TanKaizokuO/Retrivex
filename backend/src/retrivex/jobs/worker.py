@@ -3,6 +3,9 @@
 Handlers are `async def handler(ctx: JobContext) -> dict | None` registered with `@register(kind)`.
 They should call `await ctx.raise_if_cancelled()` (or `ctx.is_cancelled()`) between units of work.
 A handler whose lease is lost (another claimant may be running the job) is aborted.
+
+A worker that is stopped cancels its handlers and puts their jobs back in the queue, so a handler
+must be able to start again after stopping at any point.
 """
 
 import asyncio
@@ -15,6 +18,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
+from sqlalchemy import ColumnElement
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -26,6 +30,9 @@ from retrivex.safe_errors import describe_database_error, is_database_error
 from retrivex.usage import UsageLedger
 
 log = logging.getLogger(__name__)
+
+# How long `stop` waits for the handlers it cancelled; under the compose grace period.
+STOP_GRACE_SECONDS = 10.0
 
 SessionMaker = async_sessionmaker[AsyncSession]
 
@@ -120,14 +127,17 @@ class Worker:
         handlers: dict[str, Handler] | None = None,
         ledger: UsageLedger | None = None,
         owner_id: uuid.UUID | None = None,  # claim only this user's jobs (the demo seed)
+        only: ColumnElement[bool] | None = None,  # claim only jobs that match (the demo seed)
     ) -> None:
         self.sessionmaker = sessionmaker
         self.settings = settings
         self.owner_id = owner_id
+        self.only = only
         self.ledger = ledger or UsageLedger(sessionmaker, settings.daily_model_call_cap)
         self.worker_id = worker_id or _default_worker_id()
         self.handlers = handlers if handlers is not None else HANDLERS
         self._tasks: list[asyncio.Task[None]] = []
+        self._running: set[asyncio.Future[Any]] = set()  # handlers now being run
         self._stopping = asyncio.Event()
 
     # -- running one job ---------------------------------------------------------------------
@@ -137,7 +147,7 @@ class Worker:
         # The worker id alone is shared by every loop; the lease must tell claims apart.
         lease = f"{self.worker_id[:67]}:{uuid.uuid4().hex}"
         async with self.sessionmaker() as session:
-            job = await queue.claim(session, lease, owner_id=self.owner_id)
+            job = await queue.claim(session, lease, owner_id=self.owner_id, only=self.only)
         if job is None:
             return False
         await self._execute(
@@ -169,16 +179,26 @@ class Worker:
         running = asyncio.ensure_future(handler(ctx))
         reset_meter(token)
         beat = asyncio.create_task(self._heartbeat_loop(ctx, running, lost))
+        self._running.add(running)
+        if self._tasks and self._stopping.is_set():
+            running.cancel()  # claimed just as the stop came
         try:
             result = await running
         except JobCancelledError:
             log.info("job cancelled", extra={"job_id": str(ctx.job_id), "kind": ctx.kind})
         except asyncio.CancelledError:
             current = asyncio.current_task()
-            if not lost.is_set() or (current is not None and current.cancelling()):
-                raise  # the worker itself is stopping
-            log.warning("job lease lost, handler aborted", extra={"job_id": str(ctx.job_id)})
+            outer = current is not None and current.cancelling() > 0  # this loop, not only the job
+            if lost.is_set() and not outer:
+                log.warning("job lease lost, handler aborted", extra={"job_id": str(ctx.job_id)})
+            else:
+                await self._release(ctx)
+                if outer:
+                    raise
         except Exception as exc:  # handler code is arbitrary; the failure is recorded on the job
+            if self._stopping.is_set() and running.cancelling():
+                await self._release(ctx)  # the failure came of the cancellation
+                return
             log.warning(
                 "job handler failed",
                 extra={
@@ -201,9 +221,32 @@ class Worker:
             if not done:
                 log.info("job result discarded", extra={"job_id": str(ctx.job_id)})
         finally:
+            self._running.discard(running)
             beat.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await beat
+
+    async def _release(self, ctx: JobContext) -> None:
+        """Return the job to the queue. A further cancel does not interrupt the write; if the
+        database is not there, the lease expires and `requeue_stale` returns the job."""
+
+        async def write() -> None:
+            try:
+                async with self.sessionmaker() as session:
+                    if await queue.release(session, ctx.job_id, ctx.lease):
+                        log.info("job requeued", extra={"job_id": str(ctx.job_id)})
+            except (SQLAlchemyError, OSError) as exc:
+                log.warning("job not requeued", extra={"error_type": type(exc).__name__})
+
+        writing = asyncio.ensure_future(write())
+        cancelled = False
+        while not writing.done():
+            try:
+                await asyncio.shield(writing)
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
 
     async def _record_failure(self, ctx: JobContext, error: str, *, retry: bool = True) -> None:
         async with self.sessionmaker() as session:
@@ -241,7 +284,7 @@ class Worker:
     async def run_until_idle(self, *, max_jobs: int = 1000) -> int:
         """Run jobs one after another until none is runnable now. Returns how many ran."""
         ran = 0
-        while ran < max_jobs and await self.run_one():
+        while ran < max_jobs and not self._stopping.is_set() and await self.run_one():
             ran += 1
         return ran
 
@@ -279,23 +322,32 @@ class Worker:
         """Start the maintenance loop and `concurrency` worker loops as background tasks."""
         if self._tasks:
             return
-        self._stopping.clear()
         count = concurrency or self.settings.worker_concurrency
         self._tasks = [asyncio.create_task(self._maintenance_loop())]
         self._tasks += [asyncio.create_task(self._loop()) for _ in range(count)]
         log.info("worker started", extra={"worker_id": self.worker_id, "concurrency": count})
 
-    async def stop(self) -> None:
-        """Stop the loops. A job still running is cancelled mid-flight and left `running`; its
-        lease expires and `requeue_stale` returns it to the queue."""
+    def request_stop(self) -> None:
+        """Claim nothing more and cancel what runs, which requeues it. Safe in a signal handler
+        of the event loop."""
         self._stopping.set()
-        for task in self._tasks:
-            task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        for running in list(self._running):
+            running.cancel()
+
+    async def stop(self) -> None:
+        """`request_stop`, then wait for the loops; one that does not end is cancelled."""
+        self.request_stop()
+        if self._tasks:
+            _, pending = await asyncio.wait(self._tasks, timeout=STOP_GRACE_SECONDS)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
+        self._stopping.clear()
 
     async def run_forever(self, concurrency: int | None = None) -> None:
-        """Run until the surrounding task is cancelled (the standalone `retrivex worker`)."""
+        """Run until `request_stop` or until the surrounding task is cancelled (the standalone
+        `retrivex worker`)."""
         await self.requeue_stale()
         self.start(concurrency)
         try:

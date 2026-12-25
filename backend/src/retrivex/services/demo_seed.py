@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import anyio
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from retrivex.bench.config import DEFAULT_EMBEDDING_MODEL
@@ -47,6 +47,7 @@ from retrivex.services import (
     evaluation_runs,
     ingestion,
     pipeline_store,
+    project_jobs,
     project_removal,
     users,
 )
@@ -190,8 +191,9 @@ async def _seed(
             await _remove_seed(session, settings, project)
         await preset_service.seed(session)
 
-    worker = Worker(sessions, settings, owner_id=user.id)
     project_id = await _upload_corpus(sessions, settings, user)
+    # The account may have other jobs (people use the demo): they are left to the workers.
+    worker = Worker(sessions, settings, owner_id=user.id, only=project_jobs.of_project(project_id))
     await _finish_jobs(sessions, worker)
     documents = await _require_ready(sessions, project_id)
     await _chunk(sessions, settings, user, project_id)
@@ -229,7 +231,7 @@ async def _upload_corpus(
 
 
 async def _finish_jobs(sessions: async_sessionmaker[AsyncSession], worker: Worker) -> None:
-    """Run the demo user's jobs until none is left queued or running."""
+    """Run the seeded project's jobs until none is left queued or running."""
     async with asyncio.timeout(JOB_WAIT_SECONDS):
         while True:
             await worker.run_until_idle()
@@ -237,7 +239,11 @@ async def _finish_jobs(sessions: async_sessionmaker[AsyncSession], worker: Worke
                 left = await session.scalar(
                     select(func.count())
                     .select_from(Job)
-                    .where(Job.owner_id == worker.owner_id, Job.status.in_(queue.ACTIVE_STATUSES))
+                    .where(
+                        Job.owner_id == worker.owner_id,
+                        Job.status.in_(queue.ACTIVE_STATUSES),
+                        true() if worker.only is None else worker.only,
+                    )
                 )
             if not left:
                 return
@@ -332,6 +338,7 @@ async def _runs(
         await session.commit()
         evaluation = await evaluation_runs.enqueue_evaluation(
             session,
+            settings,
             user,
             project,
             dataset,
@@ -344,6 +351,7 @@ async def _runs(
         stored = await session.get_one(TestDataset, dataset.id)
         benchmark = await evaluation_runs.enqueue_benchmark(
             session,
+            settings,
             user,
             project,
             stored,

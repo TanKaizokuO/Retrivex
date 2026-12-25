@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, select, update
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.db.models.job import TERMINAL_STATUSES, Job
@@ -122,17 +122,23 @@ async def claim(
     *,
     kinds: Sequence[str] | None = None,
     owner_id: uuid.UUID | None = None,
+    only: ColumnElement[bool] | None = None,
 ) -> Job | None:
-    """Atomically take the oldest runnable job (`FOR UPDATE SKIP LOCKED`), or None. `lease` must
-    be unique to this claim (at most 100 characters)."""
+    """Atomically take a runnable job (`FOR UPDATE SKIP LOCKED`), or None: the oldest of an owner
+    with nothing running, else the oldest, so that one owner's queue does not keep another's job
+    waiting while a loop is free. `lease` must be unique to this claim (at most 100
+    characters)."""
     now = _now()
     stmt = select(Job).where(Job.status == "queued", Job.run_after <= now)
     if kinds is not None:
         stmt = stmt.where(Job.kind.in_(list(kinds)))
     if owner_id is not None:
         stmt = stmt.where(Job.owner_id == owner_id)
+    if only is not None:
+        stmt = stmt.where(only)
+    busy = select(Job.owner_id).where(Job.status == "running")
     stmt = (
-        stmt.order_by(Job.run_after, Job.created_at, Job.id)
+        stmt.order_by(Job.owner_id.in_(busy), Job.run_after, Job.created_at, Job.id)
         .limit(1)
         .with_for_update(skip_locked=True)
     )
@@ -178,6 +184,22 @@ async def lock_lease(session: AsyncSession, job_id: uuid.UUID, lease: str) -> bo
 async def heartbeat(session: AsyncSession, job_id: uuid.UUID, lease: str) -> bool:
     """Refresh the lease. False if it no longer holds the running job."""
     return await _guarded_update(session, job_id, lease, heartbeat_at=_now())
+
+
+async def release(session: AsyncSession, job_id: uuid.UUID, lease: str) -> bool:
+    """Put a job its worker is giving up (it is being stopped) back in the queue. The attempt is
+    not counted: nothing about the job failed. False if the lease no longer holds it."""
+    return await _guarded_update(
+        session,
+        job_id,
+        lease,
+        status="queued",
+        locked_by=None,
+        heartbeat_at=None,
+        attempts=func.greatest(Job.attempts - 1, 0),
+        progress=0,
+        message="Waiting to start again: the worker was stopped",
+    )
 
 
 async def set_progress(

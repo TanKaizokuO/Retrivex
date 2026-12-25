@@ -96,7 +96,9 @@ async def create_benchmark(
     spec = body.sweep or evaluation_runs.default_sweep()
     calls = evaluation_runs.benchmark_calls(request.app.state.settings, spec, len(dataset.items))
     await request.app.state.usage.require(user.id, calls)
-    run = await evaluation_runs.enqueue_benchmark(session, user, project, dataset, body)
+    run = await evaluation_runs.enqueue_benchmark(
+        session, request.app.state.settings, user, project, dataset, body
+    )
     return _summary_out(run)
 
 
