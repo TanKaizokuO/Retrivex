@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     chunking_model_timeout_seconds: float = Field(default=1800.0, gt=0)
     compute_max_memory_mb: int = Field(default=2048, gt=0)  # on top of the interpreter
     compute_max_concurrency: int = Field(default=2, gt=0)  # children per server process
+    compute_wait_seconds: float = Field(default=30.0, gt=0)  # a request's wait for one, then 429
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
     rate_limit_per_minute: int = Field(default=100, gt=0)
     # Paid model calls per user per UTC day, retries included; 0 refuses all of them. Offline
@@ -67,7 +68,8 @@ class Settings(BaseSettings):
     # Request bodies: the longest pause while one is sent, and the longest time for the whole.
     body_idle_timeout_seconds: float = Field(default=30.0, gt=0)
     json_body_timeout_seconds: float = Field(default=30.0, gt=0)
-    upload_body_timeout_seconds: float = Field(default=600.0, gt=0)
+    # As long as the web server allows a request (RETRIVEX_WEB_REQUEST_TIMEOUT_SECONDS).
+    upload_body_timeout_seconds: float = Field(default=3600.0, gt=0)
     # The published demo password works in production only with this.
     allow_demo_credentials: bool = False
     # Unset: the session cookie is `Secure` in production only.

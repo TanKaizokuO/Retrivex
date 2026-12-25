@@ -7,7 +7,7 @@ truth is 422.
 
 from fastapi import APIRouter, Depends, Request
 
-from retrivex.auth.deps import CurrentUser, current_user
+from retrivex.auth.deps import CurrentUser, DbSession, current_user
 from retrivex.config import Settings
 from retrivex.db.models.user import User
 from retrivex.evaluation.metrics import DEFAULT_TOP_K, METRICS
@@ -82,24 +82,31 @@ async def list_metrics() -> MetricsOut:
 
 
 @router.post("/run", response_model=RunOut, dependencies=[Depends(limit_model_calls)])
-async def run(body: RunRequest, request: Request, user: CurrentUser) -> RunOut:
+async def run(body: RunRequest, request: Request, user: CurrentUser, session: DbSession) -> RunOut:
     settings: Settings = request.app.state.settings
     item = EvaluateItem.model_validate(body.model_dump(include=set(EvaluateItem.model_fields)))
     await _count_calls(request, user, body.metrics, [item], body.model, body.embedding_model)
+    await session.close()  # no connection is held while the model is waited for
     return await evaluation_service.run_single(settings, body, llm=_llm(request))
 
 
 @router.post("/run/batch", response_model=BatchOut, dependencies=[Depends(limit_model_calls)])
-async def run_batch(body: BatchRequest, request: Request, user: CurrentUser) -> BatchOut:
+async def run_batch(
+    body: BatchRequest, request: Request, user: CurrentUser, session: DbSession
+) -> BatchOut:
     settings: Settings = request.app.state.settings
     await _count_calls(request, user, body.metrics, body.items, body.model, body.embedding_model)
+    await session.close()
     return await evaluation_service.run_batch(settings, body, llm=_llm(request))
 
 
 @router.post("/chunk-quality", response_model=QualityOut, dependencies=[Depends(limit_model_calls)])
-async def chunk_quality(body: QualityRequest, request: Request, user: CurrentUser) -> QualityOut:
+async def chunk_quality(
+    body: QualityRequest, request: Request, user: CurrentUser, session: DbSession
+) -> QualityOut:
     settings: Settings = request.app.state.settings
     if body.include_coherence:
         calls = call_estimates.paid_embedding(settings, body.embedding_model)
         await charge_estimate(request, user, calls)
+    await session.close()
     return await evaluation_service.run_chunk_quality(settings, body)

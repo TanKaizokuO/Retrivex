@@ -7,6 +7,7 @@ from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from retrivex import isolation
 from retrivex.auth.security import (
     TokenError,
     TokenExpiredError,
@@ -68,6 +69,7 @@ async def current_user(
     meter = RequestMeter(state.usage.meter(user.id), state.rate_limiter, user.id)
     request.state.model_meter = meter
     set_meter(meter)
+    isolation.set_caller(user.id, wait_seconds=state.settings.compute_wait_seconds)
     return user
 
 

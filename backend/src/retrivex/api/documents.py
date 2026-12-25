@@ -365,6 +365,7 @@ async def get_document_content(
             details={"resource": "document_file", "id": str(document.id)},
         )
     media_type = PDF_MEDIA_TYPE if document.file_type == "pdf" else DEFAULT_MEDIA_TYPE
+    await session.close()  # a slow download must not keep a connection
     return FileResponse(
         path,
         media_type=media_type,

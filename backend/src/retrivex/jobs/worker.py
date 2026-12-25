@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from retrivex import isolation
 from retrivex.config import Settings
 from retrivex.jobs import queue
 from retrivex.providers.metering import reset_meter, set_meter
@@ -61,7 +62,8 @@ class JobContext:
 
     async def abort_on_cancel[T](self, work: Coroutine[Any, Any, T]) -> T:
         """Await `work`, cancelling it (and raising `JobCancelledError`) once the job is
-        cancelled. For long steps that cannot call `raise_if_cancelled` themselves."""
+        cancelled. For long steps that cannot call `raise_if_cancelled` themselves. A check that
+        fails to reach the database is logged and made again."""
         task = asyncio.create_task(work)
         poll = self.settings.job_poll_interval_seconds
         try:
@@ -69,7 +71,10 @@ class JobContext:
                 done, _ = await asyncio.wait({task}, timeout=poll)
                 if done:
                     return task.result()
-                await self.raise_if_cancelled()
+                try:
+                    await self.raise_if_cancelled()
+                except (SQLAlchemyError, OSError) as exc:  # as the heartbeat does: ask again
+                    log.warning("cancel check failed", extra={"error_type": type(exc).__name__})
         finally:
             if not task.done():
                 task.cancel()
@@ -157,7 +162,9 @@ class Worker:
             )
             return
         lost = asyncio.Event()
-        # The task copies the context, so the job's model calls count against its owner.
+        # The task copies the context, so the job's model calls count against its owner, and its
+        # text work takes the owner's turn without giving up.
+        isolation.set_caller(ctx.owner_id, wait_seconds=None)
         token = set_meter(self.ledger.meter(ctx.owner_id))
         running = asyncio.ensure_future(handler(ctx))
         reset_meter(token)

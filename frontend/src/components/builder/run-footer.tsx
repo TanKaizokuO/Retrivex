@@ -4,7 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useStore } from "zustand";
 
 import { useBuilder } from "@/components/builder/context";
-import { nodeTitles } from "@/components/builder/node-info";
+import { nodeTitles, STUB_MODEL } from "@/components/builder/node-info";
 import { Facts } from "@/components/project/facts";
 import { ProviderBadge } from "@/components/provider-badge";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -25,21 +25,23 @@ const WORDS: Record<Run["status"], string> = {
   cancelled: "Cancelled",
 };
 
-/** The output of the first node of a type that has one. */
-function outputOf(run: Run, type: string): Record<string, unknown> {
-  const node = Object.values(run.node_states).find(
-    (n) => n.type === type && n.output,
-  );
-  return node?.output ?? {};
+/** A figure added up over every node of a type; null when one of them does not say it. */
+function total(run: Run, type: string, key: string): number | null {
+  const nodes = Object.values(run.node_states).filter((n) => n.type === type);
+  let sum = 0;
+  for (const node of nodes) {
+    const value = node.output?.[key];
+    if (typeof value !== "number") return null;
+    sum += value;
+  }
+  return nodes.length > 0 ? sum : null;
 }
 
-const asNumber = (value: unknown) => (typeof value === "number" ? value : null);
-
 function counts(run: Run) {
-  const chunks = asNumber(outputOf(run, "chunker").chunks);
-  const embedder = outputOf(run, "embedder");
-  const all = asNumber(embedder.chunks);
-  const fresh = asNumber(embedder.embedded_now);
+  // A pipeline has one chunker; it may have several embedders, each with its own vectors.
+  const chunks = total(run, "chunker", "chunks");
+  const all = total(run, "embedder", "chunks");
+  const fresh = total(run, "embedder", "embedded_now");
   return {
     chunks,
     embedded: fresh,
@@ -63,6 +65,9 @@ function partialNotes(run: Run, names: ReadonlyMap<string, string>): string[] {
 function Result({ run }: { run: Run }) {
   const { store, rules } = useBuilder();
   const dirty = useStore(store, (s) => s.dirty);
+  const version = useStore(store, (s) => s.version);
+  const moved =
+    version !== undefined && run.version != null && run.version !== version;
   const names = nodeTitles(store.getState().nodes, rules);
   const answers = run.output?.answers ?? [];
   const notes = [
@@ -96,6 +101,7 @@ function Result({ run }: { run: Run }) {
         <span className="text-muted">
           {isRunning(run.status) ? "Running" : "Results are from"} version{" "}
           {run.version ?? "Not available"}
+          {moved ? `; the pipeline is now version ${version}` : ""}
           {dirty ? "; changes made here since are not in them" : ""}.
         </span>
       </p>
@@ -152,7 +158,9 @@ function Result({ run }: { run: Run }) {
                 {answer.status === "partial" ? "Partial" : "Not written"}
               </Badge>
             )}
-            {answer.provider && <ProviderBadge provider={answer.provider} />}
+            {answer.provider && (
+              <ProviderBadge provider={answer.provider} stub={STUB_MODEL} />
+            )}
           </h3>
           {answer.text ? (
             <p

@@ -438,5 +438,21 @@ async def test_upload_slots_are_released_after_an_error_a_disconnect_and_a_cance
 async def test_uploads_that_are_not_kept_take_no_slot(signed_in: uuid.UUID) -> None:
     api = Stubbed(read_all, max_concurrent_uploads_per_user=1)
     api.slots[signed_in] = 1
-    assert status_of(await api.call("/api/v1/analyze", body_of(b"x"))) == 200
+    assert status_of(await api.call("/api/v1/datasets/import", body_of(b"x"))) == 200
     assert status_of(await api.call(DOCUMENTS, body_of(b"x"))) == 429
+
+
+@pytest.mark.parametrize("path", ["/api/v1/analyze", "/api/v1/analyze/corpus"])
+async def test_an_analysis_upload_takes_a_slot(signed_in: uuid.UUID, path: str) -> None:
+    """Its extraction and analysis are as expensive as a stored upload's."""
+    api = Stubbed(read_all, max_concurrent_uploads_per_user=1)
+    api.slots[signed_in] = 1
+    sent = await api.call(path, body_of(b"x"))
+    assert status_of(sent) == 429
+    assert error_of(sent)["details"] == {"reason": "too_many_uploads"}
+
+
+def test_a_slow_upload_has_as_long_as_the_web_server_gives_it() -> None:
+    # `frontend/server-preload.mjs` allows a request 3600 s; a slow upload within the size
+    # limits needs more than the 600 s it used to get.
+    assert Settings(environment="test").upload_body_timeout_seconds == 3600

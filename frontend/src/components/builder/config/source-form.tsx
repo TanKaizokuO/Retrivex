@@ -11,6 +11,10 @@ import { useStore } from "zustand";
 import { useBuilder } from "@/components/builder/context";
 import type { NodeConfigProps } from "@/components/builder/slots";
 import { isPipelineQuery } from "@/components/pipelines/queries";
+import {
+  DOCUMENTS_POLL_MS,
+  isProcessing,
+} from "@/components/project/file-list";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui/field";
@@ -135,7 +139,11 @@ function DocumentList({
         query: { page, per_page: PAGE },
       },
     },
-    { placeholderData: keepPreviousData },
+    {
+      placeholderData: keepPreviousData,
+      refetchInterval: (query) =>
+        isProcessing(query.state.data?.items) ? DOCUMENTS_POLL_MS : false,
+    },
   );
   if (!documents.data) {
     return documents.isError ? (
@@ -353,6 +361,8 @@ export function SourceForm({ nodeId, config, onChange }: NodeConfigProps) {
             key={`add-${projectId}`}
             projectId={projectId}
             onStored={(ids) => {
+              // The graph may not change, but what the check reads of the project did.
+              store.getState().checkAgain();
               // Read now: the choice may have changed while the upload ran.
               const now = store
                 .getState()

@@ -62,6 +62,16 @@ export const PipelineNode = memo(function PipelineNode({
     (s) => nodeTitles(s.nodes, rules).get(id) ?? "",
   );
   const run = useStore(store, (s) => s.runStates[id]);
+  // What the run says may be of another graph than the one shown.
+  const outdated = useStore(store, (s) => {
+    const state = s.runStates[id];
+    // A node the run does not hold says nothing of it.
+    if (!state || (state.status === "not_run" && !state.message)) return null;
+    if (s.version !== undefined && (s.runVersion ?? s.version) !== s.version) {
+      return `version ${s.runVersion}`;
+    }
+    return s.dirty ? "before your changes" : null;
+  });
   const faulty = useStore(store, (s) =>
     Boolean(s.report?.errors.some((issue) => issue.node_id === id)),
   );
@@ -145,7 +155,14 @@ export const PipelineNode = memo(function PipelineNode({
             type="button"
             className={ICON_BUTTON}
             aria-label={`Delete ${title}`}
-            onClick={() => store.getState().removeNode(id)}
+            onClick={(event) => {
+              // The button goes with the node: the focus goes to the canvas, as for the key.
+              const canvas = event.currentTarget.closest<HTMLElement>(
+                '[role="region"]',
+              );
+              store.getState().removeNode(id);
+              canvas?.focus();
+            }}
           >
             <Trash2 aria-hidden className="size-4" />
           </button>
@@ -164,6 +181,7 @@ export const PipelineNode = memo(function PipelineNode({
         )}
       >
         {runStatusText(run)}
+        {outdated && ` (${outdated})`}
       </p>
       <Handle
         type="source"

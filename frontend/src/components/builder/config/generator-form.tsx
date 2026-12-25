@@ -1,6 +1,7 @@
 "use client";
 
 import { NumberField } from "@/components/builder/config/fields";
+import { STUB_MODEL } from "@/components/builder/node-info";
 import type { NodeConfigProps } from "@/components/builder/slots";
 import { ProviderBadge } from "@/components/provider-badge";
 import { Button } from "@/components/ui/button";
@@ -49,10 +50,8 @@ export function GeneratorForm({
       ) : (
         <div className="flex flex-col items-start gap-1 text-13">
           <p className="text-xs font-medium">Model</p>
-          <ProviderBadge provider="fake" />
-          <p>
-            Offline stub model: no language model is configured on this server.
-          </p>
+          <ProviderBadge provider="fake" stub={STUB_MODEL} />
+          <p>No language model is configured on this server.</p>
           {model !== null && (
             <Button size="sm" onClick={() => onChange({ model: null })}>
               Remove the stored model {model}

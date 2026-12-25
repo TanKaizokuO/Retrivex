@@ -180,6 +180,7 @@ async def run_pipeline_test(
     if outcome.rerank is not None and outcome.rerank.status != "ok":
         notes.append(f"rerank {outcome.rerank.status}: {outcome.rerank.error}")
 
+    await session.commit()  # no connection is held while the model writes and judges
     with trace.stage("generate", context_chunks=len(context)) as stage:
         answer = await generate_answer(
             model_llm,
@@ -320,6 +321,7 @@ async def run_chunk_judge(
             details={"reason": "too_many_chunks", "max": MAX_JUDGE_CHUNKS},
         )
     model_llm = llm or get_llm(settings)
+    await session.commit()  # no connection is held while the model is waited for
     try:
         judgement = await judge_chunks(model_llm, query, texts, model=model)
     except ProviderError as exc:

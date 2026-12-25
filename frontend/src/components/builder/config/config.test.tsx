@@ -178,6 +178,36 @@ describe("node forms", () => {
     expect(field("Question rewrite")).toBeDisabled();
   });
 
+  it("shows a stored rewrite that clashes with the strategy, to be removed", () => {
+    const config = open("retriever", {
+      primary: "multi_query",
+      augmentation: "hyde",
+    });
+    expect(field("Question rewrite")).toBeEnabled();
+    expect(field("Question rewrite")).toHaveValue("hyde");
+    set("Question rewrite", "");
+    expect(config()).toMatchObject({ augmentation: null });
+    expect(field("Question rewrite")).toBeDisabled();
+  });
+
+  it("takes text a number field cannot read for an error, not for Auto", () => {
+    const config = open("retriever", { top_k: 8 });
+    const input = field("Results (top K)");
+    // A browser reports "" for text it cannot parse, such as "8e".
+    Object.defineProperty(input, "validity", { value: { badInput: true } });
+    fireEvent.change(input, { target: { value: "" } });
+    expect(config()).toMatchObject({ top_k: 8 });
+    expect(screen.getByText(/Not applied/)).toBeInTheDocument();
+  });
+
+  it("says so for unreadable text typed into an empty field, on leaving it", () => {
+    open("retriever");
+    const input = field("Results (top K)");
+    Object.defineProperty(input, "validity", { value: { badInput: true } });
+    fireEvent.focusOut(input);
+    expect(screen.getByText(/Not applied/)).toBeInTheDocument();
+  });
+
   it("refuses to keep more results than are reranked", () => {
     const config = open("reranker", { top_n: 10, top_k: 5 });
     set("Results to keep (top K)", "11");

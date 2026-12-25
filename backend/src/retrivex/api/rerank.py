@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, Request
 
-from retrivex.auth.deps import CurrentUser, current_user
+from retrivex.auth.deps import CurrentUser, DbSession, current_user
 from retrivex.config import Settings
 from retrivex.providers.llm.base import LLM
 from retrivex.ratelimit import charge_estimate, limit_model_calls
@@ -85,7 +85,9 @@ async def rerank_methods() -> RerankMethodsOut:
 
 
 @router.post("/rerank", response_model=RerankOut, dependencies=[Depends(limit_model_calls)])
-async def rerank(body: RerankRequest, request: Request, user: CurrentUser) -> RerankOut:
+async def rerank(
+    body: RerankRequest, request: Request, user: CurrentUser, session: DbSession
+) -> RerankOut:
     """Rerank caller-supplied documents. A method that cannot run here is 400
     `reranker_unavailable`; a model failure is 502 `reranker_failed`; partial results are labelled
     (`status`, `scored`). Nothing is ranked by invented scores."""
@@ -95,6 +97,7 @@ async def rerank(body: RerankRequest, request: Request, user: CurrentUser) -> Re
         settings, llm, body.method, body.model, body.parameters, len(body.documents)
     )
     await charge_estimate(request, user, calls)
+    await session.close()  # no connection is held while the model is waited for
     outcome = await rerank_service.run_rerank(
         settings,
         query=body.query,

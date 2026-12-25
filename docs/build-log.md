@@ -1884,6 +1884,65 @@ Follow-ups:
 - With a 409 for a second analysis (P38a), the rules run should follow the running job as the AI run does.
 - `components/builder` and `app/pipelines` were not on this base, so they were not checked; `app/analyze` was, with nothing to report.
 
+## Review B4 fixes — backend hardening — DONE
+
+Features: X-AUTH-01, X-JOB-01, X-BEN-01, F-DOC-04, F-DOC-05, F-DOC-08, F-ANL-01, F-CHK-01.
+
+The eight findings of the review of P38a.
+
+1. **Connections:** suggest profile, recommend and explain, rerank, the three evaluate routes, similar chunks, pipeline
+   test, chunk judge, `run_query` (query, evaluation runs, pipeline nodes) and the document download close or commit
+   their session before they wait for a slot, a model or a slow client. Chunking preview, the analyze routes, the job
+   event stream and register/login already did.
+2. **Quota lock:** datasets have their own lock. An upload writes its files with no lock and no connection, then admits
+   them in one short transaction; a batch far over the limit stops writing early. A lock wait is at most 5 s (429
+   `busy` with `Retry-After`).
+3. **Compute pool:** one child per user; a request waits `RETRIVEX_COMPUTE_WAIT_SECONDS` (30), then 429 `busy`; a job
+   waits as long as it must. `/analyze*` uploads take an upload slot. Analysis, profile and recommend work for a client
+   that has gone is cancelled and its child killed.
+4. **Extracted text** is checked against the storage limit under the quota lock; over it the document fails with a
+   message and stores no text.
+5. **Slow uploads:** the body limit is 3600 s, as the web server's. The proxy's "interrupted" message names time.
+6. **Synthesis:** queued and running syntheses count towards the dataset limit, and the job checks before its calls.
+7. A failed cancel check is logged and made again.
+8. **Chunk answers** send each metadata string once, under a 256 MB limit of their own; chunks are unchanged.
+
+Deviations and decisions:
+- **Lock order**, written in `services/quota.py`: quota lock, job lease, document rows, project row. That is what the
+  code does; the fix plan named the project row second. Deleting a project is the exception.
+- Jobs wait 60 s for a quota lock, requests 5 s: a job's text is extracted or its questions are paid for by then.
+- New text counts by its UTF-8 length before it is stored, which is at least what PostgreSQL will use.
+- One user's analyses can now make their own profile, or their own request during their own chunk job, answer 429.
+- A client that has gone is logged as status 499.
+- **Changed tests:** `test_body_limit` used `/api/v1/analyze` as the upload that takes no slot (now
+  `/api/v1/datasets/import`); the fake child in `test_compute` answers in the new chunk format.
+- No migration, no new dependency, no contract change. New reasons only: `busy`, and `too_many_uploads` on `/analyze*`.
+  Frozen file `src/server/api-proxy.ts` changed in its own commit.
+
+Tests were run on the old code first and failed, except: an unexpected upload error leaving nothing, the three rounds of
+upload, reprocess, analysis and deletion at once, reprocessing not counting the old text, and the proxy passing on a
+408 (all held before). The turn tests failed there only because the functions did not exist.
+
+Measured with one user sending four 32 MB corpus analyses, a ZIP of 1,000 files, 20 datasets and 30 profiles, another
+user's `/auth/me` every 0.25 s (16 cores, other work running), before → after: median 15.5 s → 10 ms, worst 30.3 s →
+125 ms, 25 answers of 500 → none. After the fix the same order gives the ZIP `too_many_uploads` and the profiles
+`busy`, because the analyses hold that user's upload slots and child; with the ZIP sent first it is stored and the
+worst `/auth/me` is 58 ms. Chunk answer for 5M characters under six levels of long headings: 111 → 24 MB; the largest
+ordinary one found, 38 MB.
+
+Acceptance: `make check` (2,235 backend unit, 656 frontend), `pnpm build`, `gitleaks` clean; the integration files
+touched by the change, not the whole suite. By hand on the running API: the load above, and an analysis abandoned after
+8 s left no child process.
+
+Not verified: the whole integration suite; the new messages in a browser; a real model; more than one API process.
+
+Follow-ups:
+- Requests still wait for an extraction slot without a limit, and one user can hold several of those.
+- A job waiting for its owner's turn holds a worker slot.
+- Deleting a project locks its row and then its documents, so it can deadlock with work on those documents.
+- A refusal sent before a large body is read can reach a client that is still sending as a connection reset.
+- Frontend: show `busy` and `too_many_uploads` on the analyze page.
+
 ## P38b — Docker images, compose stack, demo seed, smoke test — DONE
 
 Features: X-DEMO-01.
@@ -1970,3 +2029,39 @@ Follow-ups:
 - Other places still say "Stub LLM" where the tester says "Offline stub model".
 - `Button` keeps one line whatever class is passed (`cn` does not merge); long labels need an inner span.
 - "Show the node" selects the node, but focus returns to "Export code".
+
+## Review F3a fixes — the pipeline builder's core — DONE
+
+The 12 accepted findings of the builder core review. Each got a test that failed on the old code first: 3 integration tests, and 40 frontend tests of which 39 failed on the old sources (the other pins what must not change). No migration and no dependency; contract regenerated; no other frozen file changed.
+
+1. **A save names the version it holds.** `PipelineUpdate` and `PipelineRunRequest` take an optional `expected_version`, compared under the row lock; a mismatch is 409 `version_changed` with `current_version`, and nothing is saved or started. The builder sends the version it last loaded or saved, reads the pipeline again on 409 and keeps the edits. "Replace it" sends the version the dialog names. A launch checks for a newer copy before it saves.
+2. **Another version is taken over only with nothing to lose:** no unsaved change and no redo entry. Otherwise the banner stays, with "Load the other version".
+3. **The store knows the stored version.** Nodes and footer say when the shown results are of another version or of the graph before unsaved changes. After the graph is replaced, an ended run is not mapped onto the new nodes; a run of the same, unchanged version stays.
+4. **Documents added on the Source node** ask for the check again in both modes, and again when processing ends. The node's document list polls while one is pending.
+5. **A primary that rewrites the question** drops an excluding rewrite in `technique-ops`, so every way of choosing it applies the rule. A stored clash is shown in the form and can be removed.
+6. **"Embedded" and "Skipped (cached)" add up all embedders;** "Not available" if one has no figure.
+7. **A run names the version** (see 1); a 409 reads the pipeline again and says nothing was started.
+8. **A server copy equal to what was last sent,** or to what is shown, counts as saved.
+9. **Save, Run and Export share one save state;** a successful save or loading the other version clears its error.
+10. **Keyboard:** focus goes to the canvas after the bin button; Undo and Redo use `aria-disabled`; Delete and Backspace on a control inside a node do nothing.
+11. **Unreadable text in a number field** ("8e") is an error, not Auto.
+12. **Without a language model** the generator node, its form and the answer badge say "Offline stub model".
+
+Also: an answer older than the last save no longer replaces the canvas; a successful save dismisses the "unsaved changes" warning of a page left meanwhile; "Show the node" in the export dialog ends with the focus on the node.
+
+Decisions:
+- Only nodes, edges and settings raise `version`, so two saves in a row, a rename or a change of project raise no false conflict. The builder's project PATCH sends no `expected_version`: it holds no graph.
+- "Equal" in 8 allows for what the server adds: schema defaults from the vocabulary, empty values, and `queries_per_month` 1000 (written in `store.ts`).
+- 11 covers the builder. `NumberField` reads `validity.badInput`; the chunker node's shared panel already refuses an empty number (checked by hand).
+
+**Changed test:** `store.test.ts` "takes the server's copy once the edits that held it back are undone" made its edit with `updateConfig` and `undo`, which leaves a redo entry that finding 2 says to keep. It now renames and renames back; the expectations are the same. `save-button.test.tsx` adds `dismiss` to its `sonner` mock.
+
+Acceptance: `make check` (2,226 backend, 2 deselected; 745 frontend), `pnpm build`, integration `test_pipelines_crud`, `test_pipeline_runs`, `test_pipeline_resume`, `test_pipeline_services`, `test_pipeline_test_api` (90 passed). By hand, production build, offline stub model, headless Chrome with two windows on one pipeline: a behind window's save refused and then replaced (1); its Run refused with nothing started (7); redo kept until "Load the other version" (2); "(version 4)" and "now version 5" after a save (3); a pasted text on the Source node turned the check to Ready with no edit (4); "8e" and a lone "e" refused (11); Delete and focus (10); the stub wording (12). Screenshots at 360 and 1280 px, light and dark, no horizontal overflow; the console showed the 401 before sign-in and the two expected 409s.
+
+Not verified: findings 5, 6, 8 and the export dialog by hand (tests only); a screen reader; browsers other than Chrome; a real model. `make test-int` was not run as a whole.
+
+Follow-ups:
+- A rename made elsewhere raises no version, so a later save still writes the builder's older name.
+- `mergeGraph` sets technique lists without `technique-ops`, so a merge can still leave a clashing rewrite (round F3b owns it).
+- Number fields outside the builder (project query and chunk panels, visualizer, synthesize dialog) were not checked for unreadable text.
+- A successful save does not close an earlier "Not saved" toast; it goes by its own timer.

@@ -239,12 +239,13 @@ async def synthesize_dataset(
     """Queue `dataset.synthesize`: question and answer pairs with evidence from the project's
     documents, stored as a `synthetic` dataset (the dataset id is in the job result)."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
-    await quota.require_dataset_room(session, request.app.state.settings, user.id)
+    settings = request.app.state.settings
+    await quota.require_dataset_room(session, settings, user.id, pending=dataset_service.JOB_KIND)
     if body.mode != "offline":
         calls = synth.max_llm_calls(body.n)
-        paid = call_estimates.paid_llm(request.app.state.settings)
+        paid = call_estimates.paid_llm(settings)
         await request.app.state.usage.require(user.id, paid * calls)
-    job_id = await dataset_service.enqueue_synthesis(session, user, project, body)
+    job_id = await dataset_service.enqueue_synthesis(session, settings, user, project, body)
     return JobAccepted(job_id=job_id)
 
 

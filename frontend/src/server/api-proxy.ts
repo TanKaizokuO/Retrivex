@@ -55,7 +55,7 @@ const TIMEOUT_ERRORS = new Set([
 ]);
 
 export const UPLOAD_INTERRUPTED =
-  "The upload was interrupted. The file may be over the size limit.";
+  "The upload was interrupted. It may have taken too long, or the file may be over the size limit.";
 export const REQUEST_INTERRUPTED =
   "The request was interrupted. It may be over the size limit.";
 const UNREACHABLE = "The API could not be reached.";

@@ -9,8 +9,9 @@ dependency, so both checks have to happen here:
 - a cost request holds a few numbers, so its cap is much smaller and over it is 422, like any
   other invalid estimate request (a large one only builds a large list of validation errors);
 - an upload route without a valid session is refused before its body is read;
-- so is an upload that stores documents when its user is at a storage limit, and one more than
-  the uploads a user may have in flight (429, per server process);
+- so is an upload that stores documents when its user is at a storage limit;
+- one more than the uploads a user may have in flight, stored or only analysed, is 429 (counted
+  per server process);
 - a body that pauses too long, or takes too long as a whole, is 408. Timing stops with the last
   byte: an event stream then waits in `receive()` for the disconnect as long as it likes.
 
@@ -72,6 +73,14 @@ def upload_kind(method: str, path: str) -> Upload | None:
     return next((kind for pattern, kind in _UPLOAD_ROUTES if pattern.fullmatch(path)), None)
 
 
+def takes_a_slot(method: str, path: str) -> bool:
+    """Whether this upload is one of the user's few in flight: kept, or read and analysed."""
+    return stores_documents(method, path) or (
+        method == "POST" and _ANALYSIS_ROUTES.fullmatch(path.removesuffix("\n")) is not None
+    )
+
+
+_ANALYSIS_ROUTES = re.compile(r"/api/v1/analyze(/corpus)?")
 _STORING_ROUTES = re.compile(rf"(/api/v1|{_PROJECT})/documents(/zip|/batch)?")
 
 
@@ -139,7 +148,7 @@ class BodyLimitMiddleware:
             else settings.upload_body_timeout_seconds
         )
         guard = _Guard(receive, send, limit, too_large, settings.body_idle_timeout_seconds, total)
-        if not storing or user_id is None:
+        if user_id is None or not takes_a_slot(scope["method"], path):
             await guard.serve(self.app, scope)
             return
         slots: dict[uuid.UUID, int] = scope["app"].state.upload_slots

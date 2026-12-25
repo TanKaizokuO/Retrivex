@@ -47,6 +47,7 @@ export interface BuilderSource extends WireGraph {
   id: string;
   name: string;
   project_id?: string | null;
+  version?: number;
   updated_at?: string;
   settings?: PipelineSettings;
 }

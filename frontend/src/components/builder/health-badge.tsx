@@ -7,7 +7,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { Popover } from "radix-ui";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "zustand";
 
 import { useBuilder } from "@/components/builder/context";
@@ -17,6 +17,7 @@ import {
   type BuilderState,
   type Report,
 } from "@/components/builder/store";
+import { isProcessing, useDocuments } from "@/components/project/file-list";
 import { Button } from "@/components/ui/button";
 import { useCloseOnHide } from "@/components/ui/overlay";
 import { api, toApiError } from "@/lib/api/client";
@@ -51,6 +52,22 @@ export function checkedBody(state: BuilderState): string {
   });
 }
 
+/**
+ * A document that finishes processing changes what the check would find, not the graph: the
+ * newest page of the project's documents is watched while one is being processed.
+ */
+function useCheckAfterProcessing() {
+  const { store } = useBuilder();
+  const projectId = useStore(store, (s) => s.projectId);
+  const documents = useDocuments(projectId ?? "", 1, projectId !== null);
+  const processing = isProcessing(documents.data?.items);
+  const was = useRef(false);
+  useEffect(() => {
+    if (was.current && !processing) store.getState().checkAgain();
+    was.current = processing;
+  }, [store, processing]);
+}
+
 /** Green, yellow or red from the server's check, made shortly after the graph changes. */
 export function HealthBadge() {
   const { store, rules } = useBuilder();
@@ -58,6 +75,7 @@ export function HealthBadge() {
   const request = useLatestRequest<Report>();
   const [open, setOpen] = useState(false);
   useCloseOnHide(open, () => setOpen(false));
+  useCheckAfterProcessing();
 
   const check = useEffectEvent((key: string) => {
     request.run(

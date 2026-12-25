@@ -10,6 +10,7 @@ analysis is stored on the project.
 
 import logging
 import uuid
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
@@ -315,12 +316,14 @@ async def analyze_project(
     priority: str,
     budget: str,
     ctx: JobContext | None = None,
+    guard: Callable[[Coroutine[Any, Any, dict[str, Any]]], Awaitable[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Analyse every document of the project with its real size and the caller's priority and
     budget; store the result on the project unless every document failed.
 
     No transaction is open while computing. With ``ctx`` (a job) the computation stops when the
-    job is cancelled, and nothing is stored once the job no longer holds its lease."""
+    job is cancelled, and nothing is stored once the job no longer holds its lease. A request
+    passes ``guard``, which stops the computation, and nothing else, when its client has gone."""
     # Before anything is read: a document that changes from here on counts as changed.
     stamps = await project_state.document_stamps(session, project.id)
     await _check_text_size(session, settings, project)
@@ -335,7 +338,9 @@ async def analyze_project(
     work = analyze_sources(
         settings, sources, priority=priority, budget=budget, file_count=len(sources)
     )
-    result = await (work if ctx is None else ctx.abort_on_cancel(work))
+    if ctx is not None:
+        guard = ctx.abort_on_cancel
+    result = await (work if guard is None else guard(work))
     result["project_id"] = str(project.id)
     if result["status"] != "failed":
         if ctx is not None and not await queue.lock_lease(session, ctx.job_id, ctx.lease):

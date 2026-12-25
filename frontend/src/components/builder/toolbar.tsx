@@ -75,6 +75,9 @@ function Name() {
   );
 }
 
+/** `aria-disabled` alone looks like a button that is busy. */
+const NOTHING_TO_DO = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+
 export function Toolbar({ slots }: { slots: BuilderSlots }) {
   const { store } = useBuilder();
   const canUndo = useStore(store, (s) => s.past.length > 0);
@@ -95,7 +98,9 @@ export function Toolbar({ slots }: { slots: BuilderSlots }) {
       <Name />
       <Button
         size="sm"
-        disabled={!canUndo}
+        // Not `disabled`: the last Undo would drop the focus it has.
+        aria-disabled={!canUndo || undefined}
+        className={canUndo ? undefined : NOTHING_TO_DO}
         aria-keyshortcuts="Control+Z Meta+Z"
         onClick={() => store.getState().undo()}
       >
@@ -104,7 +109,8 @@ export function Toolbar({ slots }: { slots: BuilderSlots }) {
       </Button>
       <Button
         size="sm"
-        disabled={!canRedo}
+        aria-disabled={!canRedo || undefined}
+        className={canRedo ? undefined : NOTHING_TO_DO}
         aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
         onClick={() => store.getState().redo()}
       >
