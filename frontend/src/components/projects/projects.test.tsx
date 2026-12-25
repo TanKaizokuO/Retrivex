@@ -1,3 +1,4 @@
+// covers: F-UI-07, F-UI-09
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

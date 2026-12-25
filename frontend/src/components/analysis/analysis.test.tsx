@@ -1,4 +1,5 @@
 // covers: F-UI-23
+// covers: F-UI-20, F-UI-21, F-UI-22
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

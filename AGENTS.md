@@ -30,12 +30,16 @@ Retrivex is a RAG pipeline builder, recommender and benchmark harness. Canonical
 - API contract: after changing a route or schema (or merging a branch that did), run `make contract-gen`
   and commit `frontend/src/lib/api/{openapi.json,schema.d.ts}`; never merge them by hand. `make contract`
   (part of `make check`) and `tests/unit/test_openapi_cli.py` fail when they are out of date.
+- Generated documents: `cd backend && uv run retrivex docs` writes `docs/api.md` and the marked blocks of
+  `README.md` and `docs/write-up.md`; run it after changing a route (`--check` and `tests/unit/test_docs_sync.py`
+  fail when they are out of date).
 - `make db-up` / `make db-down`, `make dev-api`, `make dev-web`.
 - Dependencies only via `uv add` / `uv add --dev` / `pnpm add`; commit the lockfiles. A new runtime dependency
   needs a line in the build log.
 - Long jobs (> 2 min: Docker builds, e2e, sweeps): run in the background writing `logs/<name>.log` and
   `logs/<name>.done`; check once, never sleep-poll.
-- Spec helpers: `scripts/spec-slice.sh ID...`, `scripts/feature-coverage.sh` (informational until P39).
+- Spec helpers: `scripts/spec-slice.sh ID...`, `scripts/feature-coverage.sh --strict` (every ID of
+  `docs/features.md` that is not deferred needs a tagged test).
 
 ## Conventions (BUILD_PLAN.md section 4.3)
 - Python: full type hints, mypy + ruff clean, Pydantic v2 (`extra="forbid"` on requests), SQLAlchemy 2.0 typed

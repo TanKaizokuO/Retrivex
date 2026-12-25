@@ -2065,3 +2065,38 @@ Follow-ups:
 - `mergeGraph` sets technique lists without `technique-ops`, so a merge can still leave a clashing rewrite (round F3b owns it).
 - Number fields outside the builder (project query and chunk panels, visualizer, synthesize dialog) were not checked for unreadable text.
 - A successful save does not close an earlier "Not saved" toast; it goes by its own timer.
+
+## P39a — generated and factual documents — DONE
+
+Features: F-UI-01, F-UI-02, F-UI-03, F-UI-05, F-UI-07, F-UI-09, F-UI-17, F-UI-20, F-UI-21, F-UI-22, F-UI-24
+(tags and one new test file for the shell). Documents only besides the `routes` and `docs` commands: no migration, no
+dependency, no change of product behaviour.
+
+- `retrivex docs [--check]` writes `docs/api.md` (112 routes, 13 public; auth and model-calling read from the
+  dependencies) and the `<!-- generated:NAME -->` blocks of `README.md` and `docs/write-up.md`.
+- New: `docs/features.md` (214 IDs: 197 built, 4 partly, 13 deferred), `docs/architecture.md`,
+  `docs/found-and-fixed.md`. `scripts/feature-coverage.sh --strict` reads `features.md`, so it works without the
+  specification.
+
+Decisions:
+- The verdict sentence comes from `bench/results/heldout_comparison.json` first and from the in-sample calibrations only
+  when there is no held-out result. The keyword parity figure in the blocks is computed from the parity results.
+- `docs/write-up.md` does not exist yet (P39b writes it); `--check` skips a file that does not exist. `README.md` has
+  the three blocks already; P39b keeps the markers when it rewrites the text.
+- The test for home-directory paths skips `RESEARCH.md`, which holds such paths and is never edited.
+- "built" in `features.md` means code and a tagged test. The tags that existed before this phase were not read again.
+- Partly built: F-EMB-01 (no Voyage provider), F-RRK-06 (the FlashRank name runs BM25, D24), F-UI-01 (no fade-in
+  between pages), F-UI-47 (pgvector only).
+
+IDs without a proving test: the 13 deferred ones, F-RET-07, 08, 10, 12, 13, 14, 15, 16, F-RRK-04, 09, F-CHK-13,
+F-UI-18, F-UI-29. Every other ID has a tag.
+
+Acceptance: `make check` exit 0 (backend 2,290 passed, 1 skipped, 2 deselected; frontend 750 tests in 68 files);
+`retrivex docs --check` up to date; `feature-coverage.sh --strict` 201 of 201. Every test named in `found-and-fixed.md`
+was run: 105 unit, 35 integration (database `rtx_p37_1`) and 7 frontend tests passed.
+
+Not verified: the whole integration suite; `docker compose config` on an exported bundle (no Docker in this round); the
+Mermaid diagram was not rendered; the statements of `architecture.md` were checked by reading the code, not by running
+the stack.
+
+Product bugs: none new found. The known ones are listed under "Known limits" in `architecture.md`.
