@@ -256,11 +256,9 @@ async def _source(node: SourceNode, ctx: RunContext, job: JobContext) -> NodeRes
     )
 
 
-async def _store_corpus_config(
-    job: JobContext, ctx: RunContext, config: dict[str, Any], model_id: str
-) -> None:
-    """Remember on the project how it is now chunked and embedded, as a chunk run does:
-    otherwise `/query` would look for vectors that are gone."""
+async def _store_chunking(job: JobContext, ctx: RunContext, config: dict[str, Any]) -> None:
+    """Remember on the project how it is now chunked, as a chunk run does. Its embedding model
+    changes later, once every chunk has a vector of the new one (`_embedder`)."""
     async with job.sessionmaker() as session:
         if not await queue.lock_lease(session, job.job_id, job.lease):
             raise JobCancelledError(str(job.job_id))
@@ -273,12 +271,54 @@ async def _store_corpus_config(
         ).scalar_one_or_none()
         if project is None:
             raise _fail("project_missing", "The project of this run no longer exists")
-        project.corpus_config = {
-            **project.corpus_config,
-            "chunking": config,
-            "embedding_model": model_id,
-        }
+        project.corpus_config = {**project.corpus_config, "chunking": config}
         await session.commit()
+
+
+async def _missing_chars(
+    job: JobContext, ctx: RunContext, ids: list[uuid.UUID], model_id: str
+) -> int:
+    """The characters of these documents' chunks that have no vector of the model yet."""
+    async with job.sessionmaker() as session:
+        total = await session.execute(
+            text(
+                "SELECT coalesce(sum(char_length(coalesce(c.embed_text, c.text))), 0) "
+                "FROM chunks c WHERE c.project_id = :p "
+                "AND c.document_id = ANY(CAST(:docs AS uuid[])) AND NOT EXISTS "
+                "(SELECT 1 FROM chunk_embeddings e "
+                "WHERE e.chunk_id = c.id AND e.model_id = :m)"
+            ),
+            {"p": ctx.project_id, "docs": ids, "m": model_id},
+        )
+        return int(total.scalar_one())
+
+
+async def _embed(
+    job: JobContext, ctx: RunContext, ids: list[uuid.UUID], embedder: Embedder
+) -> tuple[embedding_service.EmbedReport, int]:
+    """Give these documents' chunks their missing vectors; with the report, the characters that
+    were missing one."""
+    # Two nodes embedding with one model would both find the same chunks missing and both pay.
+    async with ctx.locks.setdefault(f"embed:{embedder.model_id}", asyncio.Lock()):
+        chars = await _missing_chars(job, ctx, ids, embedder.model_id)
+        report = await embedding_service.embed_missing(
+            job.sessionmaker,
+            ctx.project_id,
+            embedder,
+            check_cancel=job.raise_if_cancelled,
+            document_ids=ids,
+        )
+    return report, chars
+
+
+async def _project_embedder(job: JobContext, ctx: RunContext, own_model: str) -> Embedder | None:
+    """The embedder of the project's model, when it is not the run's."""
+    async with job.sessionmaker() as session:
+        project = await session.get(Project, ctx.project_id)
+    if project is None or project.owner_id != ctx.owner_id:
+        raise _fail("project_missing", "The project of this run no longer exists")
+    model_id = chunking_service.resolve_embedding_model(project, None, job.settings)
+    return None if model_id == own_model else get_embedder(model_id, job.settings)
 
 
 async def _chunker(node: ChunkerNode, ctx: RunContext, job: JobContext) -> NodeResult:
@@ -289,8 +329,11 @@ async def _chunker(node: ChunkerNode, ctx: RunContext, job: JobContext) -> NodeR
     spec = get_spec(config.method)
     llm = get_llm(job.settings) if spec.needs_llm else None
     source = next(n for n in ctx.graph.nodes if isinstance(n, SourceNode))
+    also: Embedder | None = None
     if source.config.mode == "project":
-        await _store_corpus_config(job, ctx, config.model_dump(mode="json"), model_id)
+        await _store_chunking(job, ctx, config.model_dump(mode="json"))
+    else:  # before any chunk is replaced: an unusable model fails the node with the index intact
+        also = await _project_embedder(job, ctx, embedder.model_id)
 
     report = await chunking_service.ensure_chunks(
         job, ctx.project_id, config, embedder, llm, document_ids=ids
@@ -330,6 +373,20 @@ async def _chunker(node: ChunkerNode, ctx: RunContext, job: JobContext) -> NodeR
             spent = None
         cost = None if spent is None or cost is None else cost + float(spent)
 
+    # Re-chunking removed the vectors of the project's model: without them the listed documents
+    # would drop out of the project's search.
+    project_model: dict[str, Any] | None = None
+    if also is not None:
+        embedded, chars = await _embed(job, ctx, ids, also)
+        if embedded.failed:
+            message = f"{embedded.failed} chunks have no vector of the project's model"
+            raise _fail("embedding_incomplete", message)
+        project_model = {"model": also.model_id, "embedded_now": embedded.embedded}
+        if embedded.embedded:
+            spent = _token_cost(chars, also)
+            cost = None if cost is None else cost + spent
+            provider, model = provider or also.provider, model or also.model_id
+
     notes = []
     if report.context_failures:
         notes.append(
@@ -348,6 +405,8 @@ async def _chunker(node: ChunkerNode, ctx: RunContext, job: JobContext) -> NodeR
             "status": "partial" if notes else "ok",
             "context_failures": report.context_failures,
             "notes": notes,
+            # set in `documents` mode when the project searches with another model
+            "project_model": project_model,
         },
         value=fingerprint,
         checkpoint={"value": fingerprint},
@@ -361,28 +420,7 @@ async def _embedder(node: EmbedderNode, ctx: RunContext, job: JobContext) -> Nod
     ids = _document_ids(ctx)
     model_id = embedding_model_id(node, job.settings)
     embedder = get_embedder(model_id, job.settings)
-    # Two embedders of one model would both find the same chunks missing and both pay for them.
-    async with ctx.locks.setdefault(f"embed:{embedder.model_id}", asyncio.Lock()):
-        async with job.sessionmaker() as session:
-            missing_chars = (
-                await session.execute(
-                    text(
-                        "SELECT coalesce(sum(char_length(coalesce(c.embed_text, c.text))), 0) "
-                        "FROM chunks c WHERE c.project_id = :p "
-                        "AND c.document_id = ANY(CAST(:docs AS uuid[])) AND NOT EXISTS "
-                        "(SELECT 1 FROM chunk_embeddings e "
-                        "WHERE e.chunk_id = c.id AND e.model_id = :m)"
-                    ),
-                    {"p": ctx.project_id, "docs": ids, "m": embedder.model_id},
-                )
-            ).scalar_one()
-        report = await embedding_service.embed_missing(
-            job.sessionmaker,
-            ctx.project_id,
-            embedder,
-            check_cancel=job.raise_if_cancelled,
-            document_ids=ids,
-        )
+    report, missing_chars = await _embed(job, ctx, ids, embedder)
     async with job.sessionmaker() as session:
         chunks = await embedding_service.count_chunks(session, ctx.project_id, document_ids=ids)
         embedded = await embedding_service.count_embedded(
@@ -397,6 +435,20 @@ async def _embedder(node: EmbedderNode, ctx: RunContext, job: JobContext) -> Nod
     truncated = await embedding_service.count_truncated(
         job.sessionmaker, ctx.project_id, embedder, document_ids=ids
     )
+    notes = []
+    if truncated:
+        notes.append(f"{truncated} chunks are longer than {embedder.model_id} reads")
+    elif truncated is None:
+        notes.append("the chunks longer than the model reads could not be counted")
+    source = next(n for n in ctx.graph.nodes if isinstance(n, SourceNode))
+    chunker = next(n for n in ctx.graph.nodes if isinstance(n, ChunkerNode))
+    if source.config.mode == "project" and chunking_embedder(ctx.graph, chunker).id == node.id:
+        left = await chunking_service.adopt_embedding_model(job, ctx.project_id, embedder.model_id)
+        if left:
+            notes.append(
+                f"the project keeps its earlier embedding model: {left} of its chunks have no "
+                f"vector of {embedder.model_id}"
+            )
     return NodeResult(
         output={
             "model": embedder.model_id,
@@ -406,13 +458,14 @@ async def _embedder(node: EmbedderNode, ctx: RunContext, job: JobContext) -> Nod
             "embedded_now": report.embedded,
             # chunks longer than the model reads; null: they could not be counted
             "truncated_chunks": truncated,
-            "status": "ok" if truncated == 0 else "partial",
+            "status": "partial" if notes else "ok",
+            "notes": notes,
         },
         value=embedder.model_id,
         checkpoint={"value": embedder.model_id},
         provider=embedder.provider,
         model=embedder.model_id,
-        cost_usd=_token_cost(int(missing_chars), embedder),
+        cost_usd=_token_cost(missing_chars, embedder),
     )
 
 

@@ -663,6 +663,21 @@ async def case_augmented_strategies(env: ContractEnv) -> None:
         assert got.status == "degraded" and got.chunks and got.notes, name
 
 
+async def case_a_day_as_a_date_bound_covers_the_whole_day(env: ContractEnv) -> None:
+    """Both backends read the bounds alike (review A10-8). Astronomy is dated 2024-03-01."""
+
+    async def topics(**bounds: str) -> set[str]:
+        filters = RetrievalFilters(**bounds)  # type: ignore[arg-type]
+        result = await get_strategy("semantic")(env.a, request(top_k=50, filters=filters))
+        return {c.metadata["topic"] for c in result.chunks}
+
+    day = "2024-03-01"
+    assert await topics(date_after=day, date_before=day) == {"astronomy"}
+    # a date-time with a zone is compared in UTC: this is 2024-02-29T23:00:00Z
+    assert "astronomy" not in await topics(date_before="2024-03-01T01:00:00+02:00")
+    assert "astronomy" in await topics(date_before="2024-03-01T01:00:00Z")
+
+
 CASES: list[Callable[[ContractEnv], Awaitable[None]]] = [
     case_every_available_strategy_ranks_results,
     case_semantic_matches_brute_force_cosine,
@@ -680,4 +695,5 @@ CASES: list[Callable[[ContractEnv], Awaitable[None]]] = [
     case_sentence_window_survives_an_embedding_failure,
     case_ensemble_is_rrf_over_its_children,
     case_augmented_strategies,
+    case_a_day_as_a_date_bound_covers_the_whole_day,
 ]

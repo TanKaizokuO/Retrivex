@@ -4,6 +4,7 @@ The graph is checked by `pipeline.validate`, which knows no database; `validate`
 database knows. P25 calls it with `for_run=True` before it runs a pipeline.
 """
 
+import contextlib
 import json
 import uuid
 from collections.abc import Mapping
@@ -25,9 +26,19 @@ from retrivex.db.models.project import Project
 from retrivex.db.models.user import User
 from retrivex.errors import AppError, ErrorCode
 from retrivex.jobs import queue
-from retrivex.pipeline.schema import ChunkerNode, PipelineGraph, PipelineSettings, SourceNode
+from retrivex.pipeline.limits import oversize_graph
+from retrivex.pipeline.schema import (
+    ChunkerNode,
+    EmbedderNode,
+    PipelineGraph,
+    PipelineSettings,
+    SourceNode,
+    children_of,
+)
 from retrivex.pipeline.validate import ValidationReport, parse_graph, validate_graph
+from retrivex.providers.embeddings import catalogue
 from retrivex.recommend import vocabulary
+from retrivex.services import chunking_service
 
 GRAPH_KEYS = ("nodes", "edges", "settings")
 
@@ -35,6 +46,21 @@ GRAPH_KEYS = ("nodes", "edges", "settings")
 async def check_project(session: AsyncSession, user: User, project_id: uuid.UUID) -> Project:
     """The caller's project; 404 for an unknown or foreign id."""
     return await owned_or_404(session, Project, project_id, user, resource="project")
+
+
+def _not_found(pipeline_id: uuid.UUID) -> AppError:
+    return AppError(
+        ErrorCode.NOT_FOUND,
+        "Pipeline not found",
+        details={"resource": "pipeline", "id": str(pipeline_id)},
+    )
+
+
+async def require_pipeline(session: AsyncSession, user: User, pipeline_id: uuid.UUID) -> None:
+    """404 unless the pipeline is the caller's. The graph is not loaded."""
+    stmt = select(Pipeline.id).where(Pipeline.id == pipeline_id, Pipeline.owner_id == user.id)
+    if (await session.execute(stmt)).scalar_one_or_none() is None:
+        raise _not_found(pipeline_id)
 
 
 async def get_pipeline(
@@ -46,16 +72,23 @@ async def get_pipeline(
         stmt = stmt.with_for_update()
     pipeline = (await session.execute(stmt)).scalar_one_or_none()
     if pipeline is None:
-        raise AppError(
-            ErrorCode.NOT_FOUND,
-            "Pipeline not found",
-            details={"resource": "pipeline", "id": str(pipeline_id)},
-        )
+        raise _not_found(pipeline_id)
     return pipeline
 
 
 def _config(graph: PipelineGraph) -> dict[str, Any]:
     return graph.model_dump(mode="json")
+
+
+def _check_size(graph: Mapping[str, Any]) -> None:
+    """422 for a graph above the size caps: one stored before them, or grown by its defaults."""
+    found = oversize_graph(graph)
+    if found is not None:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            found.message,
+            details={"field": found.field, "limit": found.limit},
+        )
 
 
 def _canonical(graph: PipelineGraph) -> str:
@@ -81,6 +114,7 @@ async def create(
     preset_id: uuid.UUID | None = None,
 ) -> Pipeline:
     """A `draft` at version 1. `preset_id` names the preset it was made from. Commits."""
+    _check_size(_config(graph))
     if project_id is not None:
         await check_project(session, user, project_id)
     pipeline = Pipeline(
@@ -105,14 +139,15 @@ def _changed_graph(pipeline: Pipeline, changes: Mapping[str, Any]) -> PipelineGr
     if not any(key in changes for key in GRAPH_KEYS):
         return None
     stored = {key: getattr(pipeline, key) for key in GRAPH_KEYS}
+    merged = {key: changes.get(key, stored[key]) for key in GRAPH_KEYS}
+    _check_size(merged)
+    old = None
+    if oversize_graph(stored) is None:
+        # one saved under older rules: whatever is sent replaces it
+        with contextlib.suppress(ValidationError):
+            old = PipelineGraph.model_validate(stored)
     try:
-        old = PipelineGraph.model_validate(stored)
-    except ValidationError:  # saved under older rules: whatever is sent replaces it
-        old = None
-    try:
-        new = PipelineGraph.model_validate(
-            {key: changes.get(key, stored[key]) for key in GRAPH_KEYS}
-        )
+        new = PipelineGraph.model_validate(merged)
     except ValidationError:  # only the stored part can be at fault: the sent one is validated
         raise AppError(
             ErrorCode.VALIDATION_ERROR,
@@ -182,10 +217,13 @@ async def validate(
     pure checks of `pipeline.validate` plus its documents and chunks. Without a project, or without
     ready documents, is a warning, and an error `for_run`. 404 for a project that is not the
     caller's. No model is called."""
+    _check_size(raw)
     project = None
     if project_id is not None:
         project = await check_project(session, user, project_id)
-    graph, issues = parse_graph(raw.get("nodes"), raw.get("edges"), raw.get("settings"))
+    graph, issues = await anyio.to_thread.run_sync(
+        parse_graph, raw.get("nodes"), raw.get("edges"), raw.get("settings")
+    )
     # A node with an unreadable config was replaced by the defaults: its values are not compared.
     unread = {i.node_id for i in issues if i.code in ("invalid_config", "invalid_node")}
 
@@ -198,7 +236,7 @@ async def validate(
         doc_char_count = await _check_documents(
             session, user, project, graph, unread, facts, for_run
         )
-        _check_chunks(project, graph, unread, facts)
+        _check_chunks(project, settings, graph, unread, facts)
 
     queries = (graph.settings if graph else PipelineSettings()).queries_per_month
 
@@ -263,7 +301,11 @@ async def _check_documents(
 
 
 def _check_chunks(
-    project: Project, graph: PipelineGraph, unread: set[str | None], facts: ValidationReport
+    project: Project,
+    settings: Settings,
+    graph: PipelineGraph,
+    unread: set[str | None],
+    facts: ValidationReport,
 ) -> None:
     """Warn when running would replace chunks made with another chunking config."""
     stored = project.corpus_config.get("chunking")
@@ -278,4 +320,16 @@ def _check_chunks(
             continue
         if node.config.to_chunk_config() != current:
             message = "the project is chunked with other settings: a run replaces its chunks"
+            if any(isinstance(n, SourceNode) and n.config.mode == "documents" for n in graph.nodes):
+                model = chunking_service.resolve_embedding_model(project, None, settings)
+                own = {
+                    catalogue.canonical(n.config.model or settings.default_embedding_model)
+                    for n in children_of(graph, node.id)
+                    if isinstance(n, EmbedderNode)
+                }
+                if model not in own:
+                    message += (
+                        f"; the listed documents' new chunks are also embedded with the "
+                        f"project's model {model}, so they stay in its search"
+                    )
             facts.warning("replaces_project_chunks", message, node_id=node.id)
