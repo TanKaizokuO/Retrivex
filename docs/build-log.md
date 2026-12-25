@@ -1550,6 +1550,40 @@ Follow-ups:
 - `Tabs` with a count has the accessible name "Chunking8", without a space.
 - Unrelated to this page: with no `local` extra, the default reranker (`cross_encoder`) is listed as unavailable.
 
+## F4 fixes — review of the benchmark and dataset pages — DONE
+
+All 12 findings (4 MEDIUM, 8 LOW) of the F4 review. No migration, no new dependency; API contract regenerated. `bench/results/` and `docs/benchmark-report.md` are untouched and no figure changed.
+
+- **FlashRank (1).** Everywhere the benchmarks page names it, the label reads "flashrank (BM25 in this build)": `displayLabel` in `lib/bench.ts`, for display only.
+- **Editor closing (2).** Escape, a click outside, Cancel and Close ask before changes are discarded. Nothing closes it while a save runs, a failed save keeps the text, and a finished save closes only the item it saved.
+- **Stale copy (3).** A save reads the item first; if its content differs from the copy the editor started from, nothing is written, the typed text stays and "Load the current version" is offered. Changes to other items do not count.
+- **Import limits (4).** More than 2000 items is a 400 naming the limit and the number found.
+- **JSONL lines (5).** `parse_jsonl` splits on `\n` only, so U+2028, U+2029 and U+0085 inside a string no longer cut a line. A test checks that every committed golden file parses as before.
+- **NUL (6).** Refused in every stored text field of an item and in a dataset's name and description (400 on import, 422 on create and update), naming the line or field. A synthesized pair with one is counted as rejected.
+- **Import dialog (7).** Closing it aborts the upload and navigates nowhere; a second submit sends nothing.
+- **Damaged held-out files (8).** The page says the result "could not be read" and still that the recommender is not shown to beat the fixed default.
+- **Hidden charts (9).** `accessibilityLayer={false}`: no keyboard stop inside `aria-hidden`.
+- **Stub mark (10).** `BenchConfigSummary.stub_llm`, decided by the server per cell from the providers that scored it (`ConfigResult.scored_by`); shown in the tables, lists and tooltip. A result file without `scored_by` is marked when its run used the stub and the configuration calls the model.
+- **Cut lists (11).** `GET /datasets` takes `include_unassigned` with `project_id` (owner-checked); the run dialog asks for the chosen project's datasets. Project and dataset selectors say when they are cut.
+- **Run list (12).** Refreshes every 3 s while a listed run is pending or running and the tab is shown.
+
+Found by hand and fixed: closing the item editor left the keyboard nowhere, because the Edit button was disabled while the item was read (also so before this round).
+
+Acceptance: `make check` green (2063 backend unit, 2 deselected; 370 frontend tests in 31 files); `pnpm build`; the integration files of the datasets, benchmark runs, benchmark report and extraction limits 52 passed. The new tests of the findings failed on the old code first (the golden-file and CRLF guards pass on both, by design). By hand on the production build (web 3431, API 8431, database `rtx_p37_1`, stub model) in headless Chrome: `/benchmarks` signed out in light and dark at 1280 and 360 px (no bare "flashrank", no horizontal page scroll, stub mark in the tooltip, 21 Tab stops with none inside hidden content); signed in: an import submitted twice (one request), Escape, a click outside, Cancel and Discard with focus returned, the same and another item changed from a second tab, an import cancelled mid-upload (nothing stored), and a 36-configuration run watched in the list without selecting it from "1 of 36" to "Completed 36 of 36", after which the list was not asked again. The page's 1327 figures and labels were compared with `bench/results/` by the reviewer's script: 0 differences. Console: only the signed-out `/auth/me` 401 and the prefetch 404s of pages not built yet.
+
+Changed expectations in existing tests: in `bench.test.tsx` the stub cell of "sorts by a head, ..." now says `stub_llm: true` (decision 10: the label no longer decides) and the `llmProvider` prop is gone there and in `hitk-chart.test.tsx`; the `cell()` fixture has `stub_llm: false`.
+
+Not verified: a screen reader; Firefox and Safari; a real touch device. No tooltip of a `flashrank` point was reached by hovering (they lie under the `bm25` points with the same values); the unit test covers its text. `make test-int` was not run in full.
+
+Deviations and decisions:
+- An import is also refused (400) when its items would not fit the JSON body limit (8 MB) of an edit, since such a dataset could never be edited.
+- A foreign `project_id` with `include_unassigned` is 404.
+- A retriever that calls the model (HyDE and the like) is marked too: the stub took part in the ranking.
+
+Follow-ups:
+- A chunker that writes its context with the stub model (`contextual`) is not part of the mark.
+- Browser Back or a reload still drops text typed in the item editor.
+
 ## P30c — project page: analysis, recommendation and querying — DONE
 
 Features: F-UI-13, F-UI-14, F-UI-15, F-UI-16, F-UI-19 (loading, error and empty states of these cards). Phase plan `P30.md`, sections 4 and 6. No backend, schema, contract or dependency change. The only frozen files touched: types appended to `lib/api/types.ts`, and one fix in `lib/api/job-results.ts`.

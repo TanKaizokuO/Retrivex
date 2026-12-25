@@ -191,6 +191,7 @@ class BenchConfigSummary(BaseModel):
     metrics: dict[str, float]
     latency_ms: dict[str, float]
     cost: dict[str, float | None]
+    stub_llm: bool  # the stub language model took part in ranking this cell
 
 
 class BenchSummaryOut(BaseModel):

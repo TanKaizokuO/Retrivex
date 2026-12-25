@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/field";
 import { Table, Td, Th } from "@/components/ui/table";
 import { $api } from "@/lib/api/client";
+import { projectsCut } from "@/lib/projects";
 import type { FinishedJob } from "@/lib/sse";
 
 const LIST = "/api/v1/datasets";
@@ -72,6 +73,7 @@ export function DatasetList() {
     },
   });
   const list = projects.data?.items ?? [];
+  const projectsNote = projectsCut(projects.data);
   const names = new Map(list.map((project) => [project.id, project.name]));
   const refresh = () =>
     void client.invalidateQueries({ queryKey: ["get", LIST] });
@@ -82,7 +84,11 @@ export function DatasetList() {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <Field label="Project" className="w-full max-w-80">
+        <Field
+          label="Project"
+          hint={projectsNote}
+          className="w-full max-w-80"
+        >
           <Select
             value={projectId}
             onChange={(event) => {
@@ -209,7 +215,9 @@ export function DatasetList() {
         open={dialog === "import"}
         onOpenChange={(open) => setDialog(open ? "import" : null)}
         projects={list}
+        projectsNote={projectsNote}
         initialProject={projectId}
+        onAborted={refresh}
         onImported={(dataset) => {
           refresh();
           if ((dataset.unresolved?.length ?? 0) === 0) {
@@ -222,6 +230,7 @@ export function DatasetList() {
         open={dialog === "synthesize"}
         onOpenChange={(open) => setDialog(open ? "synthesize" : null)}
         projects={list}
+        projectsNote={projectsNote}
         initialProject={projectId || (list[0]?.id ?? "")}
         onStarted={(id) => {
           setDialog(null);

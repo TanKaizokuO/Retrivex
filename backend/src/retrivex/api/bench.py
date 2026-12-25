@@ -45,11 +45,20 @@ def _summary_out(run: Evaluation) -> BenchmarkSummaryOut:
     return BenchmarkSummaryOut.model_validate(run)
 
 
+def _marked(results: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A run's results document with `stub_llm` on every cell."""
+    if not results or "configs" not in results:
+        return results
+    llm = (results.get("environment") or {}).get("llm_provider")
+    cells = [{**c, "stub_llm": committed.stub_llm(c, llm)} for c in results["configs"]]
+    return {**results, "configs": cells}
+
+
 def _out(run: Evaluation) -> BenchmarkOut:
     return BenchmarkOut(
         **_summary_out(run).model_dump(),
         sweep=dict(run.config.get("sweep", {})),
-        results=run.benchmark_results,
+        results=_marked(run.benchmark_results),
     )
 
 
@@ -129,7 +138,7 @@ async def get_benchmark(
     return _out(await _benchmark_or_404(session, user, benchmark_id))
 
 
-def _cell(config: dict[str, Any]) -> BenchConfigSummary:
+def _cell(config: dict[str, Any], llm_provider: str | None) -> BenchConfigSummary:
     return BenchConfigSummary(
         id=config["id"],
         label=config["label"],
@@ -137,6 +146,7 @@ def _cell(config: dict[str, Any]) -> BenchConfigSummary:
         metrics=config.get("metrics", {}),
         latency_ms=config.get("latency_ms", {}),
         cost=config.get("cost", {}),
+        stub_llm=committed.stub_llm(config, llm_provider),
     )
 
 
@@ -148,14 +158,16 @@ def results_path(settings: Settings) -> Path:
 def summarise(document: dict[str, Any]) -> BenchSummaryOut:
     configs: list[dict[str, Any]] = document["configs"]
     ranked = report.ranked(configs)
+    llm = document["environment"].get("llm_provider")
     return BenchSummaryOut(
         name=document["name"],
         environment=document["environment"],
         cells=len(configs),
         failed_cells=sum(1 for c in configs if c["status"] != "ok"),
-        best=_cell(ranked[0]) if ranked else None,
+        best=_cell(ranked[0], llm) if ranked else None,
         pareto_front=[c["id"] for c in report.pareto_front(configs)],
-        configs=[_cell(c) for c in ranked] + [_cell(c) for c in configs if c["status"] != "ok"],
+        configs=[_cell(c, llm) for c in ranked]
+        + [_cell(c, llm) for c in configs if c["status"] != "ok"],
     )
 
 

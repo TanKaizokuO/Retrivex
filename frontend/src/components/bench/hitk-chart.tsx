@@ -11,10 +11,9 @@ import {
   YAxis,
 } from "recharts";
 
-import { isStub } from "@/components/bench/results-table";
 import { Table, Td, Th } from "@/components/ui/table";
 import type { BenchCell } from "@/lib/api/types";
-import { fixed3, metric, topByMrr } from "@/lib/bench";
+import { displayLabel, fixed3, metric, topByMrr } from "@/lib/bench";
 
 const CUTOFFS = [1, 3, 5, 10];
 const AXIS = { fill: "var(--muted)", fontSize: 12 };
@@ -24,13 +23,7 @@ function score(value: number | null): string {
 }
 
 /** hit@k of the five configurations with the highest MRR@10, as bars and as a table. */
-export function HitKChart({
-  cells,
-  llmProvider,
-}: {
-  cells: BenchCell[];
-  llmProvider: string | null;
-}) {
+export function HitKChart({ cells }: { cells: BenchCell[] }) {
   const top = topByMrr(cells, 5);
   const data = top.map((cell, index) => ({
     rank: `#${index + 1}`,
@@ -50,7 +43,11 @@ export function HitKChart({
         className="rounded-md border border-border bg-surface p-2"
       >
         <ResponsiveContainer width="100%" height={260}>
-          <BarChart data={data} margin={{ top: 8, right: 8, left: 0 }}>
+          <BarChart
+            accessibilityLayer={false}
+            data={data}
+            margin={{ top: 8, right: 8, left: 0 }}
+          >
             <CartesianGrid stroke="var(--border)" vertical={false} />
             <XAxis dataKey="rank" tick={AXIS} stroke="var(--border-strong)" />
             <YAxis
@@ -97,8 +94,8 @@ export function HitKChart({
           {top.map((cell, index) => (
             <tr key={cell.id}>
               <Td className="min-w-72 font-mono text-xs break-words">
-                #{index + 1} {cell.label}
-                {isStub(cell.label, llmProvider) ? " (stub LLM)" : ""}
+                #{index + 1} {displayLabel(cell.label)}
+                {cell.stub_llm ? " (stub LLM)" : ""}
               </Td>
               {CUTOFFS.map((k) => (
                 <Td key={k} numeric>

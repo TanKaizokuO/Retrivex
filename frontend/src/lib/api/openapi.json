@@ -1019,6 +1019,10 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "stub_llm": {
+            "title": "Stub Llm",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1027,7 +1031,8 @@
           "status",
           "metrics",
           "latency_ms",
-          "cost"
+          "cost",
+          "stub_llm"
         ],
         "title": "BenchConfigSummary",
         "type": "object"
@@ -16163,6 +16168,7 @@
     },
     "/api/v1/datasets": {
       "get": {
+        "description": "`project_id` lists that project's datasets; with `include_unassigned` those without a\nproject follow them (both can be run against it).",
         "operationId": "list_datasets_api_v1_datasets_get",
         "parameters": [
           {
@@ -16203,6 +16209,16 @@
                 }
               ],
               "title": "Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_unassigned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Unassigned",
+              "type": "boolean"
             }
           }
         ],
