@@ -119,9 +119,11 @@ class Worker:
         worker_id: str | None = None,
         handlers: dict[str, Handler] | None = None,
         ledger: UsageLedger | None = None,
+        owner_id: uuid.UUID | None = None,  # claim only this user's jobs (the demo seed)
     ) -> None:
         self.sessionmaker = sessionmaker
         self.settings = settings
+        self.owner_id = owner_id
         self.ledger = ledger or UsageLedger(sessionmaker, settings.daily_model_call_cap)
         self.worker_id = worker_id or _default_worker_id()
         self.handlers = handlers if handlers is not None else HANDLERS
@@ -135,7 +137,7 @@ class Worker:
         # The worker id alone is shared by every loop; the lease must tell claims apart.
         lease = f"{self.worker_id[:67]}:{uuid.uuid4().hex}"
         async with self.sessionmaker() as session:
-            job = await queue.claim(session, lease)
+            job = await queue.claim(session, lease, owner_id=self.owner_id)
         if job is None:
             return False
         await self._execute(

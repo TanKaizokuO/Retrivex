@@ -1,0 +1,52 @@
+# The only published port of the stack. Caddy drops any `X-Forwarded-*` a client sends and writes
+# the address it saw, which the web server and the API then trust. It sets no response or write
+# timeout: job event streams stay open.
+#
+# This is plain HTTP on the loopback interface, so browsers speak HTTP/1.1 (they use HTTP/2 only
+# with TLS), and at most six requests at a time per origin, one of them for each followed job. For
+# a real host name, replace the `:3000 {` line with the name. Caddy then serves TLS and HTTP/2
+# and gets a certificate by itself:
+#
+#   {
+#       servers {
+#           timeouts {
+#               read_header 10s
+#               read_body 1h
+#               idle 2m
+#           }
+#       }
+#   }
+#   retrivex.example.org {
+#       (the same directives as below)
+#   }
+#
+# Then also remove `auto_https off`, publish ports 80 and 443 (and 443/udp) on the `proxy` service
+# instead of 3000, keep its `caddy_data` in a volume, set RETRIVEX_COOKIE_SECURE= (empty) and
+# RETRIVEX_CORS_ORIGINS=https://retrivex.example.org, and change the demo password or turn the
+# demo off. Behind another proxy (a load balancer), list it in `trusted_proxies` under `servers`,
+# or everybody shares its address.
+{
+	admin off
+	auto_https off
+	persist_config off
+	grace_period 10s
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 1h
+			idle 2m
+		}
+	}
+}
+
+:3000 {
+	# Only `GET /path`: a request that names a whole URL (`GET http://host/path`) is refused.
+	@absolute expression !{http.request.orig_uri}.startsWith("/")
+	respond @absolute "Bad Request" 400
+
+	# The API allows 501 MiB for a batch upload and answers for its own limits below this one.
+	request_body {
+		max_size 502MiB
+	}
+	reverse_proxy web:3000
+}

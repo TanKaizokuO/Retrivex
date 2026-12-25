@@ -1,0 +1,12 @@
+.env*
+.next
+node_modules
+coverage
+e2e
+playwright.config.ts
+playwright-report
+test-results
+*.tsbuildinfo
+next-env.d.ts
+Dockerfile
+.dockerignore

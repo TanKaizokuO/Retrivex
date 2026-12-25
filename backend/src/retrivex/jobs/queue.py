@@ -117,7 +117,11 @@ async def enqueue(
 
 
 async def claim(
-    session: AsyncSession, lease: str, *, kinds: Sequence[str] | None = None
+    session: AsyncSession,
+    lease: str,
+    *,
+    kinds: Sequence[str] | None = None,
+    owner_id: uuid.UUID | None = None,
 ) -> Job | None:
     """Atomically take the oldest runnable job (`FOR UPDATE SKIP LOCKED`), or None. `lease` must
     be unique to this claim (at most 100 characters)."""
@@ -125,6 +129,8 @@ async def claim(
     stmt = select(Job).where(Job.status == "queued", Job.run_after <= now)
     if kinds is not None:
         stmt = stmt.where(Job.kind.in_(list(kinds)))
+    if owner_id is not None:
+        stmt = stmt.where(Job.owner_id == owner_id)
     stmt = (
         stmt.order_by(Job.run_after, Job.created_at, Job.id)
         .limit(1)

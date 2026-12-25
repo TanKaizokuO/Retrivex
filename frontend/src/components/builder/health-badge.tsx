@@ -12,7 +12,11 @@ import { useStore } from "zustand";
 
 import { useBuilder } from "@/components/builder/context";
 import { nodeTitles } from "@/components/builder/node-info";
-import { contentOf, type Report } from "@/components/builder/store";
+import {
+  contentOf,
+  type BuilderState,
+  type Report,
+} from "@/components/builder/store";
 import { Button } from "@/components/ui/button";
 import { useCloseOnHide } from "@/components/ui/overlay";
 import { api, toApiError } from "@/lib/api/client";
@@ -36,19 +40,21 @@ function count(issues: Issue[], word: string): string {
   return `${listed}${more ? "+" : ""} ${word}${listed === 1 && !more ? "" : "s"}`;
 }
 
+/** What the server's check reads of a pipeline, as one string: not where its nodes are drawn. */
+export function checkedBody(state: BuilderState): string {
+  const { nodes, edges, settings } = contentOf(state);
+  return JSON.stringify({
+    nodes: nodes.map((node) => ({ ...node, position: undefined })),
+    edges,
+    settings,
+    project_id: state.projectId,
+  });
+}
+
 /** Green, yellow or red from the server's check, made shortly after the graph changes. */
 export function HealthBadge() {
   const { store, rules } = useBuilder();
-  // What the server checks: not where the nodes are drawn.
-  const asked = useStore(store, (s) => {
-    const { nodes, edges, settings } = contentOf(s);
-    return JSON.stringify({
-      nodes: nodes.map((node) => ({ ...node, position: undefined })),
-      edges,
-      settings,
-      project_id: s.projectId,
-    });
-  });
+  const asked = useStore(store, checkedBody);
   const request = useLatestRequest<Report>();
   const [open, setOpen] = useState(false);
   useCloseOnHide(open, () => setOpen(false));
@@ -66,8 +72,8 @@ export function HealthBadge() {
       { delay: CHECK_DELAY },
     );
   });
-  // "Check again" asks once more about the same graph.
-  const [again, setAgain] = useState(0);
+  // "Check again", here or on the cost, asks once more about the same graph.
+  const again = useStore(store, (s) => s.checks);
   // A run that ended may have changed the project's stored chunks.
   const { data: run } = useRunRecord();
   const ended = run && !isRunning(run.status) ? run.id : null;
@@ -76,11 +82,12 @@ export function HealthBadge() {
   const report =
     request.status === "done" && request.key === asked ? request.data : null;
   const failed = request.status === "error" && request.key === asked;
+  const failure = request.status === "error" ? request.error : null;
   useEffect(() => {
     // An older answer stays on the nodes until the next one, but not after a failed check.
     if (report) store.getState().setReport(report);
-    else if (failed) store.getState().setReport(null);
-  }, [store, report, failed]);
+    else if (failed) store.getState().setReport(null, failure);
+  }, [store, report, failed, failure]);
 
   const titles = useStore(store, (s) =>
     [...nodeTitles(s.nodes, rules)].map((e) => e.join("\n")).join("\r"),
@@ -150,7 +157,7 @@ export function HealthBadge() {
           {failed ? (
             <>
               <p className="text-13">{toApiError(request.error).message}</p>
-              <Button size="sm" onClick={() => setAgain((n) => n + 1)}>
+              <Button size="sm" onClick={() => store.getState().checkAgain()}>
                 Check again
               </Button>
             </>

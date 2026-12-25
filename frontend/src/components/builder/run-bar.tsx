@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useStore } from "zustand";
 
 import { useBuilder } from "@/components/builder/context";
+import { checkedBody } from "@/components/builder/health-badge";
 import { nodeTitles } from "@/components/builder/node-info";
 import { saveProblem, useSavePipeline } from "@/components/builder/save-button";
 import { contentOf, type Report } from "@/components/builder/store";
@@ -34,7 +35,11 @@ export function RunBar() {
   const [question, setQuestion] = useState("");
   const [starting, setStarting] = useState(false);
   const [reasons, setReasons] = useState<Reason[] | null>(null);
-  const [confirming, setConfirming] = useState<string | null>(null);
+  /** The confirmation asked for, with the graph it was asked about. */
+  const [confirming, setConfirming] = useState<{
+    query: string;
+    checked: string;
+  } | null>(null);
   const active =
     runId !== null &&
     (record.data ? isRunning(record.data.status) : record.isPending);
@@ -98,9 +103,8 @@ export function RunBar() {
     }
   };
 
-  const start = async () => {
+  const start = async (query = question.trim()) => {
     const state = store.getState();
-    const query = question.trim();
     if (state.projectId === null) {
       return refuse("Choose a project first, on the Source node.");
     }
@@ -111,22 +115,24 @@ export function RunBar() {
       );
     }
     setStarting(true);
+    const checked = checkedBody(state);
     try {
-      const { nodes, edges, settings } = contentOf(state);
       const { data } = await api.POST("/api/v1/pipelines/validate", {
         body: {
-          nodes,
-          edges,
-          settings,
-          project_id: state.projectId,
+          ...JSON.parse(checked),
           for_run: true,
-        } as unknown as components["schemas"]["ValidateRequest"],
+        } as components["schemas"]["ValidateRequest"],
       });
+      // The answer, and a confirmation given on it, are only about the graph that was sent.
+      if (checkedBody(store.getState()) !== checked) {
+        setStarting(false);
+        return start(query);
+      }
       if (!data!.valid) refuse(...named(data!.errors));
       else if (
         data!.warnings.some((w) => w.code === "replaces_project_chunks")
       ) {
-        setConfirming(query);
+        setConfirming({ query, checked });
       } else {
         await launch(query);
         return;
@@ -194,8 +200,9 @@ export function RunBar() {
         body="This replaces the project's stored chunks."
         confirmLabel="Run"
         onConfirm={async () => {
-          const query = confirming!;
-          void launch(query);
+          const { query, checked } = confirming!;
+          if (checkedBody(store.getState()) === checked) void launch(query);
+          else void start(query);
         }}
       />
     </>

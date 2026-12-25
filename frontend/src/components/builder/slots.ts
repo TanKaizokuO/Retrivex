@@ -21,10 +21,13 @@ export interface NodeConfigProps {
 export interface BuilderSlots {
   /** Toolbar, after the history buttons. */
   health?: ReactNode;
+  /** Toolbar, after the check. */
+  cost?: ReactNode;
   /** Toolbar, replaces the line that says nothing is saved. */
   save?: ReactNode;
   run?: ReactNode;
   wizard?: ReactNode;
+  code?: ReactNode;
   /** Right panel, above the connections of the selected node. */
   config?: ComponentType<NodeConfigProps>;
   /** Below the canvas. */

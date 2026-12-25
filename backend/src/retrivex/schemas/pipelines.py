@@ -178,6 +178,9 @@ class EstimatedCostOut(BaseModel):
     prices_as_of: str
     prices_verified: bool
     notes: list[str]
+    # The parts of `per_query` and of `ingestion`, by name; null when unpriced.
+    per_query_breakdown: dict[str, float] | None
+    ingestion_breakdown: dict[str, float] | None
 
 
 class ValidationOut(BaseModel):

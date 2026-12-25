@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from alembic import command
+from alembic.config import Config
 from sqlalchemy.exc import SQLAlchemyError
 
 from retrivex import __version__
@@ -119,6 +121,57 @@ def seed_presets_command() -> None:
     if report.failed_files:
         typer.echo(f"error: could not load {', '.join(report.failed_files)}", err=True)
         raise typer.Exit(code=1)
+
+
+def _alembic_config() -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).parent / "db" / "migrations"))
+    return config
+
+
+@app.command("migrate")
+def migrate_command() -> None:
+    """Bring the database schema up to date (safe to repeat)."""
+    configure_logging(get_settings().debug)
+    try:
+        command.upgrade(_alembic_config(), "head")
+    except (SQLAlchemyError, OSError) as exc:
+        typer.echo(f"error: {describe_database_error(exc)}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo("database is up to date")
+
+
+@app.command("seed-demo")
+def seed_demo_command(
+    reset: Annotated[
+        bool, typer.Option("--reset", help="Delete the seeded demo project and make it again.")
+    ] = False,
+) -> None:
+    """Load the demo account and its sample data (only with RETRIVEX_SEED_DEMO=true)."""
+    from retrivex.services import demo_seed
+
+    settings = get_settings()
+    configure_logging(settings.debug)
+    try:
+        report = asyncio.run(demo_seed.seed_demo(settings, reset=reset))
+    except demo_seed.SeedRefused as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=2) from None
+    except (demo_seed.SeedFailed, AppError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    except (SQLAlchemyError, OSError) as exc:  # TimeoutError is an OSError
+        typer.echo(f"error: {describe_database_error(exc)}", err=True)
+        raise typer.Exit(code=1) from None
+    if report.status == "off":
+        typer.echo("demo seed is off")
+    elif report.status == "present":
+        typer.echo("demo data is already there")
+    else:
+        typer.echo(
+            f"demo data seeded: {report.documents} documents, {report.chunks} chunks, "
+            f"{report.questions} questions"
+        )
 
 
 async def _run_worker(concurrency: int | None, once: bool) -> int:

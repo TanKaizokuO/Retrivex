@@ -198,6 +198,7 @@ def test_too_large(nodes: int, edges: int) -> None:
     report = validate_graph(graph, VOCAB, SETTINGS, VOLUME, issues)
     assert (report.valid, report.estimated_cost["status"]) == (False, "unpriced")
     assert report.estimated_cost["total"] is None
+    assert report.estimated_cost["per_query_breakdown"] is None
 
 
 @pytest.mark.parametrize("bad", ["a\x00b", "a\ud800b"])
@@ -527,8 +528,15 @@ def test_cost_is_the_estimate_of_the_flat_graph() -> None:
         "prices_as_of": "2026-12-01",
         "prices_verified": False,
         "notes": [],
+        "per_query_breakdown": expected.query.breakdown,
+        "ingestion_breakdown": {
+            "embedding": expected.ingestion.embedding_cost,
+            "contextual_chunking": expected.ingestion.contextual_chunking_cost,
+        },
     }
     assert cost["total"] > 0
+    assert sum(cost["per_query_breakdown"].values()) == pytest.approx(cost["per_query"])
+    assert sum(cost["ingestion_breakdown"].values()) == pytest.approx(cost["ingestion"])
 
 
 def test_contextual_chunking_costs_more() -> None:

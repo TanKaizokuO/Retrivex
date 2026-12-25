@@ -25,6 +25,7 @@ test-results/
 .env
 .env.*
 !.env.example
+!.env.demo.example
 uploads/
 logs/
 # Benchmark caches
@@ -40,3 +41,6 @@ bench/results/.cache/
 .omp/
 .claude/
 Thumbs.db
+
+# Playwright
+/frontend/playwright-report/

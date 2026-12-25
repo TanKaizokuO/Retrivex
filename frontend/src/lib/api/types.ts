@@ -90,3 +90,6 @@ export type SelectedTechnique = Schemas["SelectedTechniqueOut"];
 export type RecommendChoice = Schemas["ChoiceOut"];
 export type PipelineRules = Schemas["RulesOut"];
 export type Technique = Schemas["TechniqueOut"];
+
+export type PipelineTest = Schemas["PipelineTestOut"];
+export type SampleQueries = Schemas["SampleQueriesOut"];

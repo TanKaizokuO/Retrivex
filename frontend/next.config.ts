@@ -15,6 +15,8 @@ const csp = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // The container image runs `.next/standalone/server.js` (`frontend/Dockerfile`).
+  output: "standalone",
   poweredByHeader: false,
   async headers() {
     return [

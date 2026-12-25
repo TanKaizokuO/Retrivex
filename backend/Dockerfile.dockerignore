@@ -1,0 +1,14 @@
+# Allowlist: nothing enters the build context unless it is named here.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/alembic.ini
+!backend/src
+!bench
+!samples/corpus
+!samples/golden
+**/__pycache__
+**/*.py[cod]
+**/.env*
+bench/results/**/cache
+bench/results/.cache
