@@ -1,9 +1,9 @@
-<h1 align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/banner-dark.svg">
     <img src="docs/media/banner-light.svg" alt="Retrivex: build, recommend and measure retrieval pipelines for your own documents" width="100%">
   </picture>
-</h1>
+</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-0b6b75" alt="Licence: MIT"></a>
@@ -96,15 +96,10 @@ the sample documents answer it; the answer text comes from the offline stand-in 
 
 ## How it works
 
-```mermaid
-flowchart LR
-    docs[Your documents] --> chunk[Chunk] --> embed[Embed] --> search[Search]
-    search --> rerank["Rerank (optional)"] --> answer[Answer with citations]
-    docs --> analyse[Analyse] --> suggest[Suggest a configuration]
-    suggest -.-> chunk
-    questions[Questions with known passages] --> bench[Benchmark configurations]
-    bench -.-> search
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/flow-dark.svg">
+  <img src="docs/media/flow-light.svg" alt="Documents are chunked, embedded, searched, optionally reranked and answered with citations. An analysis of the documents suggests the settings, and a benchmark measures them with questions whose passages are known." width="100%">
+</picture>
 
 | Part | Built with |
 |---|---|

@@ -2260,6 +2260,7 @@ repository, headless Chromium, no page errors), and the README shows them in pla
 - Follow-up seen while recording: at 1440 px, once a run opens the "Last run" panel, the builder's minimap covers the last
   nodes of the seeded pipeline.
 
-README layout, 2026-12-25: banner in two themes (`docs/media/banner-*.svg`, drawn in the app's colours, letters as outlines
-of the Geist font), badges, navigation, a flow diagram and tables; the recording moved to the top. The generated blocks and
-the stated limits are unchanged; the list of what is not built is behind a fold, with its counts above it.
+README layout, 2026-12-25: a banner and a flow diagram in two themes (`docs/media/banner-*.svg`, `flow-*.svg`), drawn in the
+app's colours with letters as outlines of the Geist font; badges, navigation and tables; the recording moved to the top.
+The generated blocks and the stated limits are unchanged; the list of what is not built is behind a fold, with its counts
+above it.
