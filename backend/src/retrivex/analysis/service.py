@@ -44,6 +44,7 @@ from retrivex.ingest.validation import (
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobContext, register
 from retrivex.recommend import vocabulary
+from retrivex.services import project_state
 
 logger = logging.getLogger(__name__)
 
@@ -317,6 +318,7 @@ async def analyze_project(
 ) -> dict[str, Any]:
     """Analyse every document of the project with its real size and the caller's priority and
     budget; store the result on the project unless every document failed."""
+    stamps = await project_state.document_stamps(session, project.id)
     sources = await project_sources(session, project.id)
     if not sources:
         raise AppError(
@@ -346,6 +348,7 @@ async def analyze_project(
             "analyzed_count": result["analyzed_count"],
             "failed_count": result["failed_count"],
             "analyzed_at": result["analyzed_at"],
+            project_state.STAMPS_KEY: stamps,
         }
         project.dominant_doc_type = result["document_type"]
         project.updated_at = utcnow()

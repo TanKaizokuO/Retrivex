@@ -4,13 +4,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { JobProgress } from "@/components/job-progress";
+import { LookupFailed } from "@/components/project/lookup-failed";
 import { useProjectJob } from "@/components/project/use-project-job";
 import { useRefreshProjects } from "@/components/projects/use-project-actions";
 import { ProviderBadge } from "@/components/provider-badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
-import { $api, toApiError } from "@/lib/api/client";
+import { $api, api, toApiError } from "@/lib/api/client";
 import { isChunkRunResult } from "@/lib/api/job-results";
 import type { components } from "@/lib/api/schema";
 import type { ChunkSettings } from "@/lib/chunk-config";
@@ -66,6 +67,21 @@ function Outcome({ job }: { job: FinishedJob }) {
   );
 }
 
+/** How long the job ran by its own record, or null. Not the time this page waited. */
+async function jobTime(jobId: string): Promise<number | null> {
+  try {
+    const { data } = await api.GET("/api/v1/jobs/{job_id}", {
+      params: { path: { job_id: jobId } },
+    });
+    const { started_at, finished_at } = data!;
+    return started_at && finished_at
+      ? Date.parse(finished_at) - Date.parse(started_at)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface ProjectChunkRunProps {
   projectId: string;
   config: ChunkSettings;
@@ -94,11 +110,10 @@ export function ProjectChunkRun({
     },
   );
   const [confirming, setConfirming] = useState(false);
-  // The job this page started, to say how long it took.
-  const started = useRef<{ id: string; at: number } | null>(null);
+  // The job this page started, to say when it has ended.
+  const started = useRef<string | null>(null);
 
   const send = async () => {
-    const at = performance.now();
     try {
       const accepted = await start.mutateAsync({
         params: { path: { project_id: projectId } },
@@ -108,7 +123,7 @@ export function ProjectChunkRun({
           force: false,
         },
       });
-      started.current = { id: accepted.job_id, at };
+      started.current = accepted.job_id;
       run.attach(accepted.job_id);
     } catch (error) {
       const failure = toApiError(error);
@@ -129,14 +144,14 @@ export function ProjectChunkRun({
     });
     void refresh();
     onFinished();
-    const mine = started.current;
     if (
-      mine?.id === job.jobId &&
+      started.current === job.jobId &&
       job.status === "completed" &&
       isChunkRunResult(job.result)
     ) {
-      toast.success(
-        `Project chunked: ${count(job.result.total_chunks)} in ${formatMs(performance.now() - mine.at)}, including the network`,
+      const made = `Project chunked: ${count(job.result.total_chunks)}`;
+      void jobTime(job.jobId).then((ms) =>
+        toast.success(ms === null ? made : `${made} in ${formatMs(ms)}`),
       );
     }
   };
@@ -146,11 +161,12 @@ export function ProjectChunkRun({
       <Button
         variant="primary"
         className="self-start"
-        disabled={!valid || Boolean(run.job)}
+        disabled={!valid || Boolean(run.job) || run.unknown}
         onClick={() => setConfirming(true)}
       >
         Run chunking
       </Button>
+      {run.unknown ? <LookupFailed onRetry={run.lookAgain} /> : null}
       {run.job ? (
         <div className="flex min-w-0 flex-col gap-1">
           {run.job.note ? (

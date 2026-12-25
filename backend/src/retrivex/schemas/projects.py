@@ -81,6 +81,20 @@ class ProjectFileOut(BaseModel):
     is_processed: bool
 
 
+class ChunkSettingsOut(BaseModel):
+    """Stored chunks that share their settings, as their rows record them."""
+
+    method: str
+    base_method: str | None
+    chunk_size: int
+    overlap: int
+    files: int
+    chunks: int
+    # False when the rows do not hold everything that shapes such chunks (window or threshold
+    # settings, a model's context): equal values then do not prove equal chunks.
+    fully_recorded: bool
+
+
 class _Stored(BaseModel):
     """A response model of JSON kept on the project: every key is in the answer."""
 
@@ -207,3 +221,11 @@ class ProjectDetail(ProjectOut):
     content_profile: ContentProfileOut | None = None
     # A stored analysis or profile predates these shapes and is left out: analyse again.
     analysis_outdated: bool = False
+    # Files of the whole project that are still pending or processing.
+    unprocessed_files: int = 0
+    # From the chunk rows, so it is what is stored; `corpus_config.chunking` is what was last
+    # asked for. More than one entry: the files were chunked differently.
+    chunk_settings: list[ChunkSettingsOut] = Field(default_factory=list)
+    # Whether the documents (ids and text) differ from those `analysis_result` read; null when
+    # there is no analysis or it does not say what it read.
+    analysis_documents_changed: bool | None = None

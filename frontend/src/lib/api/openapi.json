@@ -3028,6 +3028,57 @@
         "title": "ChunkRunRequest",
         "type": "object"
       },
+      "ChunkSettingsOut": {
+        "description": "Stored chunks that share their settings, as their rows record them.",
+        "properties": {
+          "base_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Method"
+          },
+          "chunk_size": {
+            "title": "Chunk Size",
+            "type": "integer"
+          },
+          "chunks": {
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "fully_recorded": {
+            "title": "Fully Recorded",
+            "type": "boolean"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "overlap": {
+            "title": "Overlap",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "base_method",
+          "chunk_size",
+          "overlap",
+          "files",
+          "chunks",
+          "fully_recorded"
+        ],
+        "title": "ChunkSettingsOut",
+        "type": "object"
+      },
       "ChunkStatusOut": {
         "properties": {
           "embedded_chunks": {
@@ -10349,6 +10400,17 @@
       "ProjectDetail": {
         "description": "Project plus its files (newest first).",
         "properties": {
+          "analysis_documents_changed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Documents Changed"
+          },
           "analysis_outdated": {
             "default": false,
             "title": "Analysis Outdated",
@@ -10363,6 +10425,13 @@
                 "type": "null"
               }
             ]
+          },
+          "chunk_settings": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkSettingsOut"
+            },
+            "title": "Chunk Settings",
+            "type": "array"
           },
           "content_profile": {
             "anyOf": [
@@ -10434,6 +10503,11 @@
             "title": "Total Files",
             "type": "integer"
           },
+          "unprocessed_files": {
+            "default": 0,
+            "title": "Unprocessed Files",
+            "type": "integer"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -10454,7 +10528,10 @@
           "corpus_config",
           "analysis_result",
           "content_profile",
-          "analysis_outdated"
+          "analysis_outdated",
+          "unprocessed_files",
+          "chunk_settings",
+          "analysis_documents_changed"
         ],
         "title": "ProjectDetail",
         "type": "object"

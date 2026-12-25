@@ -3,7 +3,7 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { Ellipsis } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { useRefreshProjects } from "@/components/projects/use-project-actions";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
@@ -13,6 +13,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Menu } from "@/components/ui/menu";
 import { Table, Td, Th } from "@/components/ui/table";
 import { $api } from "@/lib/api/client";
+import { ITEM_ACTIONS, useFocusAfterRemoval } from "@/components/use-focus-after-removal";
 import type { Document } from "@/lib/api/types";
 import { formatBytes, formatCount } from "@/lib/format";
 
@@ -88,8 +89,12 @@ export function FileList({
     action: "reprocess" | "remove";
   } | null>(null);
   const [open, setOpen] = useState(false);
+  const section = useRef<HTMLElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const focus = useFocusAfterRemoval(section, title);
 
   const ask = (file: Document, action: "reprocess" | "remove") => {
+    focus.remember();
     setAsking({ file, action });
     setOpen(true);
   };
@@ -110,8 +115,13 @@ export function FileList({
   }, [beyond, pages, onPage]);
 
   return (
-    <section aria-labelledby="files-title" className="min-w-0">
-      <h2 id="files-title" className="mb-3 text-base font-semibold">
+    <section ref={section} aria-labelledby="files-title" className="min-w-0">
+      <h2
+        ref={title}
+        tabIndex={-1}
+        id="files-title"
+        className="mb-3 text-base font-semibold"
+      >
         Files
       </h2>
       <div className="flex min-w-0 flex-col gap-3">
@@ -176,6 +186,7 @@ export function FileList({
                             variant="ghost"
                             size="sm"
                             aria-label={`Actions for ${file.original_filename}`}
+                            {...{ [ITEM_ACTIONS]: true }}
                           >
                             <Ellipsis size={16} aria-hidden />
                           </Button>
@@ -206,7 +217,19 @@ export function FileList({
                           <Button
                             size="sm"
                             disabled={archived}
-                            onClick={() => again(file)}
+                            onClick={(event) => {
+                              // This button goes once the file is pending again: the focus
+                              // moves to the button of its row, which stays.
+                              if (file.chunk_count === 0) {
+                                event.currentTarget
+                                  .closest("tr")
+                                  ?.previousElementSibling?.querySelector<HTMLElement>(
+                                    `[${ITEM_ACTIONS}]`,
+                                  )
+                                  ?.focus();
+                              }
+                              again(file);
+                            }}
                           >
                             Reprocess
                           </Button>
@@ -257,6 +280,7 @@ export function FileList({
               : "will be read again. Its chunks are deleted until you run chunking again."}
           </>
         }
+        onCloseAutoFocus={focus.onCloseAutoFocus}
         confirmLabel={
           asking?.action === "remove" ? "Remove file" : "Reprocess file"
         }
@@ -268,6 +292,7 @@ export function FileList({
                 path: { project_id: projectId, file_id: asking.file.id },
               },
             });
+            focus.removed();
           } else {
             await confirmed.mutateAsync({
               params: { path: { document_id: asking.file.id } },
