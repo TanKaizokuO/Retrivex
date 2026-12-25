@@ -35,6 +35,9 @@ export function saveProblem(error: ApiError): string {
     : error.message;
 }
 
+/** The id of the "Not saved" toast, which the next successful save closes. */
+export const notSavedToast = (id: string) => `not-saved-${id}`;
+
 /** The server holds another version than the request named: nothing was saved or started. */
 export function isVersionChanged(error: unknown): boolean {
   const details = toApiError(error).details as { reason?: string } | null;
@@ -84,11 +87,11 @@ export function useSavePipeline() {
     scope: { id: mutationKey.join(":") },
     mutationFn: async ({ sent, over }: Save) => {
       const expected = over ?? store.getState().version;
-      store.getState().noteSent(sent);
+      const content = store.getState().noteSent(sent);
       const { data } = await api.PATCH("/api/v1/pipelines/{pipeline_id}", {
         params: { path: { pipeline_id: id } },
         body: {
-          ...(sent as unknown as components["schemas"]["PipelineUpdate"]),
+          ...(content as unknown as components["schemas"]["PipelineUpdate"]),
           expected_version: expected,
         },
       });
@@ -100,6 +103,7 @@ export function useSavePipeline() {
     },
     onSuccess: (pipeline, { sent }) => {
       store.getState().markSaved(sent, pipeline);
+      toast.dismiss(notSavedToast(id));
       // The page may have been left, with a warning, while this was under way.
       if (!store.getState().dirty) toast.dismiss(`unsaved-${id}`);
       client.setQueryData(pipelineKey(id), pipeline);
@@ -114,6 +118,7 @@ export function SaveButton() {
   const dirty = useStore(store, (s) => s.dirty);
   const saveError = useStore(store, (s) => s.saveError);
   const save = useSavePipeline();
+  const id = useStore(store, (s) => s.pipelineId);
   /** The question about a version saved elsewhere, with the version it was asked about. */
   const [asking, setAsking] = useState<{ version?: number } | null>(null);
 
@@ -124,7 +129,9 @@ export function SaveButton() {
       {
         onSuccess: () => toast.success("Saved"),
         onError: (error) =>
-          toast.error(`Not saved. ${saveProblem(toApiError(error))}`),
+          toast.error(`Not saved. ${saveProblem(toApiError(error))}`, {
+            id: notSavedToast(id),
+          }),
       },
     );
   };

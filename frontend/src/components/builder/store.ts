@@ -156,8 +156,11 @@ export interface BuilderState {
    * dirty. `response` is the server's answer: with it, the next refetch is known to be that save.
    */
   markSaved: (sent: Partial<Saved>, response?: BuilderSource) => void;
-  /** A save is being sent: should its answer be lost, the server's copy of it is still known. */
-  noteSent: (sent: Saved) => void;
+  /**
+   * Records what a save is about to send and returns it: without the name unless it was changed
+   * here, for a rename made elsewhere raises no version and would be written over.
+   */
+  noteSent: (sent: Saved) => Partial<Saved>;
   saveFailed: (error: unknown) => void;
   /**
    * Takes over a newer copy from the server when there is nothing here to lose. With edits or an
@@ -466,7 +469,7 @@ export function createBuilderStore(
       });
     };
 
-    /**
+  /**
      * After the whole graph became another one: the run being followed stays on the nodes only
      * if what is shown is the graph it ran.
      */
@@ -709,7 +712,13 @@ export function createBuilderStore(
           set({ saveError: null });
           return;
         }
-        saved = { ...saved, ...sent };
+        // The name was not sent, and the answer has another: it was renamed elsewhere.
+        const renamed =
+          response && sent.name === saved.name && response.name !== saved.name
+            ? { name: response.name }
+            : {};
+        const taken = get().name === saved.name ? renamed : {};
+        saved = { ...saved, ...sent, ...renamed };
         savedKey = fingerprint(saved);
         // A copy saved elsewhere after this one may have arrived before this answer.
         if (!pending || !older(version, pending.version)) {
@@ -720,8 +729,9 @@ export function createBuilderStore(
           }
         }
         set({
+          ...taken,
           version,
-          dirty: dirtyOf({}),
+          dirty: dirtyOf(taken),
           stale: pending !== null,
           otherVersion: pending?.version,
           saveError: null,
@@ -730,6 +740,10 @@ export function createBuilderStore(
 
       noteSent: (sent) => {
         sending = sent;
+        if (sent.name !== saved.name) return sent;
+        const content: Partial<Saved> = { ...sent };
+        delete content.name;
+        return content;
       },
 
       saveFailed: (saveError) => set({ saveError }),

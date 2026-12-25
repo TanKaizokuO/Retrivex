@@ -72,7 +72,7 @@ it("keeps the edits and never says Saved when the save fails", async () => {
   expect(screen.getByText("Not saved. Nothing was stored")).toBeInTheDocument();
 });
 
-it("sends nodes, edges, name and settings, and leaves an edit made meanwhile unsaved", async () => {
+it("sends nodes, edges and settings, and leaves an edit made meanwhile unsaved", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   answer = async (body) => {
@@ -85,7 +85,6 @@ it("sends nodes, edges, name and settings, and leaves an edit made meanwhile uns
   await waitFor(() => expect(patches).toHaveLength(1));
   expect(Object.keys(patches[0] as object).sort()).toEqual([
     "edges",
-    "name",
     "nodes",
     "settings",
   ]);

@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Builder } from "@/components/builder/builder";
@@ -653,5 +654,43 @@ describe("without a language model (12)", () => {
     run();
     const answer = await screen.findByRole("region", { name: "Answer" });
     expect(within(answer).getByText("Offline stub model")).toBeTruthy();
+  });
+});
+
+describe("review F3b: what a save says", () => {
+  it("leaves a rename made elsewhere alone and takes it over", async () => {
+    const store = parts();
+    edit(store);
+    server.pipeline = { ...server.pipeline, name: "Renamed elsewhere" };
+    press("Save");
+    await waitFor(() => expect(store.getState().dirty).toBe(false));
+    expect(server.patches[0]).not.toHaveProperty("name");
+    expect(server.pipeline.name).toBe("Renamed elsewhere");
+    expect(store.getState().name).toBe("Renamed elsewhere");
+  });
+
+  it("sends a name that was changed here", async () => {
+    const store = parts();
+    act(() => store.getState().setName("Mine"));
+    press("Save");
+    await waitFor(() => expect(store.getState().dirty).toBe(false));
+    expect(server.patches[0]).toHaveProperty("name", "Mine");
+  });
+
+  it("closes the Not saved toast once a save succeeds", async () => {
+    const shown = vi.spyOn(toast, "error");
+    const closed = vi.spyOn(toast, "dismiss");
+    const store = parts();
+    edit(store);
+    server.broken = "database is down";
+    press("Save");
+    expect(await screen.findByText(/Not saved\. database is down/)).toBeTruthy();
+    expect(shown).toHaveBeenCalledWith("Not saved. database is down", {
+      id: "not-saved-p",
+    });
+    server.broken = null;
+    press("Save");
+    await waitFor(() => expect(store.getState().dirty).toBe(false));
+    expect(closed).toHaveBeenCalledWith("not-saved-p");
   });
 });
