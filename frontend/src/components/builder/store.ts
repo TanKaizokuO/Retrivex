@@ -62,6 +62,8 @@ export interface BuilderState {
   dirty: boolean;
   /** The server's graph changed while there were edits here; the edits are kept. */
   stale: boolean;
+  /** A version saved elsewhere replaced what was shown, and nothing was edited since. */
+  tookOver: boolean;
   runStates: Record<string, NodeRunState>;
   previews: Record<string, unknown>;
   /** The last refusal, to be shown. */
@@ -127,8 +129,13 @@ export interface BuilderState {
    * dirty. `response` is the server's answer: with it, the next refetch is known to be that save.
    */
   markSaved: (sent: Partial<Saved>, response?: BuilderSource) => void;
-  /** Takes over a newer copy from the server when there is nothing here to lose. */
+  /**
+   * Takes over a newer copy from the server when there is nothing here to lose. With edits here
+   * the copy is kept aside, and taken over as soon as they are gone.
+   */
   syncServer: (pipeline: BuilderSource) => void;
+  /** Drops the edits for the copy kept aside. */
+  takeServer: () => void;
   setRunState: (node: string, state: NodeRunState) => void;
   resetRun: () => void;
   setPreview: (node: string, preview: unknown) => void;
@@ -158,7 +165,8 @@ export function fingerprint({ name, settings, nodes, edges }: Saved): string {
   });
 }
 
-function current(state: {
+/** What a save sends. */
+export function contentOf(state: {
   name: string;
   settings: PipelineSettings;
   nodes: BuilderNode[];
@@ -179,7 +187,7 @@ function fromServer(pipeline: BuilderSource) {
     nodes,
     edges,
   };
-  return { ...content, saved: current(content) };
+  return { ...content, saved: contentOf(content) };
 }
 
 /** A node without what React Flow adds, so that selection is never part of history. */
@@ -249,10 +257,12 @@ export function createBuilderStore(initial: BuilderSource) {
   let updatedAt = initial.updated_at;
   let moving: Snapshot | null = null;
   let last: { key: string; at: number } | null = null;
+  /** The server's copy that is not shown because of edits made here. */
+  let pending: ReturnType<typeof fromServer> | null = null;
 
-  return createStore<BuilderState>()((set, get) => {
+  const store = createStore<BuilderState>()((set, get) => {
     const dirtyOf = (next: Partial<BuilderState>) =>
-      fingerprint(current({ ...get(), ...next })) !== savedKey;
+      fingerprint(contentOf({ ...get(), ...next })) !== savedKey;
 
     /** Applies an edit and records what it replaces. `key` lets quick edits share one entry. */
     const edit = (
@@ -357,6 +367,7 @@ export function createBuilderStore(initial: BuilderSource) {
       future: [],
       dirty: false,
       stale: false,
+      tookOver: false,
       runStates: {},
       previews: {},
       notice: null,
@@ -572,6 +583,7 @@ export function createBuilderStore(initial: BuilderSource) {
           serverKey = fingerprint(fromServer(response).saved);
           updatedAt = response.updated_at;
         }
+        pending = null;
         set({ dirty: dirtyOf({}), stale: false });
       },
 
@@ -583,12 +595,23 @@ export function createBuilderStore(initial: BuilderSource) {
         const key = fingerprint(next.saved);
         if (key === serverKey) return;
         serverKey = key;
-        if (get().dirty) {
-          set({ stale: true });
+        if (key === savedKey) {
+          // Changed elsewhere and then back: there is nothing to replace after all.
+          pending = null;
+          set({ stale: false });
           return;
         }
+        pending = next;
+        // The subscription below takes it over at once if nothing was edited here.
+        set({ stale: true });
+      },
+
+      takeServer: () => {
+        const next = pending;
+        if (!next) return;
+        pending = null;
         saved = next.saved;
-        savedKey = key;
+        savedKey = fingerprint(saved);
         moving = null;
         last = null;
         const { selectedId } = get();
@@ -603,7 +626,10 @@ export function createBuilderStore(initial: BuilderSource) {
           selectedId: kept ? selectedId : null,
           past: [],
           future: [],
+          dirty: false,
           stale: false,
+          tookOver: true,
+          notice: null,
           runStates: {},
           previews: {},
         });
@@ -617,6 +643,14 @@ export function createBuilderStore(initial: BuilderSource) {
       setNotice: (notice) => set({ notice }),
     };
   });
+
+  store.subscribe((state) => {
+    if (state.stale && !state.dirty) state.takeServer();
+    else if (state.tookOver && state.dirty) {
+      store.setState({ tookOver: false });
+    }
+  });
+  return store;
 }
 
 /** A recommended config over the one a node has, keeping the technique list's rules. */

@@ -276,6 +276,41 @@ describe("saved state", () => {
     });
   });
 
+  it("takes the server's copy once the edits that held it back are undone", () => {
+    const store = open();
+    const state = () => store.getState();
+    state().updateConfig("chunker-1", { overlap: 1 });
+    state().syncServer(
+      source({ name: "Elsewhere", updated_at: "2026-02-01T00:00:00Z" }),
+    );
+    expect(state()).toMatchObject({ name: "First", stale: true });
+    state().undo();
+    expect(state()).toMatchObject({
+      name: "Elsewhere",
+      stale: false,
+      dirty: false,
+      tookOver: true,
+      past: [],
+      future: [],
+    });
+    state().setName("Mine");
+    expect(state().tookOver).toBe(false);
+  });
+
+  it("is not stale when the change elsewhere is taken back", () => {
+    const store = open();
+    store.getState().updateConfig("chunker-1", { overlap: 1 });
+    store
+      .getState()
+      .syncServer(source({ name: "B", updated_at: "2026-02-01T00:00:00Z" }));
+    store
+      .getState()
+      .syncServer(source({ updated_at: "2026-03-01T00:00:00Z" }));
+    expect(store.getState()).toMatchObject({ stale: false, dirty: true });
+    store.getState().undo();
+    expect(store.getState().name).toBe("First");
+  });
+
   it("is not disturbed by a change that is not the graph's", () => {
     const store = open();
     store.getState().updateConfig("chunker-1", { overlap: 1 });

@@ -112,6 +112,27 @@ export function setPrimaryTechnique(
   return write(config, context, id, next);
 }
 
+/**
+ * Makes `id` the technique that runs, listing it first if needed. A node with one technique of
+ * no reasoning changes it in place; the others keep their list, and a full one gives up its last.
+ */
+export function withPrimary(
+  config: Config,
+  id: string,
+  context: TechniqueContext,
+): Config {
+  const { primary, rows } = techniqueList(config, context);
+  if (id === primary) return config;
+  if (rows.some((row) => row.id === id)) {
+    return setPrimaryTechnique(config, id, context);
+  }
+  const added = { id, enabled: true, confidence: 0, reasoning: "" };
+  const [only] = rows;
+  const bare = rows.length === 1 && !only.confidence && !only.reasoning;
+  const kept = bare ? [] : rows.slice(0, MAX_TECHNIQUES - 1);
+  return write(config, context, id, [...kept, added]);
+}
+
 export function removeTechnique(
   config: Config,
   id: string,

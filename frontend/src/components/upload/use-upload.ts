@@ -45,7 +45,11 @@ function issuesOf(answer: unknown): {
  * Sends a selection of `UploadZone`, under a project when there is one, with progress and cancel.
  * Show `state` with `UploadStatus`.
  */
-export function useUpload(projectId: string | null) {
+export function useUpload(
+  projectId: string | null,
+  /** Called with the ids of what was stored. */
+  onStored?: (ids: string[]) => void,
+) {
   const client = useQueryClient();
   const [state, setState] = useState<UploadState>({ phase: "idle" });
   const abort = useRef<AbortController | null>(null);
@@ -70,15 +74,18 @@ export function useUpload(projectId: string | null) {
           ),
       }) as Promise<unknown>;
     },
-    onSuccess: (answer, { selection }) =>
+    onSuccess: (answer, { selection }) => {
+      const stored =
+        selection.kind === "file"
+          ? [answer as { id?: string }]
+          : ((answer as IngestResult).documents ?? []);
       setState({
         phase: "done",
-        stored:
-          selection.kind === "file"
-            ? 1
-            : ((answer as IngestResult).documents?.length ?? 0),
+        stored: stored.length,
         ...issuesOf(answer),
-      }),
+      });
+      onStored?.(stored.flatMap((document) => document.id ?? []));
+    },
     onError: (error) => {
       if (isAbortError(error)) setState({ phase: "cancelled" });
       else {

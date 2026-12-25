@@ -1,13 +1,17 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
+import { ConfigPanel } from "@/components/builder/config/panel";
 import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
 import { nodeTitles, pair } from "@/components/builder/node-info";
 import { Palette } from "@/components/builder/palette";
+import { SaveButton } from "@/components/builder/save-button";
 import { SidePanel } from "@/components/builder/side-panel";
 import type { BuilderSlots } from "@/components/builder/slots";
 import { createBuilderStore, type BuilderStore } from "@/components/builder/store";
@@ -26,8 +30,8 @@ const Canvas = dynamic(
   { ssr: false, loading: () => <LoadingState label="Loading the canvas" /> },
 );
 
-/** P35 and P36 put their parts here. */
-const SLOTS: BuilderSlots = {};
+/** P36 adds its wizard here. */
+const SLOTS: BuilderSlots = { save: <SaveButton />, config: ConfigPanel };
 
 const HEIGHT = "lg:h-[calc(100dvh-7.5rem)] lg:min-h-112";
 
@@ -176,12 +180,36 @@ export function Builder({
   const notice = useStore(store, (s) => s.notice);
   const dirty = useStore(store, (s) => s.dirty);
   const stale = useStore(store, (s) => s.stale);
+  const tookOver = useStore(store, (s) => s.tookOver);
   const empty = useStore(store, (s) => s.nodes.length === 0);
   useBuilderKeys(store, root, canvas);
 
   useEffect(() => store.getState().syncServer(pipeline), [store, pipeline]);
-  // Leaving the page, even if it is only hidden, forgets what a run said.
-  useLayoutEffect(() => () => store.getState().resetRun(), [store]);
+  // Leaving the page, even if it is only hidden, forgets what a run said. Edits not saved would
+  // be lost if Next drops the hidden page, so leaving says so, with the way back.
+  useLayoutEffect(() => {
+    const { pipelineId } = store.getState();
+    const id = `unsaved-${pipelineId}`;
+    toast.dismiss(id);
+    return () => {
+      const { dirty: unsaved, name, resetRun } = store.getState();
+      resetRun();
+      if (!unsaved) return;
+      toast.warning(`Unsaved changes in ${name}`, {
+        id,
+        duration: 15_000,
+        action: (
+          <Link
+            href={`/pipelines/${pipelineId}`}
+            className="ml-auto text-accent underline"
+            onClick={() => toast.dismiss(id)}
+          >
+            Go back
+          </Link>
+        ),
+      });
+    };
+  }, [store]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -197,6 +225,11 @@ export function Builder({
           <p role="status" className="bg-warn-soft px-3 py-2 text-13">
             This pipeline was changed elsewhere. Your unsaved changes are kept
             here.
+          </p>
+        )}
+        {tookOver && (
+          <p role="status" className="bg-warn-soft px-3 py-2 text-13">
+            The version saved elsewhere was loaded.
           </p>
         )}
         <Refused env={env} onRemoved={() => canvas.current?.focus()} />
