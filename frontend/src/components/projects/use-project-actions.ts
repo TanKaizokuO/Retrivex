@@ -53,20 +53,29 @@ export function useProjectActions() {
     onSettled: refresh,
   });
 
-  const setStatus = (project: Project, status: "active" | "archived") =>
+  const setStatus = (
+    project: Project,
+    status: "active" | "archived",
+    done?: () => void,
+  ) =>
     update.mutate(
       { params: { path: { project_id: project.id } }, body: { status } },
       {
-        onSuccess: () =>
+        onSuccess: () => {
           toast.success(
             status === "archived" ? "Project archived" : "Project unarchived",
-          ),
+          );
+          done?.();
+        },
       },
     );
 
   return {
-    archive: (project: Project) => setStatus(project, "archived"),
-    unarchive: (project: Project) => setStatus(project, "active"),
+    /** `done` runs once it has happened and the lists are fresh. */
+    archive: (project: Project, done?: () => void) =>
+      setStatus(project, "archived", done),
+    unarchive: (project: Project, done?: () => void) =>
+      setStatus(project, "active", done),
     remove: async (project: Project): Promise<void> => {
       await destroy.mutateAsync({
         params: { path: { project_id: project.id } },

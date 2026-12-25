@@ -219,6 +219,39 @@ describe("ProjectsView", () => {
     expect(screen.getByRole("tab", { name: /Active/ })).toHaveTextContent("0");
   });
 
+  it.each(["Delete", "Archive"])(
+    "moves the focus on after %s takes a card away",
+    async (choice) => {
+      stored = [project("Alpha"), project("Beta")];
+      renderWithClient(<ProjectsView />);
+      const take = async (name: string) => {
+        const actor = await menu(name, choice);
+        if (choice === "Delete") {
+          await actor.click(
+            await screen.findByRole("button", { name: "Delete project" }),
+          );
+        }
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("link", { name }),
+          ).not.toBeInTheDocument(),
+        );
+      };
+      await take("Alpha");
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Actions for Beta" }),
+        ).toHaveFocus(),
+      );
+      await take("Beta");
+      await waitFor(() =>
+        expect(
+          screen.getByRole("heading", { level: 1, name: "Projects" }),
+        ).toHaveFocus(),
+      );
+    },
+  );
+
   it("keeps the list when a delete fails, and says why once", async () => {
     renderWithClient(<ProjectsView />);
     const actor = await menu("Alpha", "Delete");

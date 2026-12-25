@@ -114,6 +114,57 @@ describe("the file list", () => {
     expect(server.count("DELETE /projects/p1/files/d-a.txt")).toBe(1);
   });
 
+  it("moves the focus on when the file that had it is removed", async () => {
+    server.documents = ["a.txt", "b.txt", "c.txt"].map((name) =>
+      documentRow(name),
+    );
+    open();
+    const actor = userEvent.setup();
+    const actions = (name: string) =>
+      screen.getByRole("button", { name: `Actions for ${name}` });
+    const remove = async (name: string, confirm = "Remove file") => {
+      await actor.click(actions(name));
+      await actor.click(
+        await screen.findByRole("menuitem", { name: "Remove" }),
+      );
+      await actor.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: confirm,
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+      );
+    };
+    await screen.findByRole("link", { name: "c.txt" });
+
+    await remove("b.txt", "Cancel");
+    await waitFor(() => expect(actions("b.txt")).toHaveFocus());
+
+    await remove("b.txt");
+    await waitFor(() => expect(actions("c.txt")).toHaveFocus());
+
+    // The last of the list: there is no next one.
+    await remove("c.txt");
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Files" })).toHaveFocus(),
+    );
+  });
+
+  it("keeps the focus in the row after Reprocess goes away", async () => {
+    server.documents = [documentRow("bad.pdf", { status: "failed" })];
+    open();
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Reprocess" }));
+    await screen.findByText("Pending");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Actions for bad.pdf" }),
+      ).toHaveFocus(),
+    );
+  });
+
   it("goes back a page when the last file of the last one is removed", async () => {
     server.documents = Array.from({ length: 101 }, (_, n) =>
       documentRow(`${n}.txt`),
