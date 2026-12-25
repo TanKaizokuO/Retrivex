@@ -49,7 +49,11 @@ function issuesOf(answer: unknown): {
  * Sends a selection of `UploadZone`, under a project when there is one, with progress and cancel.
  * Show `state` with `UploadStatus`.
  */
-export function useUpload(projectId: string | null) {
+export function useUpload(
+  projectId: string | null,
+  /** Called with the ids of what was stored. */
+  onStored?: (ids: string[]) => void,
+) {
   const client = useQueryClient();
   const [state, setState] = useState<UploadState>({ phase: "idle" });
   const abort = useRef<AbortController | null>(null);
@@ -79,7 +83,7 @@ export function useUpload(projectId: string | null) {
         });
         const rest = await withoutStored(selection, data!.files);
         leftOut = rest.leftOut;
-        if (!rest.selection) return { stored: 0, leftOut, answer: null };
+        if (!rest.selection) return { stored: [], leftOut, answer: null };
         sending = rest.selection;
         const files = filesOf(sending).length;
         setState((now) =>
@@ -100,15 +104,21 @@ export function useUpload(projectId: string | null) {
             ),
         },
       );
-      const stored =
+      const stored: { id?: string }[] =
         sending.kind === "file"
-          ? 1
-          : ((answer as IngestResult).documents?.length ?? 0);
+          ? [answer as { id?: string }]
+          : ((answer as IngestResult).documents ?? []);
       return { stored, leftOut, answer };
     },
     onSuccess: ({ stored, leftOut, answer }) => {
       unsure.current = false;
-      setState({ phase: "done", stored, leftOut, ...issuesOf(answer) });
+      setState({
+        phase: "done",
+        stored: stored.length,
+        leftOut,
+        ...issuesOf(answer),
+      });
+      onStored?.(stored.flatMap((document) => document.id ?? []));
     },
     onError: (error) => {
       if (isAbortError(error)) {

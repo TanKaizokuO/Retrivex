@@ -110,7 +110,7 @@ describe("builder", () => {
     expect(node("retriever-1").getByText("top_k=auto")).toBeTruthy();
     expect(node("embedder-1").getByText("hash-384")).toBeTruthy();
     expect(node("chunker-1").getByText("Not run")).toBeTruthy();
-    expect(screen.getByText(/Saving is not available yet/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
   });
 
   it("adds a node with Enter on the palette, and undoes it from the keyboard", async () => {

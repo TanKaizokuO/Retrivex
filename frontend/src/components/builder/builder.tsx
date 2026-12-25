@@ -1,16 +1,26 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
+import { ConfigPanel } from "@/components/builder/config/panel";
 import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
+import { HealthBadge } from "@/components/builder/health-badge";
 import { nodeTitles, pair } from "@/components/builder/node-info";
 import { Palette } from "@/components/builder/palette";
+import { RunBar } from "@/components/builder/run-bar";
+import { RunFooter } from "@/components/builder/run-footer";
+import { SaveButton } from "@/components/builder/save-button";
 import { SidePanel } from "@/components/builder/side-panel";
 import type { BuilderSlots } from "@/components/builder/slots";
-import { createBuilderStore, type BuilderStore } from "@/components/builder/store";
+import {
+  createBuilderStore,
+  type BuilderStore,
+} from "@/components/builder/store";
 import type { BuilderSource } from "@/components/builder/types";
 import { Toolbar } from "@/components/builder/toolbar";
 import { StrategyDrawer } from "@/components/guide/strategy-drawer";
@@ -26,10 +36,18 @@ const Canvas = dynamic(
   { ssr: false, loading: () => <LoadingState label="Loading the canvas" /> },
 );
 
-/** P35 and P36 put their parts here. */
-const SLOTS: BuilderSlots = {};
+/** P36 adds its wizard here. */
+const SLOTS: BuilderSlots = {
+  health: <HealthBadge />,
+  run: <RunBar />,
+  save: <SaveButton />,
+  config: ConfigPanel,
+  footer: <RunFooter />,
+};
 
+// With a run shown, the columns give up the footer's height so it stays on screen.
 const HEIGHT = "lg:h-[calc(100dvh-7.5rem)] lg:min-h-112";
+const HEIGHT_WITH_RUN = "lg:h-[calc(100dvh-21.5rem)] lg:min-h-112";
 
 /**
  * Keys of the builder: delete, undo and redo. They never act while a field has focus, and only for
@@ -176,12 +194,38 @@ export function Builder({
   const notice = useStore(store, (s) => s.notice);
   const dirty = useStore(store, (s) => s.dirty);
   const stale = useStore(store, (s) => s.stale);
+  const tookOver = useStore(store, (s) => s.tookOver);
   const empty = useStore(store, (s) => s.nodes.length === 0);
+  const hasRun = useStore(store, (s) => s.runId !== null);
+  const height = hasRun ? HEIGHT_WITH_RUN : HEIGHT;
   useBuilderKeys(store, root, canvas);
 
   useEffect(() => store.getState().syncServer(pipeline), [store, pipeline]);
-  // Leaving the page, even if it is only hidden, forgets what a run said.
-  useLayoutEffect(() => () => store.getState().resetRun(), [store]);
+  // Leaving the page, even if it is only hidden, forgets what a run said. Edits not saved would
+  // be lost if Next drops the hidden page, so leaving says so, with the way back.
+  useLayoutEffect(() => {
+    const { pipelineId } = store.getState();
+    const id = `unsaved-${pipelineId}`;
+    toast.dismiss(id);
+    return () => {
+      const { dirty: unsaved, name, resetRun } = store.getState();
+      resetRun();
+      if (!unsaved) return;
+      toast.warning(`Unsaved changes in ${name}`, {
+        id,
+        duration: 15_000,
+        action: (
+          <Link
+            href={`/pipelines/${pipelineId}`}
+            className="ml-auto text-accent underline"
+            onClick={() => toast.dismiss(id)}
+          >
+            Go back
+          </Link>
+        ),
+      });
+    };
+  }, [store]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -199,6 +243,11 @@ export function Builder({
             here.
           </p>
         )}
+        {tookOver && (
+          <p role="status" className="bg-warn-soft px-3 py-2 text-13">
+            The version saved elsewhere was loaded.
+          </p>
+        )}
         <Refused env={env} onRemoved={() => canvas.current?.focus()} />
         <p className="px-3 pt-2 text-xs text-muted lg:hidden">
           Arranging and connecting nodes is more comfortable on a larger screen.
@@ -207,7 +256,7 @@ export function Builder({
         <div className="flex min-w-0 flex-col lg:flex-row">
           <aside
             aria-label="Node palette"
-            className={`border-border p-3 max-lg:border-b lg:w-56 lg:shrink-0 lg:overflow-y-auto lg:border-r ${HEIGHT}`}
+            className={`border-border p-3 max-lg:border-b lg:w-56 lg:shrink-0 lg:overflow-y-auto lg:border-r ${height}`}
           >
             <Palette />
           </aside>
@@ -216,7 +265,7 @@ export function Builder({
             tabIndex={-1}
             role="region"
             aria-label="Canvas"
-            className={`relative h-[65dvh] min-h-96 min-w-0 lg:flex-1 ${HEIGHT}`}
+            className={`relative h-[65dvh] min-h-96 min-w-0 lg:flex-1 ${height}`}
           >
             <Canvas />
             {empty && (
@@ -227,7 +276,7 @@ export function Builder({
           </div>
           <aside
             aria-label="Selected node"
-            className={`border-border p-3 max-lg:border-t lg:w-72 lg:shrink-0 lg:overflow-y-auto lg:border-l ${HEIGHT}`}
+            className={`border-border p-3 max-lg:border-t lg:w-72 lg:shrink-0 lg:overflow-y-auto lg:border-l ${height}`}
           >
             <SidePanel slots={slots} />
           </aside>

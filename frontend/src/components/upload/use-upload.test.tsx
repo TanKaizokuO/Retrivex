@@ -80,8 +80,14 @@ const batch: UploadSelection = {
   ],
 };
 
-function Harness({ selection }: { selection: UploadSelection }) {
-  const upload = useUpload("p1");
+function Harness({
+  selection,
+  onStored,
+}: {
+  selection: UploadSelection;
+  onStored?: (ids: string[]) => void;
+}) {
+  const upload = useUpload("p1", onStored);
   return (
     <>
       <button onClick={() => upload.start(selection)}>go</button>
@@ -95,8 +101,13 @@ function Harness({ selection }: { selection: UploadSelection }) {
   );
 }
 
-async function start(selection: UploadSelection = batch) {
-  const view = renderWithClient(<Harness selection={selection} />);
+async function start(
+  selection: UploadSelection = batch,
+  onStored?: (ids: string[]) => void,
+) {
+  const view = renderWithClient(
+    <Harness selection={selection} onStored={onStored} />,
+  );
   const actor = userEvent.setup();
   await actor.click(screen.getByRole("button", { name: "go" }));
   await waitFor(() => expect(FakeXhr.all).toHaveLength(1));
@@ -242,5 +253,24 @@ describe("an upload whose outcome is not known", () => {
     await waitFor(() => expect(FakeXhr.all).toHaveLength(2));
     expect(FakeXhr.all[1].names).toEqual(["a.txt", "b.txt"]);
     expect(asked).toBe(0);
+  });
+
+  it("names what each try stored to its caller, also a Retry that sends less", async () => {
+    const onStored = vi.fn();
+    const { actor } = await start(pair, onStored);
+    act(() => FakeXhr.all[0].fail());
+    expect(onStored).not.toHaveBeenCalled();
+    held = [stored("a.txt", 3)];
+    await retry(actor);
+    await waitFor(() => expect(FakeXhr.all).toHaveLength(2));
+    act(() =>
+      FakeXhr.all[1].answer(201, {
+        documents: [{ id: "d2" }],
+        failed: [],
+        skipped: [],
+      }),
+    );
+    await waitFor(() => expect(onStored).toHaveBeenCalledWith(["d2"]));
+    expect(onStored).toHaveBeenCalledTimes(1);
   });
 });
