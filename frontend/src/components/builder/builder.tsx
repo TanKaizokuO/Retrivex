@@ -9,12 +9,16 @@ import { useShallow } from "zustand/react/shallow";
 
 import { ConfigPanel } from "@/components/builder/config/panel";
 import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
+import { CostPopover } from "@/components/builder/cost-popover";
+import { ExportDialog } from "@/components/builder/export-dialog";
 import { HealthBadge } from "@/components/builder/health-badge";
 import { nodeTitles, pair } from "@/components/builder/node-info";
 import { Palette } from "@/components/builder/palette";
+import { RecommendationLoader } from "@/components/builder/recommendation-loader";
 import { RunBar } from "@/components/builder/run-bar";
 import { RunFooter } from "@/components/builder/run-footer";
 import { SaveButton } from "@/components/builder/save-button";
+import { TesterPanel } from "@/components/builder/tester-panel";
 import { SidePanel } from "@/components/builder/side-panel";
 import type { BuilderSlots } from "@/components/builder/slots";
 import {
@@ -23,6 +27,7 @@ import {
 } from "@/components/builder/store";
 import type { BuilderSource } from "@/components/builder/types";
 import { Toolbar } from "@/components/builder/toolbar";
+import { Wizard } from "@/components/builder/wizard";
 import { StrategyDrawer } from "@/components/guide/strategy-drawer";
 import { LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -36,18 +41,31 @@ const Canvas = dynamic(
   { ssr: false, loading: () => <LoadingState label="Loading the canvas" /> },
 );
 
-/** P36 adds its wizard here. */
 const SLOTS: BuilderSlots = {
   health: <HealthBadge />,
+  cost: <CostPopover />,
+  code: <ExportDialog />,
   run: <RunBar />,
   save: <SaveButton />,
+  wizard: (
+    <>
+      <Wizard />
+      <RecommendationLoader />
+    </>
+  ),
   config: ConfigPanel,
-  footer: <RunFooter />,
+  footer: (
+    <>
+      <TesterPanel />
+      <RunFooter />
+    </>
+  ),
 };
 
 // With a run shown, the columns give up the footer's height so it stays on screen.
-const HEIGHT = "lg:h-[calc(100dvh-7.5rem)] lg:min-h-112";
-const HEIGHT_WITH_RUN = "lg:h-[calc(100dvh-21.5rem)] lg:min-h-112";
+// Under the page's header: a toolbar of up to two rows and the closed tester.
+const HEIGHT = "lg:h-[calc(100dvh-12.5rem)] lg:min-h-112";
+const HEIGHT_WITH_RUN = "lg:h-[calc(100dvh-26.5rem)] lg:min-h-112";
 
 /**
  * Keys of the builder: delete, undo and redo. They never act while a field has focus, and only for

@@ -16,6 +16,7 @@ export function outcomeUnknown(error: ApiError): boolean {
 }
 
 export interface StoredFile {
+  id?: string;
   original_filename: string;
   file_size_bytes: number;
 }
@@ -41,19 +42,28 @@ function storedName(name: string): string {
 
 const key = (name: string, size: number) => JSON.stringify([name, size]);
 
-/** Each stored file stands for one of the selection, not for every file of its name. */
-function matcher(held: readonly StoredFile[]) {
-  const left = new Map<string, number>();
+/**
+ * Each stored file stands for one of the selection, not for every file of its name. The ids of
+ * those that did are collected in `ids`.
+ */
+function matcher(held: readonly StoredFile[], ids: string[]) {
+  const left = new Map<string, StoredFile[]>();
   for (const file of held) {
-    const id = key(file.original_filename, file.file_size_bytes);
-    left.set(id, (left.get(id) ?? 0) + 1);
+    const at = key(file.original_filename, file.file_size_bytes);
+    left.set(at, [...(left.get(at) ?? []), file]);
   }
   return (name: string, size: number) => {
-    const id = key(storedName(name), size);
-    const count = left.get(id) ?? 0;
-    if (count > 0) left.set(id, count - 1);
-    return count > 0;
+    const file = left.get(key(storedName(name), size))?.shift();
+    if (file?.id) ids.push(file.id);
+    return file !== undefined;
   };
+}
+
+export interface Rest {
+  selection: UploadSelection | null;
+  leftOut: number;
+  /** The ids of the project's files that stand for what was left out. */
+  heldIds: string[];
 }
 
 /**
@@ -63,13 +73,14 @@ function matcher(held: readonly StoredFile[]) {
 export async function withoutStored(
   selection: UploadSelection,
   held: readonly StoredFile[],
-): Promise<{ selection: UploadSelection | null; leftOut: number }> {
-  const isHeld = matcher(held);
+): Promise<Rest> {
+  const heldIds: string[] = [];
+  const isHeld = matcher(held, heldIds);
   if (selection.kind === "file") {
     const { name, size } = selection.file;
     return isHeld(name, size)
-      ? { selection: null, leftOut: 1 }
-      : { selection, leftOut: 0 };
+      ? { selection: null, leftOut: 1, heldIds }
+      : { selection, leftOut: 0, heldIds };
   }
   if (selection.kind === "batch") {
     const files = selection.files.filter(
@@ -78,21 +89,23 @@ export async function withoutStored(
     return {
       selection: files.length > 0 ? { kind: "batch", files } : null,
       leftOut: selection.files.length - files.length,
+      heldIds,
     };
   }
   let entries;
   try {
     ({ entries } = await listZip(selection.file));
   } catch {
-    return { selection, leftOut: 0 }; // the server says what is wrong with it
+    // The server says what is wrong with it.
+    return { selection, leftOut: 0, heldIds };
   }
   const missing = entries.filter(({ name, size }) => !isHeld(name, size));
   const leftOut = entries.length - missing.length;
-  if (leftOut === 0) return { selection, leftOut };
-  if (missing.length === 0) return { selection: null, leftOut };
+  if (leftOut === 0) return { selection, leftOut, heldIds };
+  if (missing.length === 0) return { selection: null, leftOut, heldIds };
   const files = await extractSelected(
     selection.file,
     missing.map(({ name }) => name),
   );
-  return { selection: { kind: "batch", files }, leftOut };
+  return { selection: { kind: "batch", files }, leftOut, heldIds };
 }

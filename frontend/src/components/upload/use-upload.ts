@@ -51,7 +51,10 @@ function issuesOf(answer: unknown): {
  */
 export function useUpload(
   projectId: string | null,
-  /** Called with the ids of what was stored. */
+  /**
+   * Called with the ids of what was stored, and after a Retry also of the files it left out because
+   * the project holds them already.
+   */
   onStored?: (ids: string[]) => void,
 ) {
   const client = useQueryClient();
@@ -76,14 +79,17 @@ export function useUpload(
     }) => {
       let sending: UploadSelection = selection;
       let leftOut = 0;
+      let heldIds: string[] = [];
       if (check && projectId) {
         const { data } = await api.GET("/api/v1/projects/{project_id}", {
           params: { path: { project_id: projectId } },
           signal,
         });
         const rest = await withoutStored(selection, data!.files);
-        leftOut = rest.leftOut;
-        if (!rest.selection) return { stored: [], leftOut, answer: null };
+        ({ leftOut, heldIds } = rest);
+        if (!rest.selection) {
+          return { stored: [], leftOut, heldIds, answer: null };
+        }
         sending = rest.selection;
         const files = filesOf(sending).length;
         setState((now) =>
@@ -108,9 +114,9 @@ export function useUpload(
         sending.kind === "file"
           ? [answer as { id?: string }]
           : ((answer as IngestResult).documents ?? []);
-      return { stored, leftOut, answer };
+      return { stored, leftOut, heldIds, answer };
     },
-    onSuccess: ({ stored, leftOut, answer }) => {
+    onSuccess: ({ stored, leftOut, heldIds, answer }) => {
       unsure.current = false;
       setState({
         phase: "done",
@@ -118,7 +124,10 @@ export function useUpload(
         leftOut,
         ...issuesOf(answer),
       });
-      onStored?.(stored.flatMap((document) => document.id ?? []));
+      onStored?.([
+        ...heldIds,
+        ...stored.flatMap((document) => document.id ?? []),
+      ]);
     },
     onError: (error) => {
       if (isAbortError(error)) {

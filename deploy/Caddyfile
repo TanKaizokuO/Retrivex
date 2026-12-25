@@ -11,7 +11,7 @@
 #       servers {
 #           timeouts {
 #               read_header 10s
-#               read_body 10m
+#               read_body 1h
 #               idle 2m
 #           }
 #       }
@@ -33,7 +33,7 @@
 	servers {
 		timeouts {
 			read_header 10s
-			read_body 10m
+			read_body 1h
 			idle 2m
 		}
 	}

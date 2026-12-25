@@ -242,6 +242,21 @@ describe("running a pipeline", () => {
     );
     await waitFor(() => expect(runs()).toHaveLength(1));
   });
+
+  it("checks again when the graph changed while the confirmation was open", async () => {
+    checked = report(
+      [],
+      [issue("replaces_project_chunks", "replaces", "chunker-1")],
+    );
+    const store = open();
+    ask();
+    const dialog = await screen.findByRole("alertdialog");
+    act(() => store.getState().updateConfig("chunker-1", { chunk_size: 300 }));
+    checked = report([issue("invalid_config", "bad size", "chunker-1")]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run" }));
+    expect(await screen.findByText(/: bad size/)).toBeInTheDocument();
+    expect(runs()).toHaveLength(0);
+  });
 });
 
 describe("health", () => {

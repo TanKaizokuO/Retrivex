@@ -53,7 +53,11 @@ class FakeXhr {
 }
 
 /** What the project holds when Retry asks. */
-let held: { original_filename: string; file_size_bytes: number }[] = [];
+let held: {
+  id?: string;
+  original_filename: string;
+  file_size_bytes: number;
+}[] = [];
 let asked = 0;
 
 beforeEach(() => {
@@ -272,5 +276,18 @@ describe("an upload whose outcome is not known", () => {
     );
     await waitFor(() => expect(onStored).toHaveBeenCalledWith(["d2"]));
     expect(onStored).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the files a Retry left out because the project has them", async () => {
+    const onStored = vi.fn();
+    const { actor } = await start(pair, onStored);
+    act(() => FakeXhr.all[0].fail());
+    held = [
+      { ...stored("a.txt", 3), id: "d1" },
+      { ...stored("b.txt", 4), id: "d2" },
+    ];
+    await retry(actor);
+    await waitFor(() => expect(onStored).toHaveBeenCalledWith(["d1", "d2"]));
+    expect(FakeXhr.all).toHaveLength(1);
   });
 });

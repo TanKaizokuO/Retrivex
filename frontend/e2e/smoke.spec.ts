@@ -43,7 +43,7 @@ test("shows the seeded project and answers a query", async () => {
   const files = page.getByRole("table", { name: "Files" });
   await expect(files.getByText("Ready", { exact: true })).toHaveCount(9);
 
-  await page.getByLabel("Question").fill(QUESTION);
+  await page.getByLabel("Question", { exact: true }).fill(QUESTION);
   await page.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(page.getByText("Ranking score").first()).toBeVisible();
 });
@@ -73,7 +73,7 @@ test("saves the seeded pipeline and runs it", async () => {
   await rename(`${PIPELINE} (checked)`);
   await rename(PIPELINE);
 
-  await page.getByLabel("Question").fill(QUESTION);
+  await page.getByLabel("Question", { exact: true }).fill(QUESTION);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   const answer = page.getByRole("region", { name: "Answer" });
   await expect(answer.getByText(/^\d+ citations?$/)).toBeVisible({

@@ -69,3 +69,29 @@ export function isAnalysisResult(
     (isObject(value.recommendation) && isObject(value.recommended_config))
   );
 }
+
+/** The result of a completed `project.validate` job: the retrieval self-test. */
+export interface ValidationRunResult {
+  status: "ok" | "insufficient_data" | "error";
+  message: string | null;
+  grade: string | null;
+  hit_rate_at_5: number | null;
+  mrr: number | null;
+  tests_run: number;
+  tests_failed: number;
+  embedding_model: string;
+  embedding_provider: string | null;
+}
+
+export function isValidationRunResult(
+  value: unknown,
+): value is ValidationRunResult {
+  return (
+    isObject(value) &&
+    (value.status === "ok" ||
+      value.status === "insufficient_data" ||
+      value.status === "error") &&
+    typeof value.tests_run === "number" &&
+    typeof value.embedding_model === "string"
+  );
+}

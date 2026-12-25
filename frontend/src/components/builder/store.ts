@@ -50,6 +50,8 @@ interface Snapshot {
   edges: BuilderEdge[];
   /** Only for a graph replacement: the settings it changed, as they were. */
   settings?: Record<string, unknown>;
+  /** Only for a replacement that also renamed the pipeline. */
+  name?: string;
 }
 
 export interface BuilderState {
@@ -73,6 +75,10 @@ export interface BuilderState {
   runId: string | null;
   /** What the last check of the graph found; null before one and when it failed. */
   report: Report | null;
+  /** Why the last check of this graph failed, when it did. */
+  checkError: unknown;
+  /** How often the check was asked for again. */
+  checks: number;
   /** The last refusal, to be shown. */
   notice: string | null;
   /** The node added last, for the canvas to bring into view. */
@@ -119,11 +125,11 @@ export interface BuilderState {
     technique: string,
     context: TechniqueContext,
   ) => void;
-  /** The whole graph becomes this one. One undo entry. */
-  replaceGraph: (graph: PipelineGraph) => void;
+  /** The whole graph becomes this one, with `name` when one is given. One undo entry. */
+  replaceGraph: (graph: PipelineGraph, name?: string) => void;
   /**
    * The settings of `graph` go onto the node of the same type; missing types are added, and no type
-   * is added twice. One undo entry.
+   * is added twice. A node added between two connected ones is put between them. One undo entry.
    */
   mergeGraph: (graph: PipelineGraph, rules: PipelineRules) => void;
   clear: () => void;
@@ -152,7 +158,9 @@ export interface BuilderState {
     states: Record<string, NodeRunState>,
     previews: Record<string, unknown>,
   ) => void;
-  setReport: (report: Report | null) => void;
+  setReport: (report: Report | null, error?: unknown) => void;
+  /** Asks the server to check the same graph once more. */
+  checkAgain: () => void;
   setNotice: (notice: string | null) => void;
 }
 
@@ -331,10 +339,16 @@ export function createBuilderStore(initial: BuilderSource) {
         reverse.settings = patched.inverse;
       }
       const nodes = restoreNodes(entry.nodes, state.nodes);
+      let name = state.name;
+      if (entry.name !== undefined) {
+        reverse.name = name;
+        name = entry.name;
+      }
       const next: Partial<BuilderState> = {
         nodes,
         edges: entry.edges,
         settings,
+        name,
         selectedId: nodes.some((n) => n.id === state.selectedId)
           ? state.selectedId
           : null,
@@ -353,19 +367,28 @@ export function createBuilderStore(initial: BuilderSource) {
       nodes: BuilderNode[],
       edges: BuilderEdge[],
       settings: PipelineSettings | undefined,
+      name?: string,
     ) => {
       const state = get();
       const patched = patchSettings(state.settings, { ...settings });
+      const renamed = name !== undefined && name !== state.name;
       edit(
         {
           nodes,
           edges,
           settings: patched.settings,
+          ...(renamed && { name }),
           selectedId: null,
           runStates: {},
           previews: {},
         },
-        { before: { ...snapshot(state), settings: patched.inverse } },
+        {
+          before: {
+            ...snapshot(state),
+            settings: patched.inverse,
+            ...(renamed && { name: state.name }),
+          },
+        },
       );
     };
 
@@ -386,6 +409,8 @@ export function createBuilderStore(initial: BuilderSource) {
       previews: {},
       runId: null,
       report: null,
+      checkError: null,
+      checks: 0,
       notice: null,
       lastAdded: null,
 
@@ -518,22 +543,24 @@ export function createBuilderStore(initial: BuilderSource) {
       removeTechnique: (node, technique, context) =>
         setConfig(node, (c) => removeTechnique(c, technique, context)),
 
-      replaceGraph: (graph) => {
+      replaceGraph: (graph, name) => {
         const { nodes, edges } = toFlow(graph);
-        replace(nodes, edges, graph.settings as PipelineSettings);
+        replace(nodes, edges, graph.settings as PipelineSettings, name);
       },
 
       mergeGraph: (graph, rules) => {
         const incoming = toFlow(graph);
         const nodes = [...get().nodes];
-        const edges = [...get().edges];
+        let edges = [...get().edges];
         const ids = new Map<string, string>();
+        const added = new Set<string>();
         for (const node of incoming.nodes) {
           const at = nodes.findIndex((n) => n.type === node.type);
           if (at < 0) {
             const free = !nodes.some((n) => n.id === node.id);
             const id = free ? node.id : crypto.randomUUID();
             ids.set(node.id, id);
+            added.add(id);
             nodes.push({ ...node, id });
             continue;
           }
@@ -554,14 +581,22 @@ export function createBuilderStore(initial: BuilderSource) {
         for (const edge of incoming.edges) {
           const source = ids.get(edge.source) as string;
           const target = ids.get(edge.target) as string;
-          const problem = connectionProblem(
-            rules,
-            nodes.map((n) => ({ id: n.id, type: n.type as string })),
-            edges,
-            { source, target },
-          );
-          if (!problem) {
-            edges.push({ id: edgeId(source, target), source, target });
+          const kinds = nodes.map((n) => ({ id: n.id, type: n.type as string }));
+          const fits = (among: BuilderEdge[]) =>
+            !connectionProblem(rules, kinds, among, { source, target });
+          let kept = edges;
+          if (!fits(kept) && added.has(source)) {
+            // The new node goes between the target and what fed both it and the new node.
+            const fed = new Set(
+              edges.filter((e) => e.target === source).map((e) => e.source),
+            );
+            const around = edges.filter(
+              (e) => !(e.target === target && fed.has(e.source)),
+            );
+            if (around.length < edges.length && fits(around)) kept = around;
+          }
+          if (fits(kept)) {
+            edges = [...kept, { id: edgeId(source, target), source, target }];
           }
         }
         replace(nodes, edges, graph.settings as PipelineSettings);
@@ -658,7 +693,8 @@ export function createBuilderStore(initial: BuilderSource) {
         set({ previews: { ...get().previews, [node]: preview } }),
       follow: (runId) => set({ runId }),
       showRun: (runStates, previews) => set({ runStates, previews }),
-      setReport: (report) => set({ report }),
+      setReport: (report, error = null) => set({ report, checkError: error }),
+      checkAgain: () => set({ checks: get().checks + 1 }),
       setNotice: (notice) => set({ notice }),
     };
   });
