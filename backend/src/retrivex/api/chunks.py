@@ -267,6 +267,7 @@ async def similar_chunks(
         check_model_call_limit(request, user)
         check_embedding_model(_settings(request), model_id)
         embedder = get_embedder(model_id, _settings(request))
+        await session.commit()  # no connection is held while the model is waited for
         vector = await embedder.embed_query(body.text)
         provider = embedder.provider
     if body.document_id is not None:

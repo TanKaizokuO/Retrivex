@@ -146,10 +146,11 @@ def plan_method(
     return info.name, augmentation, info.name
 
 
-def _embed_function(embedder: Embedder, sent: list[str]) -> Any:
+def _embed_function(embedder: Embedder, sent: list[str], session: AsyncSession) -> Any:
     """The embedder retrieval strategies call; `sent` collects what was embedded, to price it."""
 
     async def embed(texts: Sequence[str]) -> list[list[float]]:
+        await session.commit()  # no connection is held while the model is waited for
         try:
             vectors = await embedder.embed_documents(list(texts))
         except ProviderError as exc:
@@ -200,6 +201,9 @@ async def run_query(
         )
     reranked: RerankResult | None = None
 
+    # A pooled connection is held only while the database is read: every wait for a model below
+    # starts after a commit. Callers have nothing uncommitted here.
+    await session.commit()
     with Trace() as trace:
         with trace.stage("embed", target="query", dim=dim) as stage:
             vector = await embedder.embed_query(params.query)
@@ -248,7 +252,7 @@ async def run_query(
             children=params.children,
             rrf_k=params.rrf_k,
             base_method=base_name,
-            embed=_embed_function(embedder, retrieval_texts),
+            embed=_embed_function(embedder, retrieval_texts, session),
             augmenter=augmenter,
         )
         backend = PgSearchBackend(session, project.id, model_id, dim)
@@ -287,6 +291,7 @@ async def run_query(
                 stage.detail["tokens_estimated"] = True
 
         if reranker is not None and params.rerank is not None:
+            await session.commit()
             with trace.stage(
                 "rerank",
                 method=rerank_registry.get_info(params.rerank.method).name,

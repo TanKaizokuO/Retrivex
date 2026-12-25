@@ -216,7 +216,9 @@ async def synthesize_dataset(ctx: JobContext) -> dict[str, Any] | None:
     await ctx.raise_if_cancelled()
 
     async with ctx.sessionmaker() as session:
-        await quota.reserve_dataset(session, ctx.settings, ctx.owner_id)
+        # The questions are already paid for and the job has one attempt: wait longer than a
+        # request does.
+        await quota.reserve_dataset(session, ctx.settings, ctx.owner_id, wait_seconds=60)
         dataset = TestDataset(
             owner_id=ctx.owner_id,
             project_id=project_id,

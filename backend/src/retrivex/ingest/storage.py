@@ -57,6 +57,14 @@ def resolve(upload_root: str | Path, key: str) -> Path:
     return path
 
 
+class NotKept(Exception):
+    """A file that is valid but larger than the `keep_bytes` asked for: it was not written."""
+
+    def __init__(self, size: int) -> None:
+        super().__init__(f"{size} bytes")
+        self.size = size
+
+
 async def store_stream(
     upload_root: str | Path,
     *,
@@ -65,26 +73,48 @@ async def store_stream(
     original_filename: str,
     reader: ChunkReader,
     validator: UploadValidator,
+    keep_bytes: int | None = None,
 ) -> StoredFile:
     """Stream `reader` to a new private file in 64 KiB pieces, validating as it goes.
 
-    On any failure (rejection, I/O error, cancellation) the partial file is removed.
+    A file larger than `keep_bytes` is still read and validated to its end, but not written, and
+    raises `NotKept`; a negative `keep_bytes` writes nothing at all. On any failure (rejection, I/O
+    error, cancellation) the partial file is removed.
     """
     name = stored_name_for(original_filename)
     key = f"{_scope_dir(owner_id, project_id)}/{name}"
     path = resolve(upload_root, key)
-    path.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
+    keep = keep_bytes is None or keep_bytes >= 0
+    out = None
     completed = False
     try:
-        async with await anyio.open_file(path, "wb") as out:
-            while chunk := await reader.read(UPLOAD_CHUNK_BYTES):
-                validator.feed(chunk)
-                digest.update(chunk)
+        if keep:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            out = await anyio.open_file(path, "wb")
+        while chunk := await reader.read(UPLOAD_CHUNK_BYTES):
+            validator.feed(chunk)
+            digest.update(chunk)
+            if out is None:
+                continue
+            if keep_bytes is not None and validator.size > keep_bytes:
+                await out.aclose()
+                out = None
+                path.unlink(missing_ok=True)
+                keep = False
+            else:
                 await out.write(chunk)
         validator.finish()
+        if not keep:
+            raise NotKept(validator.size)
+        if out is not None:
+            await out.aclose()
+            out = None
         completed = True
     finally:
+        if out is not None:
+            with anyio.CancelScope(shield=True):
+                await out.aclose()
         if not completed:
             path.unlink(missing_ok=True)
     return StoredFile(key=key, stored_name=name, size=validator.size, sha256=digest.hexdigest())
