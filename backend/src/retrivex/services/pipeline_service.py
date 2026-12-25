@@ -267,7 +267,8 @@ async def start_run(
 
     404 for a project that is not the caller's or an unknown node, 400 `invalid_pipeline` (the
     whole graph must be valid) or `query_required`, the cap's errors when the estimate cannot fit
-    today, 409 `index_busy` or `run_active`.
+    today, 409 `index_busy`, `version_changed` (`body.expected_version` is not the pipeline's) or
+    `run_active`.
     """
     project: Project | None = None
     project_id = body.project_id or pipeline.project_id
@@ -277,6 +278,7 @@ async def start_run(
         await index_guard.require_idle_index(session, project.id)
     pipeline = await pipeline_store.get_pipeline(session, user, pipeline.id, lock=True)
     await session.refresh(pipeline)
+    pipeline_store.require_version(pipeline, body.expected_version)
 
     raw = {key: getattr(pipeline, key) for key in pipeline_store.GRAPH_KEYS}
     if node_id is not None and node_id not in [n.get("id") for n in pipeline.nodes]:

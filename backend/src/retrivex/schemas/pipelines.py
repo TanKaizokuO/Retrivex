@@ -69,7 +69,8 @@ class PipelineCreate(_GraphBody):
 
 class PipelineUpdate(_GraphBody):
     """Only what is sent changes. `nodes` and `edges` go together; `description` and `project_id`
-    can be cleared with null, the rest cannot."""
+    can be cleared with null, the rest cannot. `expected_version` is not a change: when it is
+    given and is not the stored version, nothing is saved (409 `version_changed`)."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -79,6 +80,7 @@ class PipelineUpdate(_GraphBody):
     nodes: list[Node] | None = Field(default=None, max_length=MAX_NODES)
     edges: list[Edge] | None = Field(default=None, max_length=MAX_EDGES)
     settings: PipelineSettings | None = None
+    expected_version: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _rules(self) -> Self:
@@ -222,10 +224,12 @@ class RulesOut(BaseModel):
 
 class PipelineRunRequest(StrictModel):
     """`project_id` overrides the pipeline's project. A missing or blank `query` is 400
-    `query_required`."""
+    `query_required`. When `expected_version` is given and is not the stored version, nothing is
+    started (409 `version_changed`)."""
 
     query: str | None = Field(default=None, max_length=MAX_QUERY_CHARS)
     project_id: uuid.UUID | None = None
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class PipelineExecuteConfig(StrictModel):

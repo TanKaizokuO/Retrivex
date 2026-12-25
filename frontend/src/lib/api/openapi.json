@@ -8789,8 +8789,20 @@
       },
       "PipelineRunRequest": {
         "additionalProperties": false,
-        "description": "`project_id` overrides the pipeline's project. A missing or blank `query` is 400\n`query_required`.",
+        "description": "`project_id` overrides the pipeline's project. A missing or blank `query` is 400\n`query_required`. When `expected_version` is given and is not the stored version, nothing is\nstarted (409 `version_changed`).",
         "properties": {
+          "expected_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          },
           "project_id": {
             "anyOf": [
               {
@@ -9199,7 +9211,7 @@
       },
       "PipelineUpdate": {
         "additionalProperties": false,
-        "description": "Only what is sent changes. `nodes` and `edges` go together; `description` and `project_id`\ncan be cleared with null, the rest cannot.",
+        "description": "Only what is sent changes. `nodes` and `edges` go together; `description` and `project_id`\ncan be cleared with null, the rest cannot. `expected_version` is not a change: when it is\ngiven and is not the stored version, nothing is saved (409 `version_changed`).",
         "properties": {
           "description": {
             "anyOf": [
@@ -9227,6 +9239,18 @@
               }
             ],
             "title": "Edges"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
           },
           "name": {
             "anyOf": [

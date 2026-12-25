@@ -633,6 +633,26 @@ async def test_listed_documents_of_another_user_are_refused(
     assert codes == ["document_not_in_project"]
 
 
+async def test_a_run_of_a_version_that_is_not_stored_any_more_is_not_started(
+    client: httpx.AsyncClient, app: FastAPI, env: tuple[Headers, str]
+) -> None:
+    headers, project = env
+    pipeline = await create(client, headers, linear(), project)
+    changed = await client.patch(
+        f"{L}/{pipeline}", json=linear(chunker={"chunk_size": 999}), headers=headers
+    )
+    assert changed.json()["version"] == 2
+    before = await run_count(app)
+
+    response = await start(client, headers, pipeline, expected_version=1)
+    assert reason(response) == (409, "version_changed")
+    assert response.json()["error"]["details"]["current_version"] == 2
+    assert await run_count(app) == before
+    assert await pipeline_status(app, pipeline) == "draft"
+
+    assert (await start(client, headers, pipeline, expected_version=2)).status_code == 202
+
+
 async def test_one_run_at_a_time(
     client: httpx.AsyncClient, worker: Worker, env: tuple[Headers, str]
 ) -> None:

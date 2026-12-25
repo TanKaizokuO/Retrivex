@@ -126,8 +126,11 @@ async def get_pipeline(pipeline_id: uuid.UUID, user: CurrentUser, session: DbSes
 async def update_pipeline(
     pipeline_id: uuid.UUID, body: PipelineUpdate, user: CurrentUser, session: DbSession
 ) -> Pipeline:
-    changes = {name: getattr(body, name) for name in body.model_fields_set}
-    return await pipeline_store.update(session, user, pipeline_id, changes)
+    sent = body.model_fields_set - {"expected_version"}
+    changes = {name: getattr(body, name) for name in sent}
+    return await pipeline_store.update(
+        session, user, pipeline_id, changes, expected_version=body.expected_version
+    )
 
 
 @router.delete("/{pipeline_id}", response_model=MessageOut)

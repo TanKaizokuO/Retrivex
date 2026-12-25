@@ -5059,9 +5059,12 @@ export interface components {
         /**
          * PipelineRunRequest
          * @description `project_id` overrides the pipeline's project. A missing or blank `query` is 400
-         *     `query_required`.
+         *     `query_required`. When `expected_version` is given and is not the stored version, nothing is
+         *     started (409 `version_changed`).
          */
         PipelineRunRequest: {
+            /** Expected Version */
+            expected_version?: number | null;
             /** Project Id */
             project_id?: string | null;
             /** Query */
@@ -5195,13 +5198,16 @@ export interface components {
         /**
          * PipelineUpdate
          * @description Only what is sent changes. `nodes` and `edges` go together; `description` and `project_id`
-         *     can be cleared with null, the rest cannot.
+         *     can be cleared with null, the rest cannot. `expected_version` is not a change: when it is
+         *     given and is not the stored version, nothing is saved (409 `version_changed`).
          */
         PipelineUpdate: {
             /** Description */
             description?: string | null;
             /** Edges */
             edges?: components["schemas"]["Edge"][] | null;
+            /** Expected Version */
+            expected_version?: number | null;
             /** Name */
             name?: string | null;
             /** Nodes */
