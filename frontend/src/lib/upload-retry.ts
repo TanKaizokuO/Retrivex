@@ -23,7 +23,6 @@ export interface StoredFile {
 /** A name as the server stores it (`sanitize_filename`). */
 function storedName(name: string): string {
   const base = name
-    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .replaceAll("\\", "/")
     .split("/")
