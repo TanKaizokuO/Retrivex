@@ -7,7 +7,12 @@ import { useStore } from "zustand";
 import { useBuilder } from "@/components/builder/context";
 import { checkedBody } from "@/components/builder/health-badge";
 import { nodeTitles } from "@/components/builder/node-info";
-import { saveProblem, useSavePipeline } from "@/components/builder/save-button";
+import {
+  isVersionChanged,
+  reloadPipeline,
+  saveProblem,
+  useSavePipeline,
+} from "@/components/builder/save-button";
 import { contentOf, type Report } from "@/components/builder/store";
 import { isPipelineQuery } from "@/components/pipelines/queries";
 import { Button } from "@/components/ui/button";
@@ -19,6 +24,12 @@ import type { components } from "@/lib/api/schema";
 import { MAX_QUERY_CHARS } from "@/lib/query-options";
 import { isRunning } from "@/lib/run-state";
 import { useRunRecord } from "@/lib/use-pipeline-run";
+
+/** Said when the server holds another version than the one shown here. */
+const CHANGED =
+  "This pipeline was changed elsewhere, so nothing was started. Check what is shown, then run again.";
+const KEPT =
+  "This pipeline was changed elsewhere, so nothing was started. Save it or load the other version first.";
 
 interface Reason {
   text: string;
@@ -62,20 +73,26 @@ export function RunBar() {
   const launch = async (query: string) => {
     setStarting(true);
     try {
-      const { pipelineId, projectId, dirty } = store.getState();
-      if (dirty) {
+      // A copy may have arrived while the check or the confirmation was open.
+      if (store.getState().stale) return refuse(KEPT);
+      if (store.getState().dirty) {
         try {
-          await save.mutateAsync(contentOf(store.getState()));
+          await save.mutateAsync({ sent: contentOf(store.getState()) });
         } catch (failure) {
-          refuse(`Not saved. ${saveProblem(toApiError(failure))}`);
+          refuse(
+            isVersionChanged(failure)
+              ? KEPT
+              : `Not saved. ${saveProblem(toApiError(failure))}`,
+          );
           return;
         }
       }
+      const { pipelineId, projectId, version } = store.getState();
       const { data } = await api.POST(
         "/api/v1/pipelines/{pipeline_id}/runs",
         {
           params: { path: { pipeline_id: pipelineId } },
-          body: { query, project_id: projectId },
+          body: { query, project_id: projectId, expected_version: version },
         },
       );
       store.getState().showRun({}, {});
@@ -88,7 +105,10 @@ export function RunBar() {
         id?: string;
         errors?: unknown;
       };
-      if (details.reason === "run_active" && details.id) {
+      if (isVersionChanged(failure)) {
+        await reloadPipeline(client, store);
+        refuse(store.getState().stale ? KEPT : CHANGED);
+      } else if (details.reason === "run_active" && details.id) {
         store.getState().follow(details.id);
         refuse(
           "A run of this pipeline is already under way. It is shown below the canvas.",
@@ -109,11 +129,7 @@ export function RunBar() {
       return refuse("Choose a project first, on the Source node.");
     }
     if (!query) return refuse("Type a question to run the pipeline with.");
-    if (state.stale) {
-      return refuse(
-        "This pipeline was changed elsewhere. Save it or load the other version first.",
-      );
-    }
+    if (state.stale) return refuse(KEPT);
     setStarting(true);
     const checked = checkedBody(state);
     try {

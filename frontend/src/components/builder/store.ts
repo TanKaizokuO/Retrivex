@@ -65,14 +65,29 @@ export interface BuilderState {
   past: Snapshot[];
   future: Snapshot[];
   dirty: boolean;
-  /** The server's graph changed while there were edits here; the edits are kept. */
+  /** The stored version that what is shown was loaded as or saved as. */
+  version?: number;
+  /**
+   * The server's graph changed while there was something here to lose: edits not saved, or an
+   * undone step. What is here is kept.
+   */
   stale: boolean;
+  /** The version of the copy kept aside while `stale`. */
+  otherVersion?: number;
+  /** Why the last save failed; gone once a save succeeds or the other version is loaded. */
+  saveError: unknown;
   /** A version saved elsewhere replaced what was shown, and nothing was edited since. */
   tookOver: boolean;
   runStates: Record<string, NodeRunState>;
   previews: Record<string, unknown>;
   /** The run being shown under the canvas. */
   runId: string | null;
+  /** The version it ran, once its record was read. */
+  runVersion?: number;
+  /** A run whose graph was replaced: it says nothing about the nodes shown now. */
+  unmappedRun: string | null;
+  /** How often the whole graph was replaced. */
+  replaced: number;
   /** What the last check of the graph found; null before one and when it failed. */
   report: Report | null;
   /** Why the last check of this graph failed, when it did. */
@@ -142,9 +157,13 @@ export interface BuilderState {
    * dirty. `response` is the server's answer: with it, the next refetch is known to be that save.
    */
   markSaved: (sent: Partial<Saved>, response?: BuilderSource) => void;
+  /** A save is being sent: should its answer be lost, the server's copy of it is still known. */
+  noteSent: (sent: Saved) => void;
+  saveFailed: (error: unknown) => void;
   /**
-   * Takes over a newer copy from the server when there is nothing here to lose. With edits here
-   * the copy is kept aside, and taken over as soon as they are gone.
+   * Takes over a newer copy from the server when there is nothing here to lose. With edits or an
+   * undone step here the copy is kept aside, and taken over as soon as they are gone. A copy of
+   * what was last sent or of what is shown counts as saved; an older one changes nothing.
    */
   syncServer: (pipeline: BuilderSource) => void;
   /** Drops the edits for the copy kept aside. */
@@ -157,6 +176,7 @@ export interface BuilderState {
   showRun: (
     states: Record<string, NodeRunState>,
     previews: Record<string, unknown>,
+    version?: number,
   ) => void;
   setReport: (report: Report | null, error?: unknown) => void;
   /** Asks the server to check the same graph once more. */
@@ -187,6 +207,75 @@ export function fingerprint({ name, settings, nodes, edges }: Saved): string {
   });
 }
 
+/** The default the server fills into a node's setting that is not sent. */
+export type Defaults = (type: NodeType, key: string) => unknown;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** What a default of the server looks like when the schema names none. */
+const isEmpty = (value: unknown) =>
+  value === null ||
+  (Array.isArray(value) && value.length === 0) ||
+  (isObject(value) && Object.keys(value).length === 0);
+
+/**
+ * Whether `stored` is `sent` as the server keeps it: equal in everything sent, and holding a
+ * default wherever it says more than was sent.
+ */
+function keeps(
+  stored: unknown,
+  sent: unknown,
+  fallback: (key: string) => unknown = () => undefined,
+): boolean {
+  if (Array.isArray(sent)) {
+    return (
+      Array.isArray(stored) &&
+      stored.length === sent.length &&
+      sent.every((value, at) => keeps(stored[at], value))
+    );
+  }
+  if (!isObject(sent)) return stored === sent;
+  if (!isObject(stored)) return false;
+  return Object.keys({ ...stored, ...sent }).every((key) => {
+    if (sent[key] !== undefined) return keeps(stored[key], sent[key]);
+    return (
+      isEmpty(stored[key]) || stable(stored[key]) === stable(fallback(key))
+    );
+  });
+}
+
+/** The server's defaults of the graph's settings. */
+const SETTINGS_DEFAULTS: Record<string, unknown> = { queries_per_month: 1000 };
+
+function isCopyOf(stored: Saved, sent: Saved, defaults: Defaults): boolean {
+  if (stored.name !== sent.name) return false;
+  const nodes = new Map(sent.nodes.map((node) => [node.id, node]));
+  return (
+    stored.nodes.length === sent.nodes.length &&
+    stored.edges.length === sent.edges.length &&
+    keeps(
+      stored.settings,
+      sent.settings,
+      (key) => SETTINGS_DEFAULTS[key],
+    ) &&
+    stored.nodes.every((node) => {
+      const own = nodes.get(node.id);
+      return (
+        own !== undefined &&
+        own.type === node.type &&
+        (node.label ?? null) === (own.label ?? null) &&
+        keeps(node.position, own.position) &&
+        keeps(node.config ?? {}, own.config ?? {}, (key) =>
+          defaults(node.type as NodeType, key),
+        )
+      );
+    }) &&
+    stable(stored.edges.map((e) => edgeId(e.source, e.target)).sort()) ===
+      stable(sent.edges.map((e) => edgeId(e.source, e.target)).sort())
+  );
+}
+
 /** What a save sends. */
 export function contentOf(state: {
   name: string;
@@ -200,6 +289,14 @@ export function contentOf(state: {
     ...toGraph(state.nodes, state.edges),
   };
 }
+
+/** Whether one version or time is known to come before another. */
+const older = (a: number | undefined, b: number | undefined) =>
+  a !== undefined && b !== undefined && a < b;
+const before = (a: string | undefined, b: string | undefined) =>
+  Date.parse(a ?? "") < Date.parse(b ?? "");
+const later = (a: string | undefined, b: string | undefined) =>
+  before(a, b) ? b : a;
 
 function fromServer(pipeline: BuilderSource) {
   const { nodes, edges } = toFlow(pipeline);
@@ -270,7 +367,10 @@ function patchSettings(
   return { settings: next as PipelineSettings, inverse };
 }
 
-export function createBuilderStore(initial: BuilderSource) {
+export function createBuilderStore(
+  initial: BuilderSource,
+  { defaults = () => undefined }: { defaults?: Defaults } = {},
+) {
   const start = fromServer(initial);
   // Kept beside the state: they steer it and are never shown.
   let saved = start.saved;
@@ -279,8 +379,12 @@ export function createBuilderStore(initial: BuilderSource) {
   let updatedAt = initial.updated_at;
   let moving: Snapshot | null = null;
   let last: { key: string; at: number } | null = null;
-  /** The server's copy that is not shown because of edits made here. */
-  let pending: ReturnType<typeof fromServer> | null = null;
+  /** The server's copy that is not shown because of what would be lost here. */
+  let pending:
+    | (ReturnType<typeof fromServer> & { version?: number })
+    | null = null;
+  /** The content of a save not answered yet, or whose answer was lost. */
+  let sending: Saved | null = null;
 
   const store = createStore<BuilderState>()((set, get) => {
     const dirtyOf = (next: Partial<BuilderState>) =>
@@ -363,6 +467,19 @@ export function createBuilderStore(initial: BuilderSource) {
       });
     };
 
+    /**
+     * After the whole graph became another one: the run being followed stays on the nodes only
+     * if what is shown is the graph it ran.
+     */
+    const detachRun = () => {
+      const { runId, runVersion, version, dirty, replaced } = get();
+      const same = runVersion !== undefined && runVersion === version && !dirty;
+      set({
+        replaced: replaced + 1,
+        ...(runId !== null && !same && { unmappedRun: runId }),
+      });
+    };
+
     const replace = (
       nodes: BuilderNode[],
       edges: BuilderEdge[],
@@ -390,6 +507,7 @@ export function createBuilderStore(initial: BuilderSource) {
           },
         },
       );
+      detachRun();
     };
 
     return {
@@ -403,11 +521,17 @@ export function createBuilderStore(initial: BuilderSource) {
       past: [],
       future: [],
       dirty: false,
+      version: initial.version,
       stale: false,
+      otherVersion: undefined,
+      saveError: null,
       tookOver: false,
       runStates: {},
       previews: {},
       runId: null,
+      runVersion: undefined,
+      unmappedRun: null,
+      replaced: 0,
       report: null,
       checkError: null,
       checks: 0,
@@ -628,39 +752,90 @@ export function createBuilderStore(initial: BuilderSource) {
       },
 
       markSaved: (sent, response) => {
+        sending = null;
+        const version = response?.version ?? get().version;
+        // What was taken over meanwhile is newer than this answer.
+        if (older(version, get().version)) {
+          set({ saveError: null });
+          return;
+        }
         saved = { ...saved, ...sent };
         savedKey = fingerprint(saved);
-        if (response) {
-          serverKey = fingerprint(fromServer(response).saved);
-          updatedAt = response.updated_at;
+        // A copy saved elsewhere after this one may have arrived before this answer.
+        if (!pending || !older(version, pending.version)) {
+          pending = null;
+          if (response) {
+            serverKey = fingerprint(fromServer(response).saved);
+            updatedAt = later(response.updated_at, updatedAt);
+          }
         }
-        pending = null;
-        set({ dirty: dirtyOf({}), stale: false });
+        set({
+          version,
+          dirty: dirtyOf({}),
+          stale: pending !== null,
+          otherVersion: pending?.version,
+          saveError: null,
+        });
       },
 
+      noteSent: (sent) => {
+        sending = sent;
+      },
+
+      saveFailed: (saveError) => set({ saveError }),
+
       syncServer: (pipeline) => {
+        const { version } = pipeline;
+        const known = pending?.version ?? get().version;
+        // An answer older than what is known here: a project change answered after a later save.
+        if (
+          older(version, known) ||
+          (version === known && before(pipeline.updated_at, updatedAt))
+        ) {
+          return;
+        }
         set({ projectId: pipeline.project_id ?? null });
         if (pipeline.updated_at === updatedAt) return;
         updatedAt = pipeline.updated_at;
-        const next = fromServer(pipeline);
+        const next = { ...fromServer(pipeline), version };
         const key = fingerprint(next.saved);
-        if (key === serverKey) return;
+        if (key === serverKey) {
+          // The same graph, maybe under a later version: changed and changed back.
+          if (pending) {
+            pending.version = version;
+            set({ otherVersion: version });
+          } else set({ version });
+          return;
+        }
         serverKey = key;
-        if (key === savedKey) {
-          // Changed elsewhere and then back: there is nothing to replace after all.
+        const asBefore = () => {
           pending = null;
-          set({ stale: false });
+          set({ version, stale: false, otherVersion: undefined });
+        };
+        // Changed elsewhere and then back: there is nothing to replace after all.
+        if (key === savedKey) return asBefore();
+        // The answer to a save was lost, or the same was saved elsewhere.
+        const own = [sending, contentOf(get())].find(
+          (content) => content && isCopyOf(next.saved, content, defaults),
+        );
+        if (own) {
+          saved = own;
+          savedKey = fingerprint(own);
+          sending = null;
+          asBefore();
+          set({ dirty: dirtyOf({}), saveError: null });
           return;
         }
         pending = next;
-        // The subscription below takes it over at once if nothing was edited here.
-        set({ stale: true });
+        // The subscription below takes it over at once if nothing here would be lost.
+        set({ stale: true, otherVersion: version });
       },
 
       takeServer: () => {
         const next = pending;
         if (!next) return;
         pending = null;
+        sending = null;
         saved = next.saved;
         savedKey = fingerprint(saved);
         moving = null;
@@ -678,12 +853,16 @@ export function createBuilderStore(initial: BuilderSource) {
           past: [],
           future: [],
           dirty: false,
+          version: next.version,
           stale: false,
+          otherVersion: undefined,
+          saveError: null,
           tookOver: true,
           notice: null,
           runStates: {},
           previews: {},
         });
+        detachRun();
       },
 
       setRunState: (node, state) =>
@@ -691,8 +870,17 @@ export function createBuilderStore(initial: BuilderSource) {
       resetRun: () => set({ runStates: {} }),
       setPreview: (node, preview) =>
         set({ previews: { ...get().previews, [node]: preview } }),
-      follow: (runId) => set({ runId }),
-      showRun: (runStates, previews) => set({ runStates, previews }),
+      follow: (runId) =>
+        set({
+          runId,
+          ...(runId !== get().runId && { runVersion: undefined }),
+        }),
+      showRun: (runStates, previews, runVersion) =>
+        set({
+          runStates,
+          previews,
+          ...(runVersion !== undefined && { runVersion }),
+        }),
       setReport: (report, error = null) => set({ report, checkError: error }),
       checkAgain: () => set({ checks: get().checks + 1 }),
       setNotice: (notice) => set({ notice }),
@@ -700,7 +888,10 @@ export function createBuilderStore(initial: BuilderSource) {
   });
 
   store.subscribe((state) => {
-    if (state.stale && !state.dirty) state.takeServer();
+    // An undone step is something to lose too: taking over empties the history.
+    if (state.stale && !state.dirty && state.future.length === 0) {
+      state.takeServer();
+    }
     else if (state.tookOver && state.dirty) {
       store.setState({ tookOver: false });
     }

@@ -10,9 +10,14 @@ const OFFLINE: Record<string, string> = {
 
 export function ProviderBadge({
   provider,
+  stub,
   ...props
-}: ComponentProps<"span"> & { provider: string }) {
-  const offline = OFFLINE[provider];
+}: ComponentProps<"span"> & {
+  provider: string;
+  /** What the stub language model is called here, where "Stub LLM" is not the word. */
+  stub?: string;
+}) {
+  const offline = provider === "fake" && stub ? stub : OFFLINE[provider];
   return (
     <Badge {...props} tone={offline ? "warn" : "neutral"}>
       {offline ?? <span className="font-mono">{provider}</span>}

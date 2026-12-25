@@ -30,6 +30,8 @@ export function RetrieverForm({
   const topK = (config.top_k as number | null | undefined) ?? null;
   const augmentation = (config.augmentation as string | null) ?? null;
   const own = AUGMENTED[primary];
+  // A stored pipeline may hold both, which cannot run: the rewrite is shown, to be removed.
+  const clash = Boolean(own && augmentation && augmentation !== own);
   const [note, setNote] = useState<string | null>(null);
 
   return (
@@ -43,17 +45,16 @@ export function RetrieverForm({
           value={primary}
           onChange={(event) => {
             const chosen = withPrimary(config, event.target.value, context);
-            const next = AUGMENTED[event.target.value];
-            const clash = next && augmentation && augmentation !== next;
+            const removed = chosen.augmentation !== config.augmentation;
             setNote(
-              clash
+              removed
                 ? "This strategy rewrites the question itself, so the added rewrite was removed."
                 : null,
             );
             onChange({
               primary: chosen.primary,
               ...(chosen.techniques ? { techniques: chosen.techniques } : {}),
-              ...(clash ? { augmentation: null } : {}),
+              ...(removed ? { augmentation: chosen.augmentation } : {}),
             });
           }}
         >
@@ -117,12 +118,18 @@ export function RetrieverForm({
       )}
       <Field
         label="Question rewrite"
-        hint={own ? "This strategy rewrites the question itself." : undefined}
+        hint={
+          clash
+            ? "This strategy rewrites the question itself, so the pipeline cannot run with this one as well. Choose None."
+            : own
+              ? "This strategy rewrites the question itself."
+              : undefined
+        }
       >
         <Select
           className="w-full"
-          value={own ?? augmentation ?? ""}
-          disabled={Boolean(own)}
+          value={(clash ? augmentation : (own ?? augmentation)) ?? ""}
+          disabled={Boolean(own) && !clash}
           onChange={(event) =>
             onChange({ augmentation: event.target.value || null })
           }

@@ -76,6 +76,22 @@ async def get_pipeline(
     return pipeline
 
 
+def require_version(pipeline: Pipeline, expected: int | None) -> None:
+    """409 `version_changed` when `expected` is given and is not the stored version. The caller
+    holds the pipeline's row lock, so the version cannot change before it commits."""
+    if expected is not None and expected != pipeline.version:
+        raise AppError(
+            ErrorCode.ALREADY_EXISTS,
+            "This pipeline was changed elsewhere",
+            details={
+                "reason": "version_changed",
+                "resource": "pipeline",
+                "id": str(pipeline.id),
+                "current_version": pipeline.version,
+            },
+        )
+
+
 def _config(graph: PipelineGraph) -> dict[str, Any]:
     return graph.model_dump(mode="json")
 
@@ -159,12 +175,20 @@ def _changed_graph(pipeline: Pipeline, changes: Mapping[str, Any]) -> PipelineGr
 
 
 async def update(
-    session: AsyncSession, user: User, pipeline_id: uuid.UUID, changes: Mapping[str, Any]
+    session: AsyncSession,
+    user: User,
+    pipeline_id: uuid.UUID,
+    changes: Mapping[str, Any],
+    *,
+    expected_version: int | None = None,
 ) -> Pipeline:
     """Apply a partial update (`name`, `description`, `project_id`, `nodes`, `edges`, `settings`).
     A real change of the graph or settings is the next version and makes the pipeline a `draft`
-    again. The row is locked first, so two updates cannot take the same version number. Commits."""
+    again. The row is locked first, so two updates cannot take the same version number, and
+    `expected_version` is compared under that lock. Only the graph and settings raise the version:
+    a change of name, description or project does not. Commits."""
     pipeline = await get_pipeline(session, user, pipeline_id, lock=True)
+    require_version(pipeline, expected_version)
     if changes.get("project_id") is not None:
         await check_project(session, user, changes["project_id"])
     graph = _changed_graph(pipeline, changes)

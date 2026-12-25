@@ -1,9 +1,11 @@
 /**
  * The technique list of a chunker, retriever or reranker node. Only the primary runs; it is in the
- * list and enabled, and at least one technique stays enabled. Each operation returns the config it
+ * list and enabled, and at least one technique stays enabled. A new primary that rewrites the
+ * question itself drops an added rewrite it excludes. Each operation returns the config it
  * was given when it may not or need not change it, and keeps every other key. Pure.
  */
 import type { components } from "@/lib/api/schema";
+import { AUGMENTED } from "@/lib/query-options";
 
 export type TechniqueRow = components["schemas"]["TechniqueRow"];
 
@@ -42,6 +44,15 @@ function write(
 ): Config {
   const before = techniqueList(config, context).primary;
   const next: Config = { ...config, primary, techniques };
+  const own = AUGMENTED[primary];
+  if (
+    primary !== before &&
+    own &&
+    next.augmentation &&
+    next.augmentation !== own
+  ) {
+    next.augmentation = null;
+  }
   if (context.reranker && primary !== before) {
     if ("model" in next) next.model = null;
     if ("parameters" in next) next.parameters = {};

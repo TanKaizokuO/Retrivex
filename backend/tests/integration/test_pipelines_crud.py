@@ -499,6 +499,57 @@ async def test_validate_warns_when_the_projects_chunks_would_be_replaced(
 # -- concurrency and migration -------------------------------------------------------------------
 
 
+async def test_an_expected_version_that_is_not_the_stored_one_saves_nothing(
+    client: httpx.AsyncClient, signup
+) -> None:  # type: ignore[no-untyped-def]
+    headers = await signup()
+    pipeline = await make(client, headers)
+    url = f"{API}/{pipeline['id']}"
+    elsewhere = await client.patch(url, json=graph(chunker={"chunk_size": 999}), headers=headers)
+    assert elsewhere.json()["version"] == 2
+
+    for body in (graph(chunker={"chunk_size": 300}), {"name": "mine"}):
+        response = await client.patch(url, json={**body, "expected_version": 1}, headers=headers)
+        assert response.status_code == 409, response.text
+        details = response.json()["error"]["details"]
+        assert details["reason"] == "version_changed"
+        assert details["current_version"] == 2
+
+    stored = (await client.get(url, headers=headers)).json()
+    assert (stored["version"], stored["name"]) == (2, "p")
+    assert stored["nodes"] == elsewhere.json()["nodes"]
+    assert await versions(client, headers, pipeline["id"]) == [2, 1]
+
+
+async def test_saves_in_a_row_and_a_project_change_raise_no_false_conflict(
+    client: httpx.AsyncClient, signup
+) -> None:  # type: ignore[no-untyped-def]
+    headers = await signup()
+    pipeline = await make(client, headers)
+    url = f"{API}/{pipeline['id']}"
+    version = pipeline["version"]
+    changes: list[dict[str, Any]] = [
+        {"project_id": await make_project(client, headers)},
+        {"name": "renamed"},
+        graph(chunker={"chunk_size": 300}),
+        graph(chunker={"chunk_size": 300}),  # nothing changed: the same version again
+        {"settings": {"queries_per_month": 5}},
+        {"description": "d"},
+    ]
+    seen = []
+    for body in changes:
+        response = await client.patch(
+            url, json={**body, "expected_version": version}, headers=headers
+        )
+        assert response.status_code == 200, response.text
+        version = response.json()["version"]
+        seen.append(version)
+    assert seen == [1, 1, 2, 2, 3, 3]
+    # Without it, as before: the last write wins.
+    response = await client.patch(url, json={"name": "again"}, headers=headers)
+    assert response.status_code == 200, response.text
+
+
 async def test_concurrent_patches_get_distinct_versions(client: httpx.AsyncClient, signup) -> None:  # type: ignore[no-untyped-def]
     headers = await signup()
     created = await make(client, headers)

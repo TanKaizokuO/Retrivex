@@ -11,7 +11,11 @@ import { failure, json } from "@/test/fixtures/auth";
 import rules from "@/test/fixtures/pipeline-rules.json";
 import { renderWithClient } from "@/test/render";
 
-const said = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const said = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  dismiss: vi.fn(),
+}));
 vi.mock("sonner", () => ({ toast: said }));
 
 const pipeline = {
@@ -27,6 +31,7 @@ beforeEach(() => {
   patches.length = 0;
   said.success.mockReset();
   said.error.mockReset();
+  said.dismiss.mockReset();
   vi.stubGlobal("fetch", async (request: Request) => {
     const body = await request.json();
     patches.push(body);
@@ -113,4 +118,12 @@ it("asks before it replaces a version saved elsewhere, and can load that one", a
     dirty: false,
     stale: false,
   });
+});
+
+it("takes back the warning of a page left while the save was under way", async () => {
+  answer = stored;
+  const store = open();
+  store.getState().updateConfig("chunker-1", { overlap: 1 });
+  save();
+  await waitFor(() => expect(said.dismiss).toHaveBeenCalledWith("unsaved-p"));
 });

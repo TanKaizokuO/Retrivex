@@ -49,6 +49,9 @@ export const NODE_INFO: Record<NodeType, NodeInfo> = {
   generator: { icon: Sparkles, description: "Writes the answer." },
 };
 
+/** The builder's name for what writes answers when no language model is configured. */
+export const STUB_MODEL = "Offline stub model";
+
 export const GROUPS = ["Source", "Processing", "Retrieval", "Output"] as const;
 
 export const GROUP_COLORS: Record<string, string> = {
@@ -134,10 +137,14 @@ export function nodeSummary(
     case "reranker":
       return `top_n=${value("top_n")}, keep ${value("top_k")}`;
     case "generator": {
-      const model = value(
-        "model",
-        vocabulary.llm.default_model ?? "server default model",
-      );
+      // Without a language model none that is named would answer.
+      const model =
+        vocabulary.llm.configured === false
+          ? STUB_MODEL
+          : value(
+              "model",
+              vocabulary.llm.default_model ?? "server default model",
+            );
       return `${model}, temp=${value("temperature")}`;
     }
   }

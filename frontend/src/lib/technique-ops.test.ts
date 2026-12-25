@@ -8,6 +8,7 @@ import {
   setPrimaryTechnique,
   techniqueList,
   toggleTechnique,
+  withPrimary,
   type Config,
 } from "@/lib/technique-ops";
 
@@ -98,5 +99,30 @@ describe("technique operations", () => {
     expect(setPrimaryTechnique(config, "rrf", context)).toMatchObject({
       model: "m",
     });
+  });
+});
+
+describe("a primary that rewrites the question itself (review F3a)", () => {
+  const rows = [row("hybrid"), row("multi_query")];
+  const config = { primary: "hybrid", techniques: rows, augmentation: "hyde" };
+
+  it.each([
+    ["starring it", setPrimaryTechnique(config, "multi_query", context)],
+    ["choosing it", withPrimary(config, "multi_query", context)],
+    ["unticking the primary", toggleTechnique(config, "hybrid", context)],
+    ["removing the primary", removeTechnique(config, "hybrid", context)],
+  ])("drops the added rewrite on %s", (_, next) => {
+    expect(next).toMatchObject({
+      primary: "multi_query",
+      augmentation: null,
+    });
+  });
+
+  it("keeps a rewrite that is its own, and one a list change does not touch", () => {
+    const same = { ...config, augmentation: "multi_query" };
+    expect(
+      setPrimaryTechnique(same, "multi_query", context).augmentation,
+    ).toBe("multi_query");
+    expect(addTechnique(config, "mmr", context).augmentation).toBe("hyde");
   });
 });
