@@ -110,7 +110,8 @@ export function PipelinesView() {
                 <Th>Status</Th>
                 <Th numeric>Nodes</Th>
                 <Th>Updated</Th>
-                <Th>
+                {/* Holds the hidden text inside the table's own scrolling box. */}
+                <Th className="relative">
                   <span className="sr-only">Actions</span>
                 </Th>
               </tr>

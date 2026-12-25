@@ -91,5 +91,11 @@ describe("connection rules", () => {
       "two",
       "gone",
     ]);
+    // A connection that can never be does not make a good one look like one too many.
+    const beside = [
+      { id: "good", ...edge("retriever", "generator") },
+      { id: "bad", ...edge("source", "generator") },
+    ];
+    expect([...refusedEdges(rules, nodes, beside)]).toEqual(["bad"]);
   });
 });

@@ -126,6 +126,13 @@ export function refusedEdges(
     ...rules,
     limits: { ...rules.limits, max_edges: Number.POSITIVE_INFINITY },
   };
+  const types = new Map(nodes.map((n) => [n.id, n.type]));
+  // Edges between types that never connect must not make a legal edge look like one too many.
+  const possible = edges.filter(
+    (e) =>
+      e.source !== e.target &&
+      isAllowed(rules, types.get(e.source) ?? "", types.get(e.target) ?? ""),
+  );
   return new Set(
     edges
       .filter(
@@ -133,7 +140,7 @@ export function refusedEdges(
           connectionProblem(
             open,
             nodes,
-            edges.filter((other) => other !== edge),
+            possible.filter((other) => other !== edge),
             edge,
           ) !== null,
       )
