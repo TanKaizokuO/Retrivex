@@ -2105,3 +2105,86 @@ Not verified: the other refusals in a browser (tests only); findings 2, 3, 7, 8,
 
 Follow-ups:
 - A refused analysis on `/analyze` is shown both in place and as a toast.
+
+## P39a — generated and factual documents — DONE
+
+Features: F-UI-01, F-UI-02, F-UI-03, F-UI-05, F-UI-07, F-UI-09, F-UI-17, F-UI-20, F-UI-21, F-UI-22, F-UI-24
+(tags and one new test file for the shell). Documents only besides the `routes` and `docs` commands: no migration, no
+dependency, no change of product behaviour.
+
+- `retrivex docs [--check]` writes `docs/api.md` (112 routes, 13 public; auth and model-calling read from the
+  dependencies) and the `<!-- generated:NAME -->` blocks of `README.md` and `docs/write-up.md`.
+- New: `docs/features.md` (214 IDs: 197 built, 4 partly, 13 deferred), `docs/architecture.md`,
+  `docs/found-and-fixed.md`. `scripts/feature-coverage.sh --strict` reads `features.md`, so it works without the
+  specification.
+
+Decisions:
+- The verdict sentence comes from `bench/results/heldout_comparison.json` first and from the in-sample calibrations only
+  when there is no held-out result. The keyword parity figure in the blocks is computed from the parity results.
+- `docs/write-up.md` does not exist yet (P39b writes it); `--check` skips a file that does not exist. `README.md` has
+  the three blocks already; P39b keeps the markers when it rewrites the text.
+- The test for home-directory paths skips `RESEARCH.md`, which holds such paths and is never edited.
+- "built" in `features.md` means code and a tagged test. The tags that existed before this phase were not read again.
+- Partly built: F-EMB-01 (no Voyage provider), F-RRK-06 (the FlashRank name runs BM25, D24), F-UI-01 (no fade-in
+  between pages), F-UI-47 (pgvector only).
+
+IDs without a proving test: the 13 deferred ones, F-RET-07, 08, 10, 12, 13, 14, 15, 16, F-RRK-04, 09, F-CHK-13,
+F-UI-18, F-UI-29. Every other ID has a tag.
+
+Acceptance: `make check` exit 0 (backend 2,290 passed, 1 skipped, 2 deselected; frontend 750 tests in 68 files);
+`retrivex docs --check` up to date; `feature-coverage.sh --strict` 201 of 201. Every test named in `found-and-fixed.md`
+was run: 105 unit, 35 integration (database `rtx_p37_1`) and 7 frontend tests passed.
+
+Not verified: the whole integration suite; `docker compose config` on an exported bundle (no Docker in this round); the
+Mermaid diagram was not rendered; the statements of `architecture.md` were checked by reading the code, not by running
+the stack.
+
+Product bugs: none new found. The known ones are listed under "Known limits" in `architecture.md`.
+
+## P39b — README, write-up, public readiness, workflow — DONE
+
+Features: none new. Documents, one workflow, tests; one sentence of a generated block corrected. No migration, no
+dependency, no change of product behaviour.
+
+- New `README.md` and `docs/write-up.md` (their tables and the verdict come from `retrivex docs`), a short
+  `frontend/README.md`.
+- `.github/workflows/check.yml`: `make setup` and `make check` for a pull request or by hand, never on a push.
+  `tests/unit/test_check_workflow.py` checks triggers, permissions, timeout and the pinned actions.
+- `tests/unit/test_docs_sync.py`: every relative link in tracked Markdown resolves, heading anchors included; the two
+  documents keep their generated blocks.
+
+Decisions:
+- Actions pinned to the commit of their newest release on 2026-12-25 (`git ls-remote`; `pnpm/action-setup` has an
+  annotated tag, so the peeled commit): checkout v7.0.1, setup-uv v10.4.2, pnpm/action-setup v6.1.1, setup-node v7.2.0.
+  Their `action.yml` files declare the inputs used.
+- The workflow passes `NVM=` to make, so that an nvm on the runner cannot replace the Node that the job set up.
+- The contextual block said the context was the title and heading path. The code also adds the section's first
+  sentence; the block says so now.
+- The README and the write-up point to "Known limits" in `architecture.md` and do not repeat its items.
+- The README says that an `OPENAI_API_KEY` already in the shell turns the hosted model on outside the demo.
+- Nothing was archived or deleted and no licence was added: the owner has not answered.
+
+Open questions for the owner, before the repository goes public:
+1. **Licence.** None has been chosen, so the code may not be reused. The plan suggests MIT.
+2. **Origin of the specification.** Was the earlier product it describes entirely yours? If not, the plan recommends
+   archiving the specification.
+3. **E-mail address in the commits.** Accept that it becomes public, or publish a fresh repository from a clean
+   snapshot, which loses the history.
+4. **`RESEARCH.md`, `BUILD_PLAN.md` and the specification:** keep or archive. `RESEARCH.md` holds a home-directory
+   path and notes not written for readers; the plan recommends archiving it. It stays in the git history either way.
+
+Also before the switch (P39 plan, section 6): run `gitleaks` over the whole history, and check that the follow-ups in
+this log that name weaknesses are fixed or listed under "Known limits".
+
+Acceptance: `make check` exit 0 (backend 2,301 passed, 2 deselected, none skipped; frontend 750 tests in 68 files);
+`retrivex docs --check` up to date; `feature-coverage.sh --strict` 201 of 201. The quick start was followed from a fresh
+clone: `make setup`, `make check` (same counts), `retrivex migrate` on an empty database, the API and the web app;
+then registration, sign-in, a project and one upload that the in-process worker made ready, all through the web app's
+proxy. Differences from the README: `make db-up` was skipped (the database was already running), a test database was
+named in `RETRIVEX_DATABASE_URL`, the ports were 8111 and 3111 (the API's own command in place of `make dev-api`),
+and the package caches of this machine were warm.
+
+Not verified: the workflow has never run; `make db-up` and `make demo` (another builder had Docker); the steps for the
+recording were written from the code, not walked in a browser; no screenshot or GIF exists; `gitleaks` was not run.
+The figures of the write-up that are not in generated blocks were copied from the named files; no test checks them.
+The orchestrator compared them with those files on 2026-12-25 and added the cross-encoder figures with the hash.
