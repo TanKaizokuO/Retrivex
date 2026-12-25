@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import {
@@ -28,6 +28,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import { $api, toApiError } from "@/lib/api/client";
 import type { DatasetDetail, GoldenItem } from "@/lib/api/types";
+import { useOwnParam } from "@/lib/use-own-param";
 
 const DETAIL = "/api/v1/datasets/{dataset_id}";
 const PER_PAGE = 25;
@@ -269,6 +270,6 @@ export function Dataset({ id }: { id: string }) {
 }
 
 export function DatasetView() {
-  const { id } = useParams<{ id: string }>();
+  const id = useOwnParam("id");
   return <Dataset key={id} id={id} />;
 }
