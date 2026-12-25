@@ -2,6 +2,7 @@
 name = "retrivex"
 version = "0.1.0"
 description = "Retrivex: RAG pipeline builder, recommender and benchmark harness"
+license = "MIT"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "fastapi",

@@ -5,8 +5,6 @@ import re
 import subprocess
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[3]
 FEATURES = ROOT / "docs" / "features.md"
 SCRIPT = ROOT / "scripts" / "feature-coverage.sh"
@@ -35,12 +33,11 @@ def coverage(*args: str, **env: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_lists_the_inventory_of_the_specification_and_the_new_ids() -> None:
-    spec = ROOT / "Retrivex-FEATURE_SPEC.md"
-    if not spec.exists():
-        pytest.skip("the specification is not part of this copy")
-    inventory = spec.read_text().splitlines()[198:406]
+    # The IDs of the specification's inventory table; the specification is not in this repository.
+    inventory = (ROOT / "backend" / "tests" / "fixtures" / "spec_feature_ids.txt").read_text()
     plan = (ROOT / "BUILD_PLAN.md").read_text()
-    expected = {m[1] for line in inventory if (m := re.match(r"\| (F-[A-Z]+-\d+) ", line))}
+    expected = set(inventory.split())
+    assert len(expected) == 202
     expected |= set(re.findall(r"^\| (X-[A-Z]+-\d+) ", plan, re.MULTILINE))
     assert set(statuses()) == expected
 

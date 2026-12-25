@@ -4,7 +4,7 @@
 # For each ID: the section-3 block (first "### <ID>" header up to the next ##/### header),
 # the section-10 block (second occurrence of the same header), and grep hits for the ID
 # in lines 3816-4292 (sections 8 and 9).
-# Override the spec path with SPEC=/path/to/spec.md.
+# The spec is not part of this repository: name your copy with SPEC=/path/to/spec.md.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,7 +15,7 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 if [ ! -f "$spec" ]; then
-  echo "spec not found: $spec" >&2
+  echo "spec not found: $spec (it is not part of this repository; set SPEC=/path/to/spec.md)" >&2
   exit 1
 fi
 

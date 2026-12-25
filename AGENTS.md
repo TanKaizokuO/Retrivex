@@ -1,12 +1,11 @@
 # Retrivex: repo guide for coding agents
 
-Retrivex is a RAG pipeline builder, recommender and benchmark harness. Canonical inputs, never edited:
-`Retrivex-FEATURE_SPEC.md` (691 KB), `RESEARCH.md`, `BUILD_PLAN.md`. The work is split into phases P00-P39 in
-`BUILD_PLAN.md` section 3. Decisions D1-D28 and risks live in `docs/decisions.md`.
+Retrivex is a RAG pipeline builder, recommender and benchmark harness. It was built from
+`BUILD_PLAN.md` (never edited), phases P00-P39 in its section 3. The plan also names `Retrivex-FEATURE_SPEC.md` and
+`RESEARCH.md`; they are not part of this repository. Decisions D1-D28 and risks live in `docs/decisions.md`.
 
 ## Hard rules
-- **Never read `Retrivex-FEATURE_SPEC.md` whole.** Use `scripts/spec-slice.sh F-XXX-NN ...` or `sed -n A,Bp` on the
-  line ranges your phase lists.
+- If you have a copy of the specification, never read it whole: use `SPEC=/path/to/spec.md scripts/spec-slice.sh F-XXX-NN ...`.
 - Pushing to the existing `origin` is approved by the owner (2026-12-24), but only the orchestrator pushes; builders
   commit and tag locally. Never add or change a remote, never force-push, never rewrite pushed history. This replaces
   "never push" in `BUILD_PLAN.md` 4.6. Making the repository public is a separate owner decision.

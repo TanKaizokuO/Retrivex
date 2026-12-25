@@ -161,8 +161,10 @@ mocked HTTP only and never run against the real services. Local sentence-transfo
 - [docs/benchmark-report.md](docs/benchmark-report.md) and
   [docs/heldout-report.md](docs/heldout-report.md): generated reports.
 - [docs/decisions.md](docs/decisions.md), [docs/build-log.md](docs/build-log.md) and
-  [BUILD_PLAN.md](BUILD_PLAN.md): how it was built, mostly by AI coding agents.
+  [BUILD_PLAN.md](BUILD_PLAN.md): how it was built, mostly by AI coding agents. The plan refers to a
+  feature specification and research notes that are not part of this repository.
+- [docs/commit-ids.md](docs/commit-ids.md): the commits named in the reports and the build log.
 
 ## Licence
 
-No licence has been chosen yet, so the code may not be reused.
+MIT, see [LICENSE](LICENSE).

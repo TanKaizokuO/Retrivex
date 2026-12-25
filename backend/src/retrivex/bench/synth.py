@@ -1,4 +1,4 @@
-"""Synthetic QA generator (X-BEN-02; RESEARCH.md section 4 item 5).
+"""Synthetic QA generator (X-BEN-02).
 
 Two modes, both labelled in the result:
 

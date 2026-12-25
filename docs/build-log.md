@@ -2239,3 +2239,18 @@ Not verified: the workflow has never run; `make db-up` and `make demo` (another 
 recording were written from the code, not walked in a browser; no screenshot or GIF exists; `gitleaks` was not run.
 The figures of the write-up that are not in generated blocks were copied from the named files; no test checks them.
 The orchestrator compared them with those files on 2026-12-25 and added the cross-encoder figures with the hash.
+
+## Publication copy — licence, history without two files — DONE
+
+The owner answered the four open questions of P39b on 2026-12-25:
+1. **Licence:** MIT (`LICENSE`, `backend/pyproject.toml`, `frontend/package.json`).
+2. **Origin of the specification:** the earlier product was entirely the owner's.
+3. **E-mail address in the commits:** stays.
+4. **Files:** `BUILD_PLAN.md` stays; `RESEARCH.md` and the specification are left out, of the history too.
+
+- This repository is a copy of the first one, filtered with `git filter-repo`: same commits, dates, tags and messages,
+  new commit IDs. `docs/commit-ids.md` maps the IDs named in results, reports and this log. Those records were not edited.
+- `test_features_doc.py` compared `features.md` with the specification and would now be skipped. The 202 IDs of its
+  inventory table are in `backend/tests/fixtures/spec_feature_ids.txt`, and the test reads that and never skips.
+- The home-directory path test has no exception any more.
+- `scripts/spec-slice.sh` needs `SPEC=/path/to/spec.md`.

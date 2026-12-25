@@ -358,9 +358,6 @@ def test_no_tracked_text_file_holds_a_home_directory_path() -> None:
     assert "README.md" in names
     found: list[str] = []
     for name in names:
-        # The one allowed file (P39 section 6, the owner decides what happens to it).
-        if name == "RESEARCH.md":
-            continue
         path = ROOT / name
         if not path.is_file():
             continue
