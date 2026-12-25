@@ -240,7 +240,7 @@ async def test_only_compute_concurrency_children_run_at_once(
         peak = max(peak, running)
         await asyncio.sleep(0.05)
         running -= 1
-        return 0, b'{"ok": true, "result": []}'
+        return 0, b'{"ok": true, "result": {"strings": [], "spans": []}}'
 
     monkeypatch.setattr(compute, "INLINE_MAX_CHARS", 0)
     monkeypatch.setattr(isolation, "run_child", fake)

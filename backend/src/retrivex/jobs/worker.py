@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from retrivex import isolation
 from retrivex.config import Settings
 from retrivex.jobs import queue
 from retrivex.providers.metering import reset_meter, set_meter
@@ -155,7 +156,9 @@ class Worker:
             )
             return
         lost = asyncio.Event()
-        # The task copies the context, so the job's model calls count against its owner.
+        # The task copies the context, so the job's model calls count against its owner, and its
+        # text work takes the owner's turn without giving up.
+        isolation.set_caller(ctx.owner_id, wait_seconds=None)
         token = set_meter(self.ledger.meter(ctx.owner_id))
         running = asyncio.ensure_future(handler(ctx))
         reset_meter(token)

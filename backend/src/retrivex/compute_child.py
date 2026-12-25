@@ -77,16 +77,30 @@ def _chunk(request: dict[str, Any]) -> Work:
     config = ChunkConfig.model_validate(request["config"])
     context = ChunkingContext(title=request["title"], metadata=request["metadata"])
 
-    def work() -> list[list[Any]]:
+    def work() -> dict[str, Any]:
+        strings: dict[str, int] = {}  # each is sent once: every part of a section repeats them
         spans: list[list[Any]] = []
         for chunk in chunk_text(text, config, context):
-            span = [chunk.start_char, chunk.end_char, chunk.metadata]
+            metadata = {key: _packed(value, strings) for key, value in chunk.metadata.items()}
+            span = [chunk.start_char, chunk.end_char, metadata]
             if chunk.text != text[chunk.start_char : chunk.end_char]:
                 span.append(chunk.text)
             spans.append(span)
-        return spans
+        return {"strings": list(strings), "spans": spans}
 
     return work
+
+
+def _packed(value: Any, strings: dict[str, int]) -> Any:
+    """A metadata value with its strings as references: `[i]` is a string, `{"l": …}` a list and
+    `{"d": …}` a mapping; `compute` reads them back."""
+    if isinstance(value, str):
+        return [strings.setdefault(value, len(strings))]
+    if isinstance(value, (list, tuple)):
+        return {"l": [_packed(item, strings) for item in value]}
+    if isinstance(value, dict):
+        return {"d": {key: _packed(item, strings) for key, item in value.items()}}
+    return value
 
 
 TASKS: dict[str, Callable[[dict[str, Any]], Work]] = {

@@ -4,6 +4,7 @@
 from fastapi import APIRouter, Depends, Request
 
 from retrivex.analysis import service
+from retrivex.api.disconnect import while_connected
 from retrivex.auth.deps import DbSession, current_user
 from retrivex.config import Settings
 from retrivex.providers.errors import ProviderUnavailable
@@ -30,7 +31,8 @@ async def profile(body: ProfileRequest, request: Request, session: DbSession) ->
     `doc_type` is classified when absent; `doc_type_source` and `doc_type_confidence` say how."""
     settings: Settings = request.app.state.settings
     await session.close()
-    return ProfileOut.model_validate(await service.profile(settings, body.text, body.doc_type))
+    result = await while_connected(request, service.profile(settings, body.text, body.doc_type))
+    return ProfileOut.model_validate(result)
 
 
 @router.post("/recommend", response_model=SuggestRecommendOut)
@@ -42,13 +44,14 @@ async def recommend(
     settings: Settings = request.app.state.settings
     options = body.model_dump(exclude={"text", "profile", "doc_type"})
     await session.close()
-    result = await recommend_service.suggest_recommend(
+    work = recommend_service.suggest_recommend(
         settings,
         text=body.text,
         profile=body.profile.model_dump() if body.profile else None,
         doc_type=body.doc_type,
         **options,
     )
+    result = await while_connected(request, work)
     return SuggestRecommendOut.model_validate(result)
 
 

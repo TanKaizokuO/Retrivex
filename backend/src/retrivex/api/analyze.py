@@ -1,13 +1,15 @@
 """Document analysis endpoints (F-ANL-05): one file, a set of files, or a project."""
 
+import functools
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from retrivex.analysis import service
 from retrivex.analysis.report import Source
+from retrivex.api.disconnect import while_connected
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
 from retrivex.config import Settings
 from retrivex.db.models.project import Project
@@ -73,14 +75,19 @@ async def analyze_file(
             "Use /analyze/corpus for ZIP archives; it analyses every entry",
             details={"reason": "zip_not_supported"},
         )
-    try:
-        sources = await service.sources_from_upload(
-            settings, user, file.filename, file, service.RequestBudget.from_settings(settings)
-        )
-    except UploadRejected as exc:
-        raise _rejection(exc) from exc
-    source: Source = sources[0]
-    result = await service.analyze_single(settings, source, priority=priority, budget=budget)
+
+    async def analyse() -> tuple[Source, dict[str, Any]]:
+        try:
+            sources = await service.sources_from_upload(
+                settings, user, file.filename, file, service.RequestBudget.from_settings(settings)
+            )
+        except UploadRejected as exc:
+            raise _rejection(exc) from exc
+        source: Source = sources[0]
+        result = await service.analyze_single(settings, source, priority=priority, budget=budget)
+        return source, result
+
+    source, result = await while_connected(request, analyse())
     if result["status"] == "failed":
         raise AppError(
             ErrorCode.VALIDATION_ERROR,
@@ -112,18 +119,24 @@ async def analyze_corpus(
             f"At most {settings.zip_max_entries} files per request",
             details={"reason": "too_many_files"},
         )
-    sources: list[Source] = []
-    spending = service.RequestBudget.from_settings(settings)
-    for upload in files:
-        try:
-            sources.extend(
-                await service.sources_from_upload(settings, user, upload.filename, upload, spending)
-            )
-        except UploadRejected as exc:
-            sources.append(Source(upload.filename or "(unnamed)", error=exc.message))
-        except ArchiveRejected as exc:
-            raise _archive_rejection(exc) from exc
-    result = await service.analyze_sources(settings, sources, priority=priority, budget=budget)
+
+    async def analyse() -> dict[str, Any]:
+        sources: list[Source] = []
+        spending = service.RequestBudget.from_settings(settings)
+        for upload in files:
+            try:
+                sources.extend(
+                    await service.sources_from_upload(
+                        settings, user, upload.filename, upload, spending
+                    )
+                )
+            except UploadRejected as exc:
+                sources.append(Source(upload.filename or "(unnamed)", error=exc.message))
+            except ArchiveRejected as exc:
+                raise _archive_rejection(exc) from exc
+        return await service.analyze_sources(settings, sources, priority=priority, budget=budget)
+
+    result = await while_connected(request, analyse())
     return CorpusAnalysis.model_validate(result)
 
 
@@ -161,7 +174,12 @@ async def analyze_project(
             status_code=202, content=JobAccepted(job_id=job_id).model_dump(mode="json")
         )
     result = await service.analyze_project(
-        session, _settings(request), project, priority=priority, budget=budget
+        session,
+        _settings(request),
+        project,
+        priority=priority,
+        budget=budget,
+        guard=functools.partial(while_connected, request),
     )
     return CorpusAnalysis.model_validate(result)
 
