@@ -1,12 +1,14 @@
-// covers: F-UI-37, F-UI-38
+// covers: F-UI-37, F-UI-38, F-UI-39
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
 import { RecommendationLoader } from "@/components/builder/recommendation-loader";
 import { createBuilderStore } from "@/components/builder/store";
+import { TesterPanel } from "@/components/builder/tester-panel";
 import { Wizard } from "@/components/builder/wizard";
 import { buildLinearGraph, type PipelineGraph } from "@/lib/pipeline-graph";
+import { hit } from "@/test/fixtures/analysis";
 import { json } from "@/test/fixtures/auth";
 import { detail } from "@/test/fixtures/project";
 import { rec, recommendVocabulary } from "@/test/fixtures/recommendation";
@@ -14,11 +16,49 @@ import rules from "@/test/fixtures/pipeline-rules.json";
 import { renderWithClient } from "@/test/render";
 
 let answer = () => json(rec());
+let tested = () => json(testAnswer());
 let stored = detail();
 const sent: unknown[] = [];
 
+function testAnswer(over: object = {}) {
+  return {
+    project_id: "p1",
+    query: "What is clause 4?",
+    status: "ok",
+    notes: [],
+    retrieval: {
+      method: "hybrid",
+      results: [hit({ chunk_id: "c1", filename: "terms.md", text: "Clause" })],
+    },
+    rerank: null,
+    context_chunk_ids: ["c1"],
+    answer: {
+      status: "ok",
+      text: "Thirty days [1]",
+      citations: [{ index: 1, chunk_id: "c1", filename: "terms.md" }],
+      provider: "fake",
+      error: null,
+      notes: [],
+    },
+    judge: {
+      status: "ok",
+      verdict: "good",
+      relevance: 4,
+      faithfulness: 5,
+      completeness: 3,
+      provider: "fake",
+      error: null,
+    },
+    index: { total_chunks: 1, embedded_chunks: 1 },
+    trace: { total_ms: 3, tokens: 0, cost_usd: null, stages: [] },
+    total_cost_usd: null,
+    ...over,
+  };
+}
+
 beforeEach(() => {
   answer = () => json(rec());
+  tested = () => json(testAnswer());
   stored = detail();
   sent.length = 0;
   vi.stubGlobal("fetch", async (request: Request) => {
@@ -27,6 +67,14 @@ beforeEach(() => {
       sent.push(await request.json());
       return answer();
     }
+    if (pathname.endsWith("/pipeline-test")) {
+      sent.push(await request.json());
+      return tested();
+    }
+    if (pathname.endsWith("/sample-queries")) {
+      return json({ queries: [{ query: "What is clause 4?", source: "x" }] });
+    }
+    if (pathname.endsWith("/jobs")) return json({ items: [], total: 0 });
     return json(stored);
   });
 });
@@ -51,6 +99,7 @@ function open(graph?: PipelineGraph) {
     <BuilderContext value={env}>
       <Wizard />
       <RecommendationLoader />
+      <TesterPanel />
     </BuilderContext>,
   );
   return store;
@@ -194,5 +243,84 @@ describe("loading the project's recommendation", () => {
     expect(wires).not.toContain("retriever-1>generator-1");
     store.getState().undo();
     expect(store.getState().nodes).toHaveLength(6);
+  });
+});
+
+describe("the question tester", () => {
+  async function ask() {
+    stored = detail({ total_chunks: 1 });
+    open(buildLinearGraph({ reranker: null }));
+    press("Test a question");
+    const chip = await screen.findByRole("button", {
+      name: "What is clause 4?",
+    });
+    await waitFor(() => expect(chip).toBeEnabled());
+    fireEvent.click(chip);
+  }
+
+  it("asks a sample question and shows the answer, its file and the judge", async () => {
+    await ask();
+    expect(await screen.findByText("Thirty days [1]")).toBeInTheDocument();
+    expect(screen.getByText(/\(cited\)/)).toHaveTextContent(
+      "[1] terms.md (cited)",
+    );
+    expect(screen.getByRole("region", { name: "Judge" })).toHaveTextContent(
+      "Relevance 4 of 5, faithfulness 5 of 5, completeness 3 of 5",
+    );
+    expect(screen.getAllByText("Offline stub model")).toHaveLength(2);
+    expect(screen.getByText("Cost of this test: Not available")).toBeVisible();
+    expect(sent[0]).toMatchObject({
+      query: "What is clause 4?",
+      config: { retrieval: { method: "hybrid" }, rerank: {} },
+    });
+  });
+
+  it("shows a failed answer's error and no judge scores", async () => {
+    const good = testAnswer();
+    tested = () =>
+      json(
+        testAnswer({
+          answer: {
+            ...good.answer,
+            status: "failed",
+            text: "",
+            citations: [],
+            error: "Model down",
+          },
+          judge: {
+            ...good.judge,
+            status: "judge_failed",
+            verdict: null,
+            relevance: null,
+            error: "Not JSON",
+          },
+        }),
+      );
+    await ask();
+    expect(await screen.findByText(/Model down/)).toBeInTheDocument();
+    const judge = screen.getByRole("region", { name: "Judge" });
+    expect(judge).toHaveTextContent("Judge failed");
+    expect(judge).toHaveTextContent("Not JSON");
+    expect(judge).not.toHaveTextContent("of 5");
+  });
+
+  it("shows the server's refusal as it is", async () => {
+    tested = () =>
+      json({ error: { code: "RATE_LIMITED", message: "Daily cap" } }, 429);
+    await ask();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Daily cap");
+  });
+
+  it("does not ask a project with no chunks", async () => {
+    stored = detail();
+    open(buildLinearGraph({}));
+    press("Test a question");
+    expect(
+      await screen.findByText(/no chunks yet/),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Test question"), {
+      target: { value: "Anything?" },
+    });
+    expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
   });
 });
