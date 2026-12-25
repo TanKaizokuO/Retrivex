@@ -88,3 +88,5 @@ export type RerankMethod = Schemas["RerankMethodOut"];
 export type AnalysisHistoryEntry = Schemas["AnalysisHistoryEntryOut"];
 export type SelectedTechnique = Schemas["SelectedTechniqueOut"];
 export type RecommendChoice = Schemas["ChoiceOut"];
+export type PipelineRules = Schemas["RulesOut"];
+export type Technique = Schemas["TechniqueOut"];
