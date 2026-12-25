@@ -120,6 +120,22 @@ describe("AnalyzeView: what is sent", () => {
     expect(FakeXhr.all[0].names("files")).toEqual(names);
   });
 
+  it("gives the focus back to Choose files after Dismiss", async () => {
+    const { actor } = await page();
+    const choose = screen.getByRole("button", { name: "Choose files" });
+    await answer(await send(actor, [text("a.txt")]), 200, fileAnalysis());
+    await screen.findByRole("dialog");
+    await actor.keyboard("{Escape}");
+    await waitFor(() => expect(choose).toHaveFocus());
+    await answer(
+      await send(actor, [text("a.txt"), text("b.txt")]),
+      200,
+      corpus(),
+    );
+    await actor.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(choose).toHaveFocus();
+  });
+
   it("sends the same file again when it is picked again", async () => {
     const { actor } = await page();
     await answer(await send(actor, [text("a.txt")]), 200, fileAnalysis());

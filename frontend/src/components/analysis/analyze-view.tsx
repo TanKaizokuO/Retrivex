@@ -303,6 +303,9 @@ export function AnalyzeView() {
   const save = useSave(analysis.run, asked?.selection);
   // Takes the focus when the button that was pressed goes away with the zone's selection.
   const region = useRef<HTMLDivElement>(null);
+  // Where the focus goes when what was shown is dismissed: "Choose files".
+  const files = useRef<HTMLDivElement>(null);
+  const toFiles = () => files.current?.querySelector("button")?.focus();
 
   const running = phase === "running";
   const saving = save.busy !== null;
@@ -322,57 +325,60 @@ export function AnalyzeView() {
   const dismiss = () => {
     next.reset();
     analysis.dismiss();
+    toFiles();
   };
 
   return (
     <div className="flex min-w-0 flex-col gap-6 pb-8">
-      <Card title="Files">
-        <div className="flex min-w-0 flex-col gap-4">
-          <div className="flex flex-wrap gap-4">
-            <Field label="Priority">
-              <Select
-                value={options.priority}
-                disabled={running}
-                onChange={(event) =>
-                  setOptions({
-                    ...options,
-                    priority: event.target.value as Priority,
-                  })
-                }
-              >
-                {PRIORITIES.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Budget">
-              <Select
-                value={options.budget}
-                disabled={running}
-                onChange={(event) =>
-                  setOptions({
-                    ...options,
-                    budget: event.target.value as Budget,
-                  })
-                }
-              >
-                {BUDGETS.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+      <div ref={files} className="min-w-0">
+        <Card title="Files">
+          <div className="flex min-w-0 flex-col gap-4">
+            <div className="flex flex-wrap gap-4">
+              <Field label="Priority">
+                <Select
+                  value={options.priority}
+                  disabled={running}
+                  onChange={(event) =>
+                    setOptions({
+                      ...options,
+                      priority: event.target.value as Priority,
+                    })
+                  }
+                >
+                  {PRIORITIES.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Budget">
+                <Select
+                  value={options.budget}
+                  disabled={running}
+                  onChange={(event) =>
+                    setOptions({
+                      ...options,
+                      budget: event.target.value as Budget,
+                    })
+                  }
+                >
+                  {BUDGETS.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+            <UploadZone
+              submitLabel="Analyse"
+              disabled={running || saving}
+              onSubmit={submit}
+            />
           </div>
-          <UploadZone
-            submitLabel="Analyse"
-            disabled={running || saving}
-            onSubmit={submit}
-          />
-        </div>
-      </Card>
+        </Card>
+      </div>
 
       <div
         ref={region}
@@ -465,6 +471,10 @@ export function AnalyzeView() {
           analysis={report}
           continuing={next.continuing}
           onDismiss={dismiss}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            toFiles();
+          }}
           onContinue={() => {
             if (report.choices) next.proceed(single, report.choices.chunking);
           }}

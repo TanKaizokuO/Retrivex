@@ -37,11 +37,14 @@ export function AnalysisReport({
   onContinue,
   onDismiss,
   continuing,
+  onCloseAutoFocus,
 }: {
   analysis: FileAnalysis;
   onContinue: () => void;
   onDismiss: () => void;
   continuing: boolean;
+  /** For a caller whose opening control is gone by the time the dialog closes. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const vocabulary = $api.useQuery(
     "get",
@@ -69,6 +72,7 @@ export function AnalysisReport({
         if (!open) onDismiss();
       }}
       size="lg"
+      {...(onCloseAutoFocus ? { onCloseAutoFocus } : {})}
       title={
         <span className="wrap-anywhere">Analysis of {analysis.filename}</span>
       }
