@@ -9,7 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
-import { HealthBadge } from "@/components/builder/health-badge";
+import { CHECK_DELAY, HealthBadge } from "@/components/builder/health-badge";
 import { RunBar } from "@/components/builder/run-bar";
 import { RunFooter } from "@/components/builder/run-footer";
 import { createBuilderStore } from "@/components/builder/store";
@@ -140,6 +140,10 @@ describe("running a pipeline", () => {
     );
     expect(runs()).toHaveLength(1);
     await waitFor(() => expect(Stream.all).toHaveLength(1));
+    const checks = () =>
+      posts.filter((path) => path.endsWith("/validate")).length;
+    await act(() => new Promise((done) => setTimeout(done, 2 * CHECK_DELAY)));
+    const before = checks();
     run = record("completed", {
       node_states: {
         "chunker-1": {
@@ -194,12 +198,12 @@ describe("running a pipeline", () => {
       status: "not_run",
     });
     expect(store.getState().previews["chunker-1"]).toEqual({ chunks: 7 });
+    // The run may have changed the stored chunks, so the graph is checked again.
+    await waitFor(() => expect(checks()).toBe(before + 1));
   });
 
   it("gives the reasons for an invalid graph and starts nothing", async () => {
-    checked = report([
-      issue("invalid_config", "needs a document", "source-1"),
-    ]);
+    checked = report([issue("invalid_config", "needs a document", "source-1")]);
     const store = open();
     ask();
     const reason = await screen.findByRole("button", {

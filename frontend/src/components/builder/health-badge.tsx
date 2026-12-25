@@ -1,6 +1,11 @@
 "use client";
 
-import { CircleAlert, CircleCheck, CircleHelp, TriangleAlert } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleHelp,
+  TriangleAlert,
+} from "lucide-react";
 import { Popover } from "radix-ui";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useStore } from "zustand";
@@ -12,7 +17,9 @@ import { Button } from "@/components/ui/button";
 import { useCloseOnHide } from "@/components/ui/overlay";
 import { api, toApiError } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
+import { isRunning } from "@/lib/run-state";
 import { useLatestRequest } from "@/lib/use-latest-request";
+import { useRunRecord } from "@/lib/use-pipeline-run";
 import { cn } from "@/lib/utils";
 
 type Issue = Report["errors"][number];
@@ -61,7 +68,10 @@ export function HealthBadge() {
   });
   // "Check again" asks once more about the same graph.
   const [again, setAgain] = useState(0);
-  useEffect(() => check(asked), [asked, again]);
+  // A run that ended may have changed the project's stored chunks.
+  const { data: run } = useRunRecord();
+  const ended = run && !isRunning(run.status) ? run.id : null;
+  useEffect(() => check(asked), [asked, again, ended]);
 
   const report =
     request.status === "done" && request.key === asked ? request.data : null;

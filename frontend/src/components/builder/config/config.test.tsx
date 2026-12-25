@@ -222,6 +222,20 @@ describe("node forms", () => {
     expect(screen.getByText(/was set to 0/)).toBeInTheDocument();
   });
 
+  it("keeps one document list however often the choice changes", async () => {
+    open("source", { mode: "project", document_ids: [] });
+    for (let turn = 0; turn < 2; turn += 1) {
+      fireEvent.click(screen.getByLabelText("Chosen documents"));
+      await screen.findByText("This project has no documents yet.");
+      expect(
+        screen.getAllByRole("group", { name: "Documents" }),
+      ).toHaveLength(1);
+      fireEvent.click(screen.getByLabelText("All project documents"));
+      expect(screen.queryByRole("group", { name: "Documents" })).toBeNull();
+    }
+    expect(screen.getAllByText("Add documents")).toHaveLength(1);
+  });
+
   it("records nothing for an upload that fails", async () => {
     const sent: { onerror?: () => void }[] = [];
     vi.stubGlobal(

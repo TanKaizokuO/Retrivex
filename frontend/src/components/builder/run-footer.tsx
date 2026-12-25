@@ -33,8 +33,7 @@ function outputOf(run: Run, type: string): Record<string, unknown> {
   return node?.output ?? {};
 }
 
-const asNumber = (value: unknown) =>
-  typeof value === "number" ? value : null;
+const asNumber = (value: unknown) => (typeof value === "number" ? value : null);
 
 function counts(run: Run) {
   const chunks = asNumber(outputOf(run, "chunker").chunks);
@@ -95,11 +94,12 @@ function Result({ run }: { run: Run }) {
           {partial ? "Completed in part" : WORDS[run.status]}
         </Badge>
         <span className="text-muted">
-          Results are from version {run.version ?? "Not available"}
+          {isRunning(run.status) ? "Running" : "Results are from"} version{" "}
+          {run.version ?? "Not available"}
           {dirty ? "; changes made here since are not in them" : ""}.
         </span>
       </p>
-      {run.error && (
+      {run.error && run.error !== WORDS[run.status] && (
         <p dir="auto" className="text-13 wrap-anywhere text-danger">
           {run.error}
         </p>
@@ -113,25 +113,27 @@ function Result({ run }: { run: Run }) {
           ))}
         </ul>
       )}
-      <Facts
-        items={[
-          [
-            "Question",
-            <span key="q" dir="auto" className="wrap-anywhere">
-              {run.query}
-            </span>,
-          ],
-          ["Chunks", count(chunks)],
-          ["Embedded", count(embedded)],
-          ["Skipped (cached)", count(cached)],
-          [
-            "Cost",
-            isRunning(run.status)
-              ? "Not available"
-              : formatUsd(run.total_cost_usd),
-          ],
-        ]}
-      />
+      <div className="[&>dl]:flex-row [&>dl]:flex-wrap [&>dl]:gap-x-5">
+        <Facts
+          items={[
+            [
+              "Question",
+              <span key="q" dir="auto" className="wrap-anywhere">
+                {run.query}
+              </span>,
+            ],
+            ["Chunks", count(chunks)],
+            ["Embedded", count(embedded)],
+            ["Skipped (cached)", count(cached)],
+            [
+              "Cost",
+              isRunning(run.status)
+                ? "Not available"
+                : formatUsd(run.total_cost_usd),
+            ],
+          ]}
+        />
+      </div>
       {answers.map((answer) => (
         <section
           key={answer.node_id}
@@ -199,7 +201,7 @@ export function RunFooter() {
   return (
     <section
       aria-label="Run"
-      className="flex min-w-0 flex-col gap-2 border-t border-border p-3"
+      className="flex min-w-0 flex-col gap-2 border-t border-border p-3 lg:h-56 lg:overflow-y-auto"
     >
       <h2 className="text-13 font-semibold">Last run</h2>
       {!run ? (

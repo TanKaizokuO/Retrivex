@@ -17,7 +17,10 @@ import { RunFooter } from "@/components/builder/run-footer";
 import { SaveButton } from "@/components/builder/save-button";
 import { SidePanel } from "@/components/builder/side-panel";
 import type { BuilderSlots } from "@/components/builder/slots";
-import { createBuilderStore, type BuilderStore } from "@/components/builder/store";
+import {
+  createBuilderStore,
+  type BuilderStore,
+} from "@/components/builder/store";
 import type { BuilderSource } from "@/components/builder/types";
 import { Toolbar } from "@/components/builder/toolbar";
 import { StrategyDrawer } from "@/components/guide/strategy-drawer";
@@ -42,7 +45,9 @@ const SLOTS: BuilderSlots = {
   footer: <RunFooter />,
 };
 
+// With a run shown, the columns give up the footer's height so it stays on screen.
 const HEIGHT = "lg:h-[calc(100dvh-7.5rem)] lg:min-h-112";
+const HEIGHT_WITH_RUN = "lg:h-[calc(100dvh-21.5rem)] lg:min-h-112";
 
 /**
  * Keys of the builder: delete, undo and redo. They never act while a field has focus, and only for
@@ -191,6 +196,8 @@ export function Builder({
   const stale = useStore(store, (s) => s.stale);
   const tookOver = useStore(store, (s) => s.tookOver);
   const empty = useStore(store, (s) => s.nodes.length === 0);
+  const hasRun = useStore(store, (s) => s.runId !== null);
+  const height = hasRun ? HEIGHT_WITH_RUN : HEIGHT;
   useBuilderKeys(store, root, canvas);
 
   useEffect(() => store.getState().syncServer(pipeline), [store, pipeline]);
@@ -249,7 +256,7 @@ export function Builder({
         <div className="flex min-w-0 flex-col lg:flex-row">
           <aside
             aria-label="Node palette"
-            className={`border-border p-3 max-lg:border-b lg:w-56 lg:shrink-0 lg:overflow-y-auto lg:border-r ${HEIGHT}`}
+            className={`border-border p-3 max-lg:border-b lg:w-56 lg:shrink-0 lg:overflow-y-auto lg:border-r ${height}`}
           >
             <Palette />
           </aside>
@@ -258,7 +265,7 @@ export function Builder({
             tabIndex={-1}
             role="region"
             aria-label="Canvas"
-            className={`relative h-[65dvh] min-h-96 min-w-0 lg:flex-1 ${HEIGHT}`}
+            className={`relative h-[65dvh] min-h-96 min-w-0 lg:flex-1 ${height}`}
           >
             <Canvas />
             {empty && (
@@ -269,7 +276,7 @@ export function Builder({
           </div>
           <aside
             aria-label="Selected node"
-            className={`border-border p-3 max-lg:border-t lg:w-72 lg:shrink-0 lg:overflow-y-auto lg:border-l ${HEIGHT}`}
+            className={`border-border p-3 max-lg:border-t lg:w-72 lg:shrink-0 lg:overflow-y-auto lg:border-l ${height}`}
           >
             <SidePanel slots={slots} />
           </aside>

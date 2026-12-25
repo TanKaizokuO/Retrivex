@@ -343,14 +343,14 @@ export function SourceForm({ nodeId, config, onChange }: NodeConfigProps) {
           )}
           {mode === "documents" && (
             <DocumentList
-              key={projectId}
+              key={`list-${projectId}`}
               projectId={projectId}
               chosen={chosen}
               onChange={choose}
             />
           )}
           <AddDocuments
-            key={projectId}
+            key={`add-${projectId}`}
             projectId={projectId}
             onStored={(ids) => {
               // Read now: the choice may have changed while the upload ran.
