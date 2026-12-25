@@ -124,8 +124,11 @@ def date_bound(value: str) -> str:
     if len(value) == DAY_LENGTH:
         return value
     if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(UTC)
-    return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            parsed = parsed.astimezone(UTC)
+        except OverflowError:
+            raise ValueError("must be between the years 1 and 9999 in UTC") from None
+    return parsed.replace(tzinfo=None).isoformat(timespec="seconds") + "Z"
 
 
 @dataclass(frozen=True)

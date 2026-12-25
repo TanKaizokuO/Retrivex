@@ -125,6 +125,8 @@ def _unstorable_path(data: Any) -> tuple[str, ...] | None:
 # Set while a value that was already scanned, or that needs no scan, is being validated: the
 # models inside it then do not walk their part of it again.
 _CHECKED: ContextVar[bool] = ContextVar("retrivex_graph_checked", default=False)
+# Set while stored data is read for a response: rules newer than the data are not applied to it.
+_STORED: ContextVar[bool] = ContextVar("retrivex_graph_stored", default=False)
 
 
 def too_large(found: Oversize | None) -> None:
@@ -168,16 +170,17 @@ class StrictModel(BaseModel):
 
 class StoredModel(BaseModel):
     """A response made from stored data. It was checked when it was written, and a graph above
-    today's limits stays readable: nothing inside it is scanned again."""
+    today's limits, or with a date from before dates had to be ISO, stays readable."""
 
     @model_validator(mode="wrap")
     @classmethod
     def _trusted(cls, data: Any, handler: ModelWrapValidatorHandler[Self]) -> Self:
-        token = _CHECKED.set(True)
+        checked, stored = _CHECKED.set(True), _STORED.set(True)
         try:
             return handler(data)
         finally:
-            _CHECKED.reset(token)
+            _STORED.reset(stored)
+            _CHECKED.reset(checked)
 
 
 # --- node configs ------------------------------------------------------------------------------
@@ -289,7 +292,7 @@ class FiltersConfig(StrictModel):
     @field_validator("date_after", "date_before")
     @classmethod
     def _iso_dates(cls, value: str | None) -> str | None:
-        if value is not None:
+        if value is not None and not _STORED.get():
             date_bound(value)
         return value
 
