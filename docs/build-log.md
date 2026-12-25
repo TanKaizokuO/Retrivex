@@ -1675,6 +1675,36 @@ Follow-ups:
 - `GET /projects/{id}/sample-queries` exists and is not offered in the query form.
 - The analyze route starts a second job while one runs (no 409). The page disables its buttons; another tab can still do it.
 
+## P34 — pipelines list and the builder canvas — DONE
+
+Features: F-UI-33, 36, 37, 38, 39, 40, 41, 42. Phase plan `P34.md`, in two commits (P34a logic and list, P34b canvas). The only backend file is the fixture test; no contract or dependency change. No frozen file changed (two types appended to `lib/api/types.ts`).
+
+- **`/pipelines`:** name, project, status, node count, updated; New pipeline (empty graph, `useCreatePipeline`); delete with confirmation.
+- **`/pipelines/[id]`:** palette, React Flow canvas, side panel with the selected node's connections, rename, undo, redo, clear, technique lists, the guide drawer. `BUILDER_READY` is true, so "Build this pipeline" now shows.
+- **State:** one zustand store per builder (`components/builder/store.ts`), keyed by pipeline id; nothing at module level or in browser storage. `dirty` compares with the saved graph. `graph-adapter.ts` is the only file that knows both shapes.
+- **Rules:** `lib/connection-rules.ts` against `GET /pipelines/rules`; `backend/tests/unit/test_rules_fixture.py` ties the frontend fixture to the server's table.
+- **Keyboard:** React Flow gives Tab to nodes and edges, Enter or Space to select, arrows to move a selected node, Escape to deselect. Added: Enter on a palette item, connect and disconnect from the side panel, Delete or Backspace, Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z, Ctrl+Y. React Flow's own delete, selection, pan and zoom keys are off, and ours do nothing in a field.
+- **For P35:** `BuilderSlots` (`components/builder/slots.ts`): `health`, `save`, `run` (toolbar), `config` (`NodeConfigProps {nodeId, type, config, onChange(patch), vocabulary}`, in the side panel), `footer` (under the builder). Fill the `SLOTS` object in `builder.tsx`. Inside a slot, `useBuilder()` gives `{store, rules, vocabulary, openGuide}`. Store actions: `markSaved(sentGraph, response)`, `syncServer`, `setRunState`, `resetRun`, `setPreview`, `setSettings`, `updateConfig`, `setNotice`; `toGraph` builds the body to send. Filling `save` replaces the "Saving is not available yet" line.
+- **For P36:** the `wizard` slot and `footer`; `replaceGraph` and `mergeGraph(graph, rules)`, each one history entry.
+
+Acceptance: `make check` (backend unit 2113 passed, frontend 487 passed, contract unchanged; 488 with the last test) and `cd frontend && pnpm build`; after it one more component test (palette drop) was added and the builder tests, types and lint rerun. By hand on the production build (web 3034, API 8034, database `rtx_p28_1`, stub model) in headless Chrome: list, New and delete; a preset pipeline and a recommendation pipeline edited and undone to the saved graph; "Build this pipeline" from the project page; refused connections by dragging (pair, self, duplicate, from the input side, on the node body) and by clicking two handles; a stored illegal edge (banner, red edge, remove, undo), also one into a source; Back and Forward between two pipelines (edits and zoom kept, nothing carried over); the guide drawer; the technique menu by keyboard without moving the node; building by keyboard only; a missing and a malformed id; light and dark at 360 and 1280 px; reduced motion (edges still). 30 nodes and 60 edges: a drag changes only the dragged node in the DOM, adds one history entry and causes no long task; a pointer move to the next frame, driver round trip included, took 34 ms median and 68 ms at the 95th percentile (51 and 71 with the CPU slowed four times). Console: only 404 prefetches of pages not built yet and the two requests for missing ids.
+
+Deviations and decisions:
+- The button that leads here says "Build this pipeline" (P30), not "Build pipeline".
+- A legal graph cannot reach 60 edges with 30 nodes (one input per node); the limit is still enforced and was measured with a stored illegal graph.
+- The palette disables `source` and `chunker` at their maximum, and source to generator is refused: the server's rules, not the spec's.
+- The server rejects config keys it does not know, so a stored graph cannot hold one today; the adapter and every edit keep them all the same.
+- Only the starred technique runs. A node without a stored primary shows the one the server would run.
+- A source and a generator get a hidden handle only when a stored edge needs it, so no edge goes undrawn.
+- A change made elsewhere while there are unsaved edits shows a notice and keeps the edits.
+- The name and the settings are not part of undo: the plan's history list has neither. Both count for "Unsaved changes".
+
+Not verified: a screen reader; Firefox and Safari; a real touch device; a real model; the stale notice by hand (unit test only). Palette drag and drop was driven with scripted drag events, not a real mouse. `make test-int` was not run in full.
+
+Follow-ups:
+- P35: until Save exists, unsaved edits are lost when the page is closed (the browser warns) or when Next drops the hidden route after several other pages (no warning).
+- Merging with main conflicts in `lib/features.ts` (P33 added `VISUALIZER_READY` next to the changed line): keep both.
+
 ## P31 — landing page, analyze page, analysis report, save as project — DONE
 
 Features: F-UI-04, F-UI-23 (and the loading, error and empty states of these pages). Phase plan `P31.md`. No backend, schema, contract or dependency change, and no frozen file touched.
