@@ -40,7 +40,7 @@ afterwards (needs `pnpm install` in `frontend/` and `pnpm exec playwright instal
 3. Under **Ask the documents**, ask a question about the sample documents. Show the answer, its
    citations and the trace (20 s). The answer text comes from the stand-in model.
 4. Open the pipeline **Acme question answering** and run it (15 s).
-5. Open **Benchmarks** and show the results (15 s).
+5. Open **Benchmarks** and show the committed results (15 s).
 
 Save the recording as `docs/media/demo.gif` and put it here in place of this text.
 
