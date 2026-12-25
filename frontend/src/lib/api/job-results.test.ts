@@ -21,3 +21,14 @@ it("knows an analysis result", () => {
   expect(isAnalysisResult(chunkResult())).toBe(false);
   expect(isAnalysisResult(undefined)).toBe(false);
 });
+
+it("knows the result of an analysis job", () => {
+  const result = {
+    status: "partial",
+    analyzed_at: "2026-01-01T00:00:00Z",
+    files: [],
+    pipeline_recommendation: { status: "ok" },
+  };
+  expect(isAnalysisResult(result)).toBe(true);
+  expect(isAnalysisResult({ ...result, status: "failed" })).toBe(false);
+});

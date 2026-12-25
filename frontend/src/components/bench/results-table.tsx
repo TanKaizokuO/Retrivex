@@ -9,6 +9,7 @@ import { Table, Td, Th } from "@/components/ui/table";
 import type { BenchCell } from "@/lib/api/types";
 import {
   costPerQuery,
+  displayLabel,
   fixed3,
   metric,
   MRR,
@@ -30,22 +31,15 @@ const COLUMNS: { key: SortKey; label: string; first: SortDirection }[] = [
 
 const PAGE = 15;
 
-/** A score reranker whose scores came from the stub model. */
-export function isStub(label: string, llmProvider: string | null): boolean {
-  return llmProvider === "fake" && label.includes("llm_");
-}
-
 function score(value: number | null): string {
   return value === null ? "Not available" : fixed3(value);
 }
 
 export function ResultsTable({
   cells,
-  llmProvider,
   label,
 }: {
   cells: BenchCell[];
-  llmProvider: string | null;
   /** Names the table. */
   label: string;
 }) {
@@ -90,10 +84,8 @@ export function ResultsTable({
           {shown.map((cell) => (
             <tr key={cell.id}>
               <Td className="min-w-72 font-mono text-xs break-words">
-                {cell.label}{" "}
-                {isStub(cell.label, llmProvider) && (
-                  <Badge tone="warn">stub LLM</Badge>
-                )}
+                {displayLabel(cell.label)}{" "}
+                {cell.stub_llm && <Badge tone="warn">stub LLM</Badge>}
                 {cell.status !== "ok" && <StatusBadge status={cell.status} />}
               </Td>
               <Td numeric>{score(metric(cell, MRR))}</Td>
