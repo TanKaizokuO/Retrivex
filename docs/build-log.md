@@ -1584,6 +1584,34 @@ Follow-ups:
 - `Tabs` with a count has the accessible name "Chunking8", without a space.
 - Unrelated to this page: with no `local` extra, the default reranker (`cross_encoder`) is listed as unavailable.
 
+## P33 — Chunk visualizer (text mode) and live preview — DONE
+
+Features: F-UI-27, F-UI-28, F-UI-30, F-UI-31, F-UI-32. Phase plan `P33.md`. No backend, schema, contract or dependency change, and no frozen file.
+
+- **`/visualizer`:** a document's extracted text with its chunks in colour, overlaps drawn once and striped, a chunk detail panel, all nine chunkers from the vocabulary, stored chunks or a preview, a project run for a document over 200,000 characters, and a "Typed text" tab with the live preview. `?documentId=&method=&size=&overlap=&autorun=1` is validated; a bad value is ignored with a notice.
+- **For P31:** `visualizerUrl` and `parseVisualizerParams` in `lib/chunk-config.ts`; `VISUALIZER_READY` is now in `lib/features.ts`.
+- **For P34:** `ChunkConfigPanel`, `chunkers`, `configFor`, `validateChunkConfig`, `needsModel`, and `useLatestRequest` (only the newest request's answer is kept).
+- **For P35:** `LivePreview({config, onApply?})`, independent of the page; `TextChunkView` and `CodePointText`.
+
+Acceptance: `make check` (backend 2076 passed, 2 deselected; frontend 437 tests in 40 files, 438 with a 409 test added after it) and `pnpm build`. By hand on the production build (web 3133, API 8133, database `rtx_p25_1`, stub model) in headless Chrome: the sample document through all 9 methods; emoji, combining characters and CRLF (every drawn chunk equals the answer's text); 230,000 characters in a project (confirm, job, all pages, parts) and without one (Run disabled); a failed document; an unknown id; bad URL values; quick setting changes on a slowed network; an offline preview and Retry; keyboard-only selection of overlapping chunks; autorun once, also after leaving and returning; light and dark at 360 and 1280 px; the "Build pipeline" body accepted by `POST /pipelines` with and without a project. The console shows only the provoked 401, 404 and offline errors, and 404s for the prefetch of `/analyze` and `/pipelines`, which are not built yet.
+
+Timing, 199,990 characters, median of 3 runs on a busy machine (load about 5), click to painted / response to painted: recursive 512/50 (707 chunks) 130 / 71 ms; fixed 64/16 (4,167 chunks) 153 / 60 ms; fixed 32/16 (12,499 chunks) 420 / 103 ms. Selecting by click, Next or arrow key: about 31 ms (two frames, the floor of the method); a jump to another part at most 91 ms.
+
+Deviations and decisions (where the plan and the code differed, the code was used):
+- The preview takes `document_id` (R7, A2-9), so the page does not send the document's text.
+- Overlap may be at most half the size (and the window), not just less than it. The API checks the default overlap of 50 also for methods that ignore it, so the page sends `overlap: 0` for those when the size is under 100.
+- Stored chunks are shown first for any document that has them, with a note when the panel's settings differ. A change of settings drops a preview and the selection.
+- Past 3,000 segments or 200,000 characters only 50,000 characters are in the page at a time ("Previous part", "Next part").
+- `embed_text` is left out of the metadata rows: it repeats the context and the text.
+- "Build pipeline" is hidden until P34 sets `BUILDER_READY`.
+- Next shows a hidden, preserved page the search params of the open page. The visualizer keeps its own, or leaving it would empty it.
+
+Not verified: the whole `make test-int` (no backend change); "Build pipeline" by clicking on the real stack (hidden; unit test, and its body by API); a document still being processed and the 409 of a running chunk job (unit tests only); more than 100 documents in the picker; Copy by hand; a screen reader; a real touch device; Firefox and Safari; any paid provider. P31's "Continue" link is not built, so nothing links here with `autorun` yet.
+
+Follow-ups:
+- Other pages that read `useSearchParams` while preserved see the open page's params too; `/guide` and the project pages have not been checked for it.
+- Stored chunks do not record `window_size`, `min_chunk_size` or `threshold_percentile`; the page says so.
+
 ## F4 fixes — review of the benchmark and dataset pages — DONE
 
 All 12 findings (4 MEDIUM, 8 LOW) of the F4 review. No migration, no new dependency; API contract regenerated. `bench/results/` and `docs/benchmark-report.md` are untouched and no figure changed.
