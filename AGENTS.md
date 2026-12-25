@@ -30,6 +30,9 @@ Retrivex is a RAG pipeline builder, recommender and benchmark harness. Canonical
 - API contract: after changing a route or schema (or merging a branch that did), run `make contract-gen`
   and commit `frontend/src/lib/api/{openapi.json,schema.d.ts}`; never merge them by hand. `make contract`
   (part of `make check`) and `tests/unit/test_openapi_cli.py` fail when they are out of date.
+- Generated documents: `cd backend && uv run retrivex docs` writes `docs/api.md` and the marked blocks of
+  `README.md` and `docs/write-up.md`; run it after changing a route (`--check` and `tests/unit/test_docs_sync.py`
+  fail when they are out of date).
 - `make db-up` / `make db-down`, `make dev-api`, `make dev-web`.
 - Dependencies only via `uv add` / `uv add --dev` / `pnpm add`; commit the lockfiles. A new runtime dependency
   needs a line in the build log.
