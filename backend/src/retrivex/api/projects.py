@@ -4,17 +4,14 @@ import logging
 import uuid
 from typing import Annotated, Literal
 
-import anyio
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
-from retrivex.config import Settings
 from retrivex.db.models.document import Document
 from retrivex.db.models.project import PROJECT_STATUSES, Project
 from retrivex.errors import AppError, ErrorCode
-from retrivex.ingest import storage
 from retrivex.ratelimit import limit_model_calls
 from retrivex.schemas.common import MessageOut, Page
 from retrivex.schemas.jobs import JobAccepted
@@ -30,7 +27,7 @@ from retrivex.schemas.projects import (
     ProjectUpdate,
     TemplateChunkingOut,
 )
-from retrivex.services import pipeline_service, project_jobs, project_state, validate
+from retrivex.services import project_removal, project_state, validate
 from retrivex.services.project_templates import TEMPLATES, chunking_for, corpus_config_for
 
 router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[Depends(current_user)])
@@ -49,14 +46,6 @@ def _stored[T: BaseModel](
     except ValidationError:  # not logged: it quotes the stored values
         logger.warning("outdated analysis stored on project %s", project_id)
         return None, True
-
-
-def _purge_files(
-    upload_dir: str, owner_id: uuid.UUID, project_id: uuid.UUID, keys: list[str]
-) -> None:
-    for key in keys:
-        storage.delete_file(upload_dir, key)
-    storage.delete_project_dir(upload_dir, owner_id, project_id)
 
 
 class _ListParams:
@@ -216,19 +205,7 @@ async def delete_project(
     """Cancel the project's jobs, then delete it, its rows (by cascade) and every stored file of
     its documents."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
-    await project_jobs.cancel_project_jobs(session, project.id)
-    keys = list(
-        (
-            await session.execute(
-                select(Document.file_path).where(Document.project_id == project.id)
-            )
-        ).scalars()
-    )
-    await pipeline_service.forget_project_text(session, project.id)
-    await session.delete(project)
-    await session.commit()
-    settings: Settings = request.app.state.settings
-    await anyio.to_thread.run_sync(_purge_files, settings.upload_dir, user.id, project_id, keys)
+    await project_removal.delete_project(session, request.app.state.settings, project)
     return MessageOut(message="Project deleted")
 
 
