@@ -487,6 +487,51 @@ describe("a long document", () => {
   });
 });
 
+describe("the time of a project run", () => {
+  it.each([
+    [
+      "from the job's own times",
+      {
+        started_at: "2026-01-02T03:04:05.000Z",
+        finished_at: "2026-01-02T03:04:07.500Z",
+      },
+      "Project chunked: 3 chunks in 2.5 s",
+    ],
+    [
+      "left out when the job has none",
+      { started_at: null, finished_at: null },
+      "Project chunked: 3 chunks",
+    ],
+    ["left out when the job is gone", null, "Project chunked: 3 chunks"],
+  ])("is %s", async (_name, record, message) => {
+    server.documents[DOC] = documentDetail("word ".repeat(40_001));
+    server.job = record;
+    const actor = open();
+    await screen.findByText(/A preview takes at most/);
+    await actor.click(await runButton());
+    await actor.click(
+      screen.getByRole("button", { name: "Chunk the project" }),
+    );
+    await screen.findByRole("progressbar", { name: "Chunking the project" });
+    act(() =>
+      FakeEventSource.latest.emit("completed", {
+        status: "completed",
+        result: {
+          status: "completed",
+          total_chunks: 3,
+          embedded_chunks: 3,
+          embedding_model: "retrivex-hash-384",
+          provider: "retrivex",
+          truncated_chunks: 0,
+          files: [],
+          embedding: { failed: 0, failures: [] },
+        },
+      }),
+    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(message));
+  });
+});
+
 describe("a project whose running jobs cannot be looked up", () => {
   it("is not chunked until they can", async () => {
     server.documents[DOC] = documentDetail("word ".repeat(40_001));
