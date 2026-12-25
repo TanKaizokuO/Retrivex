@@ -2065,3 +2065,52 @@ Follow-ups:
 - `mergeGraph` sets technique lists without `technique-ops`, so a merge can still leave a clashing rewrite (round F3b owns it).
 - Number fields outside the builder (project query and chunk panels, visualizer, synthesize dialog) were not checked for unreadable text.
 - A successful save does not close an earlier "Not saved" toast; it goes by its own timer.
+
+## Review B5 fixes — compose stack, demo seed, worker — DONE
+
+All 10 findings of the stack review and its points a, e, f, g. No migration and no new dependency.
+
+1. **A benchmark too large for the worker is refused** (400 `too_much_text`) before any text is read. The weight is the project's text (characters, summed in SQL) times every chunker and embedding model, more for small chunks and large vectors. New setting `RETRIVEX_BENCHMARK_MAX_TEXT_MB`, default 10. Evaluation runs, question synthesis and `project.validate` also hold the whole project's text, and get the `RETRIVEX_ANALYZE_MAX_TEXT_MB` check (100), at the request and in the job. The measuring code (`bench/`, `retrieval/memory_backend.py`) is unchanged; the command-line benchmarks have no limit.
+2. **The seed claims and waits for the jobs of its own project.** In compose a failed seed is logged in `migrate` and the API starts; a failed migration or preset seed still stops the stack.
+3. **Caddy passes one `X-Forwarded-For` entry** (`header_up ... {client_ip}`).
+4. **A refused upload of a signed-in user is read before the answer,** up to the largest upload any route takes and within the upload time limits, with no slot and no connection held. Unsigned requests are refused unread.
+5. **The web server sends request bodies with `http.request` and `pipeline`,** not `fetch`, so it reads only as fast as the API. Bodyless requests still use `fetch`.
+6. **The commit of an upload is shielded;** after a failed commit only files without a row are deleted.
+7. **A dataset create or import counts queued syntheses.**
+8. **Reprocessing to the same text** keeps it whatever the text limit is now.
+9. **`retrivex migrate` waits up to 60 s** for a database that cannot be reached.
+10. **The proxy's health check uses its own site,** `127.0.0.1:8081`, which stays when `:3000` becomes a host name.
+- a. **SIGTERM puts running jobs back** to `queued` without counting the attempt (also the API's in-process worker); the compose worker has 30 s. A synthesis run again returns the dataset it already stored.
+- e. **Extraction takes a turn** like compute does (requests get 429 `busy`, jobs wait).
+- f. **The queue prefers owners with nothing running.** One user can still fill both slots when nobody else is waiting; long jobs are not interrupted.
+- g. **Project removal locks the project's documents first.**
+
+Changed tests:
+- `test_quota.py` `test_synthesis_asks_for_room_before_its_first_model_call` inserts its two datasets directly: with 7, `POST /datasets` refuses them while the synthesis is queued.
+- `test_quota.py` `test_two_datasets_at_once_cannot_both_take_the_last_place`: its slowed `require_dataset_room` passes keyword arguments on, which 7 added.
+- `test_demo_seed.py` `test_commands` sets the migrate wait to 0, so that its unreachable database does not take 60 s; the assertions are the same.
+
+Benchmark memory, measured as peak resident size of a worker process (base 120–145 MB): one run of 10 MB at 512/50 with `retrivex-hash-384` 774 MB; 5 MB at 128/0 1,491 MB; two runs of 10 MB at once 1,425 MB; of 15 MB 2,062 MB. About 6.4 KB a chunk plus 55 bytes a dimension. With the limit of 10, two of the worst accepted runs take 1.3–1.6 GB of the worker's 3 GB, which leaves the parent, the compute child and an extraction child their room. Two text-only jobs of 100 MB: 1,373 MB.
+
+The claim query with 20,000 queued jobs sorts the queued rows: 16 ms, against 0.14 ms for the old index walk. No index can order by "owner has a running job" without a migration.
+
+The benchmark estimate reads no text, so very many tiny sections or sentences can make more chunks than it counts. Extraction turns mean one user's documents are now extracted one at a time in a process. A paid job that is put back pays again for what it repeats.
+
+In one run of the demo stack:
+- With `RETRIVEX_EXTRACTION_TIMEOUT_SECONDS=0.001` the seed failed, `migrate` logged why and exited 0, and the API, web and proxy came up. Without the setting, `make demo` made the seed again (9 documents, 35 chunks, 80 questions).
+- `stop worker` during a benchmark of 8 MB took 6.9 s; the job was `queued` with 0 attempts, and after the start it completed with 1. The worker's memory peak was 688 MB.
+- A 5 MB upload through Caddy and the web server, while two slow ones ran, got the 429 `too_many_uploads` message with `Retry-After`, three times of three.
+- Web server memory peak with two 500 MB batches at once (every file refused by validation): 1,135 MB before, 147 MB after; 57 MB idle.
+
+With `caddy:2-alpine`: a trusted peer's two client addresses reached the upstream as one entry each (before: with Caddy's peer address appended); a forged header from an untrusted peer did not; with `localhost` in place of `:3000` the health site still answered.
+
+Each item's test failed on the old code, except tests that pin what must not change (the framing of `DELETE`, `PATCH` and `PUT` bodies; a commit that did not apply).
+
+Acceptance: `make check` (2,256 backend, 2 deselected; 751 frontend), `pnpm build`, `make e2e` (9 passed); integration `test_demo_seed`, `test_jobs`, `test_quota`, `test_upload_commit`, `test_project_delete_locks`, `test_text_limits`, `test_worker_stop` (55 passed), and before the last edits to the tests those with the job, ingestion, analysis, pipeline, benchmark, evaluation, project and dataset files (245 tests, of which the 3 that failed were in `test_quota` and are fixed).
+
+Not verified: a real host name with a public certificate; a slow or remote client against the drain's time limits in the real stack (unit tests only); the migrate wait against a real database that starts late (unit tests with the real error types looked up by hand); non-Latin text, up to 4 bytes a character, against the memory limits; the API's in-process worker stopping under uvicorn with open event streams; a real model. `make test-int` was not run as a whole.
+
+Follow-ups:
+- Creating or importing a dataset loads the whole project's text in the API process, with no size check.
+- A commit still running in the database when the existence query answers is not covered by 6.
+- A synthesis that runs again reports no spend for the earlier run.
