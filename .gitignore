@@ -25,6 +25,7 @@ test-results/
 .env
 .env.*
 !.env.example
+!.env.demo.example
 uploads/
 logs/
 # Benchmark caches
