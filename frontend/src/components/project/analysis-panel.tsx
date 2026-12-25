@@ -254,10 +254,15 @@ function Controls({
               ["Document type", spaced(analysis.document_type)],
             ]}
           />
-          {covered !== project.total_files ? (
+          {project.analysis_documents_changed === true ? (
             <p className="text-warn">
-              The analysis covered {covered} files; the project now has{" "}
-              {project.total_files}. Analyse again to include the change.
+              The documents changed since this analysis. Analyse again to
+              include the change.
+            </p>
+          ) : project.analysis_documents_changed === null ? (
+            <p className="text-warn">
+              It is not known whether the documents changed since this
+              analysis. Analyse again to be sure.
             </p>
           ) : null}
         </div>
