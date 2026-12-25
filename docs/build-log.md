@@ -1710,3 +1710,54 @@ Not verified: an image build or a running container; macOS and Windows; a real m
 Follow-ups:
 - The PDF library's own warnings ("Invalid MediaBox") still reach stderr during ingest.
 - Reading the index's JSON holds the interpreter lock, so a much larger index would again delay other requests while it loads.
+
+## P38a — Backend hardening: capped compute, quotas, body timeouts, public defaults — DONE
+
+Features: X-AUTH-01, X-JOB-01, F-DOC-01, F-DOC-04, F-DOC-05, F-ANL-01, F-ANL-06, X-BEN-01.
+
+- Texts over 200,000 characters are analysed and chunked (plain strategies) in an exec'd child with time and memory caps
+  (`compute.py`, `compute_child.py`, plumbing shared with extraction in `isolation.py`). Over a limit: 422
+  `analysis_limit`, or `chunking_failed` for that file only.
+- Per user: storage, document and dataset limits (413 `quota_exceeded`, 409 `dataset_limit`), checked under an advisory
+  lock; two uploads in flight per process (429 `too_many_uploads`); 408 `request_timeout` for an idle or slow body.
+- The published demo password is refused in production; `SEED_DEMO` is off by default; a `Secure` session cookie is
+  `__Host-retrivex_session`; `OPENAI_API_KEY` is not sent to a custom `LLM_BASE_URL`.
+- A second project analysis while one is queued or running is 409 `ALREADY_EXISTS`, details
+  `{"resource": "job", "id": <that job>}`.
+
+Deviations and decisions:
+- **Defaults differ from the plan:** analysis 300 s (not 60) and compute memory 2048 MB (not 1024). Measured in the
+  thread: 100 MB of text, the accepted maximum, took 67-120 s and up to 1.5 GB.
+- The child also gets `llm_model` and `contextual_max_doc_chars`, which the recommendation reads.
+- `semantic` and `contextual` stay in the thread; their deadline is checked between model calls, so the base splitting
+  before the first call has no time cap. With `enable_nli` the child has no memory cap and loads the model per request.
+- Upload slots cover the routes that keep a file, as planned; `/analyze*` and `/datasets/import` have none.
+- The dataset limit also applies to synthesis (at the request and again in the job).
+- `https://api.openai.com` is not a custom base URL. A custom one that answers 401/403 while only `OPENAI_API_KEY` is
+  set says to use `RETRIVEX_LLM_API_KEY`, and the API warns at startup.
+- The web proxy passes on both cookie names and the API reads only its own. Sessions signed in under the old name on
+  a `Secure` server have to sign in again. Frozen file `src/server/api-proxy.ts` changed in its own commit.
+- Beyond the plan: the hash embedder yields between slices (vectors unchanged; it is vendored into the export), and
+  chunk rows are built in a thread.
+- No migration, no new dependency, no contract change. No existing test expectation changed.
+
+Measured worst `/health` with one large request running (16 cores, other work running), before → after: `/analyze` of
+5 MB p99 273 → 10 ms (max 273 → 121); profile of 499k hostile characters 136 → 8 ms; recommend 66 → 13 ms; analysis job
+of 7.2 MB max 100 → 37 ms; chunk and store of a hostile 600k-character document max 851 → 312 ms (p99 16 ms); embedding
+2 MB at chunk size 512 max 381 → 48 ms, at 8192 max 1102 → 34 ms.
+
+Acceptance: every part of `make check` (2,214 backend unit, 503 frontend), the integration suite over three databases
+(600 passed), `pnpm build`, `gitleaks` clean. By hand on the running API: idle body 408 at 30.0 s, dripped body 408 at
+its total, an upload that keeps sending 201, a job's event stream open past every timeout, third upload 429 and both
+slots back after disconnects, a full quota refused before the body is read (also through the web proxy), a hostile text
+analysed, and a chunking over its limit failing alone with no child left.
+
+Not verified: the `__Host-` cookie in a real browser; a real model or provider; NLI in the child; memory in a container
+under several compute and extraction children at once; more than one API process.
+
+Follow-ups:
+- P38b: size container memory for 2 × 2048 MB of compute besides 4 × 1024 MB of extraction, or lower them in the demo
+  env file; the demo needs `ALLOW_DEMO_CREDENTIALS=true` and `SEED_DEMO=true`.
+- Frontend: show `analysis_limit`, `too_much_text`, `quota_exceeded`, `dataset_limit`, `too_many_uploads` and
+  `request_timeout`, and on the analysis 409 follow the job in `details.id`.
+- The longest stall left is while a very large number of chunks is stored.
