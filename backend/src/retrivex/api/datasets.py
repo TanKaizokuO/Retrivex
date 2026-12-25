@@ -32,7 +32,7 @@ from retrivex.schemas.datasets import (
     UnresolvedEvidence,
 )
 from retrivex.schemas.jobs import JobAccepted
-from retrivex.services import call_estimates, dataset_service, sample_queries
+from retrivex.services import call_estimates, dataset_service, quota, sample_queries
 
 router = APIRouter(tags=["datasets"], dependencies=[Depends(current_user)])
 
@@ -72,10 +72,11 @@ async def _check_project(
 
 @router.post("/datasets", response_model=DatasetDetail, status_code=201)
 async def create_dataset(
-    body: DatasetCreate, user: CurrentUser, session: DbSession
+    body: DatasetCreate, request: Request, user: CurrentUser, session: DbSession
 ) -> DatasetDetail:
     await _check_project(session, user, body.project_id)
     rows, unresolved = await dataset_service.prepare_items(session, body.project_id, body.items)
+    await quota.reserve_dataset(session, request.app.state.settings, user.id)
     dataset = TestDataset(
         owner_id=user.id,
         project_id=body.project_id,
@@ -134,6 +135,7 @@ async def import_dataset(
         )
     rows, unresolved = await dataset_service.prepare_items(session, project_id, items)
     _check_editable(rows, request.app.state.settings.max_json_body_mb)
+    await quota.reserve_dataset(session, request.app.state.settings, user.id)
     dataset = TestDataset(
         owner_id=user.id,
         project_id=project_id,
@@ -237,6 +239,7 @@ async def synthesize_dataset(
     """Queue `dataset.synthesize`: question and answer pairs with evidence from the project's
     documents, stored as a `synthetic` dataset (the dataset id is in the job result)."""
     project = await owned_or_404(session, Project, project_id, user, resource="project")
+    await quota.require_dataset_room(session, request.app.state.settings, user.id)
     if body.mode != "offline":
         calls = synth.max_llm_calls(body.n)
         paid = call_estimates.paid_llm(request.app.state.settings)

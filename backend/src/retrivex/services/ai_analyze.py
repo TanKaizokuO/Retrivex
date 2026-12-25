@@ -124,7 +124,7 @@ async def ai_analyze_project(ctx: JobContext) -> dict[str, Any] | None:
         if project is None or project.owner_id != ctx.owner_id:
             raise AppError(ErrorCode.NOT_FOUND, "Project not found")
         analysis = await analysis_service.analyze_project(
-            session, ctx.settings, project, priority=priority, budget=budget
+            session, ctx.settings, project, priority=priority, budget=budget, ctx=ctx
         )
         sources = await analysis_service.project_sources(session, project_id)
     if analysis["status"] == "failed":

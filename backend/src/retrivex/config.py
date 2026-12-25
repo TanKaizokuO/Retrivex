@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     # Caps on one /analyze request, over all its files.
     extraction_request_timeout_seconds: float = Field(default=300.0, gt=0)
     analyze_max_text_mb: int = Field(default=100, gt=0)
+    # Large texts are analysed and chunked in a killable child process (`compute`). The defaults
+    # allow `analyze_max_text_mb` of text, which took about 2 minutes and 1.5 GB when measured.
+    analysis_timeout_seconds: float = Field(default=300.0, gt=0)
+    chunking_timeout_seconds: float = Field(default=120.0, gt=0)
+    # Semantic and contextual chunking call models, so they stay in a thread with this deadline.
+    chunking_model_timeout_seconds: float = Field(default=1800.0, gt=0)
+    compute_max_memory_mb: int = Field(default=2048, gt=0)  # on top of the interpreter
+    compute_max_concurrency: int = Field(default=2, gt=0)  # children per server process
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
     rate_limit_per_minute: int = Field(default=100, gt=0)
     # Paid model calls per user per UTC day, retries included; 0 refuses all of them. Offline
@@ -51,6 +59,19 @@ class Settings(BaseSettings):
     allowed_llm_models: Annotated[list[str], NoDecode] = []
     allowed_embedding_models: Annotated[list[str], NoDecode] = []
     allow_registration: bool = True
+    # What one user may keep. Storage counts the files and their extracted text as stored.
+    max_storage_mb_per_user: int = Field(default=2048, gt=0)
+    max_documents_per_user: int = Field(default=5000, gt=0)
+    max_datasets_per_user: int = Field(default=100, gt=0)
+    max_concurrent_uploads_per_user: int = Field(default=2, gt=0)  # per server process
+    # Request bodies: the longest pause while one is sent, and the longest time for the whole.
+    body_idle_timeout_seconds: float = Field(default=30.0, gt=0)
+    json_body_timeout_seconds: float = Field(default=30.0, gt=0)
+    upload_body_timeout_seconds: float = Field(default=600.0, gt=0)
+    # The published demo password works in production only with this.
+    allow_demo_credentials: bool = False
+    # Unset: the session cookie is `Secure` in production only.
+    cookie_secure: bool | None = None
     # Sign-in throttle (`auth.throttle`): logins per minute, registrations per hour.
     login_rate_limit_per_ip: int = Field(default=20, gt=0)
     login_rate_limit_per_email: int = Field(default=10, gt=0)
@@ -76,7 +97,7 @@ class Settings(BaseSettings):
     )
     enable_nli: bool = False
     contextual_max_doc_chars: int = Field(default=24000, gt=0)
-    seed_demo: bool = True
+    seed_demo: bool = False  # the demo stack turns it on
     seed_presets: bool = True  # builtin presets, at API startup
     db_pool_size: int = Field(default=5, gt=0)
     db_max_overflow: int = Field(default=10, ge=0)
@@ -96,7 +117,12 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "llm_base_url", "llm_api_key", "test_database_url", "bench_results_dir", mode="before"
+        "llm_base_url",
+        "llm_api_key",
+        "test_database_url",
+        "bench_results_dir",
+        "cookie_secure",
+        mode="before",
     )
     @classmethod
     def _empty_to_none(cls, value: object) -> object:
