@@ -2,10 +2,12 @@ import { CalibrationBlock } from "@/components/bench/calibration-table";
 import { Provenance } from "@/components/bench/provenance";
 import { Table, Td, Th } from "@/components/ui/table";
 import type { BenchCalibration, BenchHoldoutComparison } from "@/lib/api/types";
-import { fixed3, signed3 } from "@/lib/bench";
+import { displayLabel, fixed3, signed3 } from "@/lib/bench";
 
 export const NO_HOLDOUT =
   "No held-out result has been committed. Everything on this page is in-sample: the rules and these results share one corpus.";
+const UNREADABLE =
+  "The held-out result could not be read. The recommender is not shown to beat the fixed default.";
 
 type Difference = BenchHoldoutComparison["differences"][number];
 type ArmKey = BenchHoldoutComparison["arms"][number]["key"];
@@ -96,10 +98,14 @@ function Lead({ comparison }: { comparison: BenchHoldoutComparison }) {
 export function HoldoutPanel({
   calibrations,
   comparison,
+  unreadable,
 }: {
   calibrations: BenchCalibration[];
   comparison: BenchHoldoutComparison | null;
+  /** The committed files the server could not read. */
+  unreadable: string[];
 }) {
+  const damaged = unreadable.some((name) => name.startsWith("heldout"));
   const current = Math.max(0, ...calibrations.map((c) => c.rules_revision));
   const source =
     calibrations.find((c) => c.rules_revision === comparison?.rules_revision) ??
@@ -113,8 +119,16 @@ export function HoldoutPanel({
       <h2 id="holdout-title" className="text-base font-semibold">
         Held-out test of the recommender
       </h2>
-      {calibrations.length === 0 && !comparison && (
-        <p className="max-w-prose">{NO_HOLDOUT}</p>
+      {damaged ? (
+        // With the comparison read, its verdicts lead below.
+        <p className={comparison ? "" : "max-w-prose text-base font-semibold"}>
+          {comparison
+            ? "Part of the held-out result could not be read."
+            : UNREADABLE}
+        </p>
+      ) : (
+        calibrations.length === 0 &&
+        !comparison && <p className="max-w-prose">{NO_HOLDOUT}</p>
       )}
       {comparison && (
         <>
@@ -200,7 +214,9 @@ export function HoldoutPanel({
                     </span>
                   </Td>
                   <Td className="min-w-48 font-mono text-xs">
-                    {g.recommended ?? "Not measured"}
+                    {g.recommended
+                      ? displayLabel(g.recommended)
+                      : "Not measured"}
                   </Td>
                   {[g.r4, g.default, g.random, g.r3, g.best].map(
                     (value, index) => (

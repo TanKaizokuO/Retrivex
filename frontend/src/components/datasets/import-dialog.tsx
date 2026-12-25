@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { unresolvedMessage } from "@/components/datasets/source-badge";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -15,30 +15,49 @@ export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
 function ImportForm({
   projects,
+  projectsNote,
   initialProject,
   onImported,
+  onAborted,
   onCancel,
 }: {
   projects: Project[];
+  projectsNote?: string;
   initialProject: string;
   onImported: (dataset: DatasetDetail) => void;
+  /** The server may have stored the dataset before the upload was cut. */
+  onAborted?: () => void;
   onCancel: () => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [projectId, setProjectId] = useState(initialProject);
+  // The upload that is out. `isPending` lags a fast second submit.
+  const sending = useRef<AbortController | null>(null);
+  // Closing the form, by any way, cancels it.
+  useEffect(() => () => sending.current?.abort(), []);
   const upload = useMutation({
-    mutationFn: (chosen: File) =>
+    mutationFn: ({ chosen, signal }: { chosen: File; signal: AbortSignal }) =>
       uploadFiles("/api/v1/datasets/import", "file", [chosen], {
         fields: {
           name: name.trim(),
           description: description.trim() || null,
           project_id: projectId || null,
         },
+        signal,
       }),
     meta: { silent: true },
-    onSuccess: onImported,
+    // These run even after the form is gone.
+    onSuccess: (dataset, { signal }) => {
+      if (!signal.aborted) onImported(dataset);
+    },
+    onError: (_error, { signal }) => {
+      if (signal.aborted) onAborted?.();
+    },
+    onSettled: () => {
+      sending.current = null;
+    },
   });
   const tooLarge = file !== null && file.size > MAX_IMPORT_BYTES;
   const missed = upload.data?.unresolved?.length ?? 0;
@@ -62,8 +81,9 @@ function ImportForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (file && !tooLarge && name.trim() && !upload.isPending) {
-      upload.mutate(file);
+    if (file && !tooLarge && name.trim() && !sending.current) {
+      sending.current = new AbortController();
+      upload.mutate({ chosen: file, signal: sending.current.signal });
     }
   };
 
@@ -79,6 +99,7 @@ function ImportForm({
           type="file"
           accept=".jsonl,application/jsonl,application/x-ndjson"
           className="py-1"
+          disabled={upload.isPending}
           onChange={(event) => {
             const chosen = event.target.files?.[0] ?? null;
             setFile(chosen);
@@ -104,7 +125,12 @@ function ImportForm({
       </Field>
       <Field
         label="Project"
-        hint="With a project, evidence quotes are checked against its documents now."
+        hint={[
+          "With a project, evidence quotes are checked against its documents now.",
+          projectsNote,
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
         <Select
           value={projectId}
@@ -149,8 +175,10 @@ export function ImportDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projects: Project[];
+  projectsNote?: string;
   initialProject: string;
   onImported: (dataset: DatasetDetail) => void;
+  onAborted?: () => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="Import a dataset">

@@ -24,19 +24,18 @@ export function SweepResults({
         <Provenance of={provenance} />
         <ResultsTable
           cells={cells}
-          llmProvider={provenance.llm_provider}
           label={`Configurations, ${provenance.embedder}`}
         />
       </div>
       <div className="flex min-w-0 flex-col gap-2">
         <h3 className="font-semibold">Quality against cost</h3>
         <Provenance of={provenance} />
-        <ParetoChart cells={cells} llmProvider={provenance.llm_provider} />
+        <ParetoChart cells={cells} />
       </div>
       <div className="flex min-w-0 flex-col gap-2">
         <h3 className="font-semibold">Best configurations at each cut-off</h3>
         <Provenance of={provenance} />
-        <HitKChart cells={cells} llmProvider={provenance.llm_provider} />
+        <HitKChart cells={cells} />
       </div>
     </div>
   );

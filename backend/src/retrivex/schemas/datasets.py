@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from retrivex.bench.golden import GoldenItem
+from retrivex.bench.golden import GoldenItem, Text
 
 DatasetSource = Literal["manual", "imported", "synthetic"]
 MAX_ITEMS = 2000
@@ -19,8 +19,8 @@ class DatasetCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    name: str = Field(min_length=1, max_length=255)
-    description: str | None = None
+    name: Text = Field(min_length=1, max_length=255)
+    description: Text | None = None
     project_id: uuid.UUID | None = None
     items: list[GoldenItem] = Field(default_factory=list, max_length=MAX_ITEMS)
 
@@ -30,8 +30,8 @@ class DatasetUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    name: str | None = Field(default=None, min_length=1, max_length=255)
-    description: str | None = None
+    name: Text | None = Field(default=None, min_length=1, max_length=255)
+    description: Text | None = None
     items: list[GoldenItem] | None = Field(default=None, max_length=MAX_ITEMS)
 
 
@@ -70,7 +70,7 @@ class SynthesizeRequest(BaseModel):
 
     n: int = Field(default=20, ge=1, le=MAX_SYNTH_ITEMS)
     mode: Literal["auto", "offline", "llm"] = "auto"
-    name: str | None = Field(default=None, min_length=1, max_length=255)
+    name: Text | None = Field(default=None, min_length=1, max_length=255)
 
 
 class SampleQuery(BaseModel):

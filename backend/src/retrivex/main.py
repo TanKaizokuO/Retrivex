@@ -20,6 +20,7 @@ from retrivex.api import (
     embeddings,
     evaluate,
     evaluations,
+    export,
     guide,
     health,
     pipelines,
@@ -138,6 +139,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(evaluations.router)
     api.include_router(pipelines.router)
     api.include_router(pipelines.execute_router)
+    api.include_router(export.router)
     api.include_router(presets.router)
     api.include_router(analyze.router)
     api.include_router(suggest.router)

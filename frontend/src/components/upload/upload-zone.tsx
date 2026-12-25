@@ -281,6 +281,11 @@ export function UploadZone({
     };
   });
   const chosen = judged.filter((row) => row.checked);
+  // Refused rows that the list is too short to show. An archive's entries are refused by the
+  // server, so they count too.
+  const hiddenRefused = judged
+    .slice(ROWS_SHOWN)
+    .filter((row) => row.verdict.level === "error").length;
   const frozen = archive?.state === "fixed";
   const allEntries = chosen.length === rows.length;
   // A whole archive is sent as it is; parts of one, or several files, have the batch's limits.
@@ -508,6 +513,11 @@ export function UploadZone({
                 <p className="text-xs text-muted">
                   Showing the first {ROWS_SHOWN} of{" "}
                   {rows.length.toLocaleString("en-US")}.
+                  {hiddenRefused > 0
+                    ? ` ${hiddenRefused.toLocaleString("en-US")} of those not shown ${
+                        hiddenRefused === 1 ? "is" : "are"
+                      } refused and will be left out.`
+                    : ""}
                 </p>
               ) : null}
             </>

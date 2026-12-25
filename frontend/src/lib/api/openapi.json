@@ -1019,6 +1019,10 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "stub_llm": {
+            "title": "Stub Llm",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1027,7 +1031,8 @@
           "status",
           "metrics",
           "latency_ms",
-          "cost"
+          "cost",
+          "stub_llm"
         ],
         "title": "BenchConfigSummary",
         "type": "object"
@@ -5831,6 +5836,22 @@
           "confidence"
         ],
         "title": "ExplainedRecommendation",
+        "type": "object"
+      },
+      "ExportOut": {
+        "properties": {
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "object"
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "title": "ExportOut",
         "type": "object"
       },
       "FileAnalysis": {
@@ -16173,6 +16194,7 @@
     },
     "/api/v1/datasets": {
       "get": {
+        "description": "`project_id` lists that project's datasets; with `include_unassigned` those without a\nproject follow them (both can be run against it).",
         "operationId": "list_datasets_api_v1_datasets_get",
         "parameters": [
           {
@@ -16213,6 +16235,16 @@
                 }
               ],
               "title": "Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_unassigned",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Unassigned",
+              "type": "boolean"
             }
           }
         ],
@@ -18641,6 +18673,134 @@
         "summary": "Update Pipeline",
         "tags": [
           "pipelines"
+        ]
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/export": {
+      "post": {
+        "description": "The saved pipeline as a Python project: path to content. 422 (`reason`\n`export_unsupported`) for a graph that cannot become an app.",
+        "operationId": "export_files_api_v1_pipelines__pipeline_id__export_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipeline_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pipeline Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Files",
+        "tags": [
+          "export"
+        ]
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/export.zip": {
+      "post": {
+        "description": "The same files as one ZIP, its entries at the root; the same bytes every time.",
+        "operationId": "export_zip_api_v1_pipelines__pipeline_id__export_zip_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipeline_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pipeline Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "The project, zipped"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Zip",
+        "tags": [
+          "export"
+        ]
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/export/docker": {
+      "post": {
+        "description": "`Dockerfile`, `compose.yaml` and `.env.example` of the same project.",
+        "operationId": "export_docker_api_v1_pipelines__pipeline_id__export_docker_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pipeline_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pipeline Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Docker",
+        "tags": [
+          "export"
         ]
       }
     },
