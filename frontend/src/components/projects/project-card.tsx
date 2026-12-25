@@ -4,6 +4,7 @@ import { Ellipsis } from "lucide-react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
+import { ITEM_ACTIONS } from "@/components/use-focus-after-removal";
 import { Menu } from "@/components/ui/menu";
 import type { Project } from "@/lib/api/types";
 import { formatCount, formatRecent } from "@/lib/format";
@@ -39,6 +40,7 @@ export function ProjectCard({ project, onAction, now }: ProjectCardProps) {
               size="sm"
               className="relative z-10 shrink-0"
               aria-label={`Actions for ${project.name}`}
+              {...{ [ITEM_ACTIONS]: true }}
             >
               <Ellipsis size={16} aria-hidden />
             </Button>

@@ -3002,6 +3002,26 @@ export interface components {
              */
             force: boolean;
         };
+        /**
+         * ChunkSettingsOut
+         * @description Stored chunks that share their settings, as their rows record them.
+         */
+        ChunkSettingsOut: {
+            /** Base Method */
+            base_method: string | null;
+            /** Chunk Size */
+            chunk_size: number;
+            /** Chunks */
+            chunks: number;
+            /** Files */
+            files: number;
+            /** Fully Recorded */
+            fully_recorded: boolean;
+            /** Method */
+            method: string;
+            /** Overlap */
+            overlap: number;
+        };
         /** ChunkStatusOut */
         ChunkStatusOut: {
             /** Embedded Chunks */
@@ -5563,12 +5583,16 @@ export interface components {
          * @description Project plus its files (newest first).
          */
         ProjectDetail: {
+            /** Analysis Documents Changed */
+            analysis_documents_changed: boolean | null;
             /**
              * Analysis Outdated
              * @default false
              */
             analysis_outdated: boolean;
             analysis_result: components["schemas"]["ProjectAnalysisOut"] | null;
+            /** Chunk Settings */
+            chunk_settings: components["schemas"]["ChunkSettingsOut"][];
             content_profile: components["schemas"]["ContentProfileOut"] | null;
             /** Corpus Config */
             corpus_config: {
@@ -5598,6 +5622,11 @@ export interface components {
             total_chunks: number;
             /** Total Files */
             total_files: number;
+            /**
+             * Unprocessed Files
+             * @default 0
+             */
+            unprocessed_files: number;
             /**
              * Updated At
              * Format: date-time

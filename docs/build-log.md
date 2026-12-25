@@ -1794,3 +1794,41 @@ Follow-ups:
 - The project picker lists the first 100 projects; a source node names documents beyond the first 100 "Another document".
 - `metadata_filter` reads alpha too, but the form offers it for hybrid only.
 - The API's shutdown waits for open job event streams (seen with a run still queued; `--timeout-graceful-shutdown` bounds it).
+
+## Review F2 fixes — the project pages — DONE
+
+The 10 findings of the project pages review (4 medium, 6 low), all accepted, each with a test that failed on the old code first. No migration and no dependency. `ProjectDetail` gains `chunk_settings`, `unprocessed_files` and `analysis_documents_changed` (contract regenerated); no existing field changes meaning.
+
+1. **"Current chunks" comes from the chunk rows** (method, base method, size, overlap, files and chunks per group), not from the saved settings. A partial run shows each group; differing saved settings are labelled "Last run asked for"; while a run is active the label says the chunks are being replaced. Where the rows do not hold every setting (`fully_recorded`), running again with the same values asks first.
+2. **Unprocessed files are counted by the server** over the whole project. The run buttons, the polling and the refresh at the end use that count, not the 20 files on screen.
+3. **The server says whether the documents changed** since the analysis: each analysis stores its documents' ids, `updated_at` and a hash of the text; the text is hashed again only for a row whose `updated_at` moved. An analysis stored before this reads as unknown. The count comparison is gone.
+4. **Tokens** are "about" characters / 4 for stored and preview chunks; the stored word count is no longer shown.
+5. **A filtered question** says how many files are really sent, names ticked files left out (removed or not ready), and does not search all files when that leaves none.
+6. **Settings without a field** go along only while the method is unchanged and no recommendation was applied; non-default ones are named with "Current chunks".
+7. **After a cancel or an unanswered upload** the page says files may be stored and refreshes the list; Retry asks the project first and leaves out files it has with the same name and size (also inside a partly stored ZIP), and says how many. No server change.
+8. **The running job is looked up by kind,** all pages; a failed lookup is shown with Retry and the run buttons stay disabled.
+9. **The time of a project run** is the job's `started_at` to `finished_at`; without them none is shown.
+10. **Focus** moves to the next file's or card's actions button, else to the section or page heading; after an inline Reprocess it stays in the row.
+
+Also: the project detail no longer loads the documents' extracted text on every request.
+
+Deviations and decisions:
+- **Changed test assertion:** `visualizer.test.tsx` "shows stored chunks and says how they differ from the panel" expected `3`, the stored word count shown as tokens, which is finding 4. It now expects "about 2" and no `3`.
+- `use-upload.test.tsx` now answers the project request that Retry makes; its assertions are unchanged.
+- The rows record size, overlap, method and base method only, so no `config_hash` was added: other methods ask before a run instead.
+- `PageHeader` gains an optional `titleRef`; `useFocusAfterRemoval` is shared by the file list and the project cards. No frozen file changed.
+
+Measured: 130 files with 5,289 chunks, project detail median 26 ms (max 31 ms, 28 KB) before an analysis and 33 ms (max 52 ms, 52 KB) after one, 20 requests each.
+
+Acceptance: `make check` (2,152 backend and 571 frontend tests), `pnpm build`, integration `test_project_detail`, `test_projects`, `test_analyze_api`, `test_recommend_api`, `test_ai_analyze` (49 passed). By hand, production build in headless Chrome, 360 and 1280 px, light and dark: a cancelled chunk run (two groups shown), three unprocessed files beyond the first page (buttons disabled, enabled again by polling), a file swapped after an analysis (said outdated), focus after removing a file and after archiving and deleting a card (keyboard), a run from the visualizer ("in 1.6 s"). No horizontal overflow. The console showed only the 401 before sign-in and prefetch 404s of `/pipelines`, a link in the navigation whose page is not built yet.
+
+Not verified: findings 4-8 in a real browser (component tests only); a screen reader; browsers other than Chrome; a real model; the chunk label during a pipeline run.
+
+Follow-ups:
+- A pipeline run already going when the page opens is not noticed by the chunking panel until a run is refused with 409.
+- The profile and recommendation cards are not marked when the documents changed; only the analysis card says so.
+- Other places lose the focus the same way (by reading, not run): the Dismiss buttons, "Use recommended settings", "Search all files", "Show stored chunks", "Load more".
+- `bench/my-runs.tsx` takes the first 100 projects without saying the list is cut.
+- Retry while the server is still storing the cancelled upload could store a file twice.
+- With a 409 for a second analysis (P38a), the rules run should follow the running job as the AI run does.
+- `components/builder` and `app/pipelines` were not on this base, so they were not checked; `app/analyze` was, with nothing to report.

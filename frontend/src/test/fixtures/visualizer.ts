@@ -152,6 +152,8 @@ export function visualizerServer() {
     /** Bodies of the preview requests, in order. */
     previews: [] as Preview[],
     bodies: [] as unknown[],
+    /** The record of `job-1`; null is not found. */
+    job: null as null | { started_at: string | null; finished_at: string | null },
     /** Answers a preview; by default cuts the text into the asked size. */
     preview: null as
       | null
@@ -202,6 +204,11 @@ export function visualizerServer() {
       if (line === "POST /projects/p1/chunk") {
         server.bodies.push(body);
         return json({ job_id: "job-1" }, 202);
+      }
+      if (line === "GET /jobs/job-1") {
+        return server.job
+          ? json({ id: "job-1", ...server.job })
+          : failure(404, "NOT_FOUND", "Job not found");
       }
       if (line === "POST /pipelines") {
         server.bodies.push(body);

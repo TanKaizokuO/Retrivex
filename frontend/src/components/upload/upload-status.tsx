@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import type { UploadState } from "@/components/upload/use-upload";
 import type { IngestIssue } from "@/lib/api/types";
+import { outcomeUnknown } from "@/lib/upload-retry";
 
 const SHOWN = 50;
 
@@ -69,10 +70,20 @@ export function UploadStatus({
       }
     >
       {state.phase === "cancelled" ? (
-        <p>Upload cancelled. Files the server had already received may be saved.</p>
+        <p>
+          Upload cancelled. Files the server had already received may be saved.
+          Retry sends only those the project does not have.
+        </p>
       ) : state.phase === "done" ? (
         <>
           <p className="font-medium">{count(state.stored)} uploaded</p>
+          {state.leftOut > 0 ? (
+            <p>
+              {count(state.leftOut)} left out: the project already has{" "}
+              {state.leftOut === 1 ? "it" : "them"}, with the same name and
+              size.
+            </p>
+          ) : null}
           <Issues title="Not uploaded" issues={state.failed} />
           <Issues title="Skipped" issues={state.skipped} />
         </>
@@ -81,6 +92,12 @@ export function UploadStatus({
           <p className="font-medium wrap-anywhere text-danger">
             {state.error.message}
           </p>
+          {outcomeUnknown(state.error) ? (
+            <p>
+              The files may already be stored: see the file list. Retry sends
+              only those the project does not have.
+            </p>
+          ) : null}
           {state.error.requestId ? (
             <p className="font-mono text-xs break-all">
               Request ID: {state.error.requestId}

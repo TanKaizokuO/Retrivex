@@ -62,37 +62,49 @@ function options(choices: readonly Option[]) {
   ));
 }
 
-/** All files of the project, or the ones ticked. */
+/** The ticked files, id to name: a name is still needed once the file is gone. */
+type Chosen = ReadonlyMap<string, string>;
+
+/** All files of the project, or the ones ticked. `files` are those that can be searched. */
 function FileFilter({
   files,
   chosen,
   onChange,
 }: {
   files: ProjectDetail["files"];
-  chosen: ReadonlySet<string>;
-  onChange: (chosen: ReadonlySet<string>) => void;
+  chosen: Chosen;
+  onChange: (chosen: Chosen) => void;
 }) {
-  const toggle = (id: string, on: boolean) => {
-    const next = new Set(chosen);
-    if (on) next.add(id);
+  const toggle = (id: string, name: string, on: boolean) => {
+    const next = new Map(chosen);
+    if (on) next.set(id, name);
     else next.delete(id);
     onChange(next);
   };
+  const searchable = new Set(files.map((file) => file.id));
+  const sent = files.filter((file) => chosen.has(file.id)).length;
+  const leftOut = [...chosen]
+    .filter(([id]) => !searchable.has(id))
+    .map(([, name]) => name);
   return (
-    <details className="min-w-0 text-13">
+    <div className="flex min-w-0 flex-col gap-1 text-13">
+    <details className="min-w-0">
       <summary className="min-h-6 cursor-pointer font-medium">
         Search in:{" "}
         {chosen.size === 0
           ? "all files"
-          : `${chosen.size} of ${files.length} files`}
+          : `${sent} of ${files.length} files`}
       </summary>
+      {files.length > 0 ? (
       <fieldset className="mt-1 flex max-h-48 min-w-0 flex-col gap-1 overflow-y-auto rounded-md border border-border p-2">
         <legend className="sr-only">Files to search in</legend>
         {files.map((file) => (
           <label key={file.id} className="flex min-w-0 items-center gap-2">
             <Checkbox
               checked={chosen.has(file.id)}
-              onChange={(e) => toggle(file.id, e.target.checked)}
+              onChange={(e) =>
+                toggle(file.id, file.original_filename, e.target.checked)
+              }
             />
             <span className="min-w-0 wrap-anywhere">
               {file.original_filename}
@@ -100,17 +112,24 @@ function FileFilter({
           </label>
         ))}
       </fieldset>
+      ) : null}
       {chosen.size > 0 ? (
         <Button
           size="sm"
           variant="ghost"
           className="mt-1"
-          onClick={() => onChange(new Set())}
+          onClick={() => onChange(new Map())}
         >
           Search all files
         </Button>
       ) : null}
     </details>
+      {leftOut.length > 0 ? (
+        <p className="text-warn wrap-anywhere">
+          Left out, because removed or not ready: {leftOut.join(", ")}.
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -134,7 +153,7 @@ function QueryBox({
   const [alpha, setAlpha] = useState(String(DEFAULT_ALPHA));
   const [mmrLambda, setMmrLambda] = useState(String(DEFAULT_MMR_LAMBDA));
   const [rerank, setRerank] = useState("");
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [chosen, setChosen] = useState<Chosen>(new Map());
   // Kept here: a new question, a failed one or a refetch leaves the last answer on screen.
   const [answer, setAnswer] = useState<EnrichedQuery | null>(null);
   const [refused, setRefused] = useState<ApiError | null>(null);
@@ -186,7 +205,7 @@ function QueryBox({
     project.total_chunks === 0
       ? "Chunk the files first: there is nothing to search yet."
       : chosen.size > 0 && documentIds.length === 0
-        ? "The chosen files are gone. Choose files again or search all files."
+        ? "None of the chosen files can be searched. Choose files again or search all files."
         : documentIds.length > MAX_FILTER_FILES
           ? `Choose at most ${MAX_FILTER_FILES} files, or search all files.`
           : null;
@@ -353,7 +372,7 @@ function QueryBox({
             <ProviderBadge provider="fake" />
           </p>
         ) : null}
-        {files.length > 0 ? (
+        {files.length > 0 || chosen.size > 0 ? (
           <FileFilter files={files} chosen={chosen} onChange={setChosen} />
         ) : null}
         <div className="flex flex-wrap items-center gap-3">

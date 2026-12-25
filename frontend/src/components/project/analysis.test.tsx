@@ -302,3 +302,47 @@ describe("the AI analysis", () => {
     ).toBeEnabled();
   });
 });
+
+describe("an analysis and the documents", () => {
+  const changed = /The documents changed since this analysis/;
+  const unknown = /not known whether the documents changed/;
+
+  it.each([
+    // One file swapped for another: the counts are the same.
+    ["changed", true, changed, unknown],
+    ["stored without saying what it read", null, unknown, changed],
+  ])("says so when they are %s", async (_name, value, shown, absent) => {
+    server.project = detail({
+      analysis_result: analysis(),
+      analysis_documents_changed: value,
+    });
+    await open();
+    expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText(absent)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [{ analysis_result: analysis(), analysis_documents_changed: false }],
+    [{ analysis_result: null, analysis_documents_changed: null }],
+  ])("says nothing when there is nothing to say", async (over) => {
+    server.project = detail(over);
+    await open();
+    expect(screen.queryByText(changed)).not.toBeInTheDocument();
+    expect(screen.queryByText(unknown)).not.toBeInTheDocument();
+  });
+});
+
+describe("when running analyses cannot be looked up", () => {
+  it("starts none until they can", async () => {
+    server.refuse["GET /jobs"] = () => failure(500, "INTERNAL", "It broke");
+    const { run, actor } = await open();
+    const card = region("Analysis");
+    const retry = await within(card).findByRole("button", { name: "Retry" });
+    expect(run).toBeDisabled();
+    expect(ai()).toBeDisabled();
+    delete server.refuse["GET /jobs"];
+    await actor.click(retry);
+    await waitFor(() => expect(run).toBeEnabled());
+    expect(ai()).toBeEnabled();
+  });
+});

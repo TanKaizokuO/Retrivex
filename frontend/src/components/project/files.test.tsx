@@ -5,7 +5,12 @@ import { strToU8, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Project } from "@/components/project/project-view";
-import { documentRow, FakeEventSource, projectServer } from "@/test/fixtures/project";
+import {
+  detail,
+  documentRow,
+  FakeEventSource,
+  projectServer,
+} from "@/test/fixtures/project";
 import { renderWithClient } from "@/test/render";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
@@ -109,6 +114,57 @@ describe("the file list", () => {
     expect(server.count("DELETE /projects/p1/files/d-a.txt")).toBe(1);
   });
 
+  it("moves the focus on when the file that had it is removed", async () => {
+    server.documents = ["a.txt", "b.txt", "c.txt"].map((name) =>
+      documentRow(name),
+    );
+    open();
+    const actor = userEvent.setup();
+    const actions = (name: string) =>
+      screen.getByRole("button", { name: `Actions for ${name}` });
+    const remove = async (name: string, confirm = "Remove file") => {
+      await actor.click(actions(name));
+      await actor.click(
+        await screen.findByRole("menuitem", { name: "Remove" }),
+      );
+      await actor.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: confirm,
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+      );
+    };
+    await screen.findByRole("link", { name: "c.txt" });
+
+    await remove("b.txt", "Cancel");
+    await waitFor(() => expect(actions("b.txt")).toHaveFocus());
+
+    await remove("b.txt");
+    await waitFor(() => expect(actions("c.txt")).toHaveFocus());
+
+    // The last of the list: there is no next one.
+    await remove("c.txt");
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Files" })).toHaveFocus(),
+    );
+  });
+
+  it("keeps the focus in the row after Reprocess goes away", async () => {
+    server.documents = [documentRow("bad.pdf", { status: "failed" })];
+    open();
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Reprocess" }));
+    await screen.findByText("Pending");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Actions for bad.pdf" }),
+      ).toHaveFocus(),
+    );
+  });
+
   it("goes back a page when the last file of the last one is removed", async () => {
     server.documents = Array.from({ length: 101 }, (_, n) =>
       documentRow(`${n}.txt`),
@@ -186,6 +242,46 @@ describe("the file list", () => {
     await tick();
     expect(server.count(DOCUMENTS)).toBe(settled);
     expect(server.count("GET /projects/p1")).toBe(projects + 1);
+  });
+});
+
+describe("files beyond the page shown", () => {
+  it("block the runs, are waited for and end in one refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.project = detail({ total_files: 101 });
+    server.documents = Array.from({ length: 100 }, (_, n) =>
+      documentRow(`${n}.txt`),
+    ).concat(documentRow("late.txt", { status: "processing" }));
+    server.pageSize = 100;
+    open();
+    const run = await screen.findByRole("button", { name: "Run chunking" });
+    expect(run).toBeDisabled();
+    expect(
+      screen.getByText("Wait until the files are processed."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("An analysis can start once the files are processed."),
+    ).toBeInTheDocument();
+
+    const tick = () => act(() => vi.advanceTimersByTimeAsync(2000));
+    const asked = server.count("GET /projects/p1");
+    await tick();
+    await waitFor(() =>
+      expect(server.count("GET /projects/p1")).toBeGreaterThan(asked),
+    );
+    const embedded = server.count("GET /projects/p1/chunk-status");
+
+    server.documents[100] = documentRow("late.txt");
+    await tick();
+    await waitFor(() => expect(run).toBeEnabled());
+    await waitFor(() =>
+      expect(server.count("GET /projects/p1/chunk-status")).toBe(embedded + 1),
+    );
+    const settled = server.count("GET /projects/p1");
+    await tick();
+    await tick();
+    expect(server.count("GET /projects/p1")).toBe(settled);
+    expect(server.count("GET /projects/p1/chunk-status")).toBe(embedded + 1);
   });
 });
 
