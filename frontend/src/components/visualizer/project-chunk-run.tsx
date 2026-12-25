@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { JobProgress } from "@/components/job-progress";
+import { LookupFailed } from "@/components/project/lookup-failed";
 import { useProjectJob } from "@/components/project/use-project-job";
 import { useRefreshProjects } from "@/components/projects/use-project-actions";
 import { ProviderBadge } from "@/components/provider-badge";
@@ -146,11 +147,12 @@ export function ProjectChunkRun({
       <Button
         variant="primary"
         className="self-start"
-        disabled={!valid || Boolean(run.job)}
+        disabled={!valid || Boolean(run.job) || run.unknown}
         onClick={() => setConfirming(true)}
       >
         Run chunking
       </Button>
+      {run.unknown ? <LookupFailed onRetry={run.lookAgain} /> : null}
       {run.job ? (
         <div className="flex min-w-0 flex-col gap-1">
           {run.job.note ? (

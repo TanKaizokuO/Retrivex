@@ -487,6 +487,24 @@ describe("a long document", () => {
   });
 });
 
+describe("a project whose running jobs cannot be looked up", () => {
+  it("is not chunked until they can", async () => {
+    server.documents[DOC] = documentDetail("word ".repeat(40_001));
+    const answer = server.fetch;
+    let broken = true;
+    server.fetch = async (request) =>
+      broken && new URL(request.url).pathname.endsWith("/jobs")
+        ? failure(500, "INTERNAL", "It broke")
+        : answer(request);
+    const actor = open();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(await runButton()).toBeDisabled();
+    broken = false;
+    await actor.click(retry);
+    await waitFor(async () => expect(await runButton()).toBeEnabled());
+  });
+});
+
 describe("a project that is already being chunked", () => {
   it("is followed instead, without an error", async () => {
     server.documents[DOC] = documentDetail("word ".repeat(40_001));

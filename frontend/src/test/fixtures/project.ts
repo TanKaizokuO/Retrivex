@@ -265,8 +265,18 @@ export function projectServer() {
       if (path === "/rerank/methods") return json(rerankMethods);
       if (path === "/jobs") {
         const status = url.searchParams.get("status");
-        const items = server.jobs.filter((item) => item.status === status);
-        return json({ items, total: items.length, page: 1, per_page: 100 });
+        const kind = url.searchParams.get("kind");
+        const number = Number(url.searchParams.get("page") ?? 1);
+        const size = Number(url.searchParams.get("per_page") ?? 20);
+        const items = server.jobs.filter(
+          (item) => item.status === status && (!kind || item.kind === kind),
+        );
+        return json({
+          items: items.slice((number - 1) * size, number * size),
+          total: items.length,
+          page: number,
+          per_page: size,
+        });
       }
       if (path.startsWith("/jobs/")) {
         const found = server.jobs.find((item) => path.includes(item.id));

@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Facts, spaced, when } from "@/components/project/facts";
 import { Refusal } from "@/components/project/refusal";
+import { LookupFailed } from "@/components/project/lookup-failed";
 import { useProjectJob } from "@/components/project/use-project-job";
 import { JobProgress } from "@/components/job-progress";
 import { ProviderBadge } from "@/components/provider-badge";
@@ -174,7 +175,8 @@ function Controls({
         ? "An analysis can start once the files are processed."
         : null;
   const sending = analyze.isPending || aiAnalyze.isPending;
-  const busy = Boolean(rules.job || ai.job) || sending;
+  const unknown = rules.unknown || ai.unknown;
+  const busy = Boolean(rules.job || ai.job) || unknown || sending;
 
   const clear = () => {
     setRefused(null);
@@ -336,6 +338,14 @@ function Controls({
           {analyze.isPending ? "Analysing" : blocked}
         </p>
       </div>
+      {unknown ? (
+        <LookupFailed
+          onRetry={() => {
+            rules.lookAgain();
+            ai.lookAgain();
+          }}
+        />
+      ) : null}
       {project.content_profile ? null : (
         <p className="text-muted">
           {project.analysis_outdated && project.analysis_result

@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 
 import { JobProgress } from "@/components/job-progress";
+import { LookupFailed } from "@/components/project/lookup-failed";
 import { useProjectJob } from "@/components/project/use-project-job";
 import { useRefreshProjects } from "@/components/projects/use-project-actions";
 import { ProviderBadge } from "@/components/provider-badge";
@@ -366,7 +367,14 @@ function ChunkForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (blocked || sizeError || overlapError || run.job || start.isPending) {
+    if (
+      blocked ||
+      sizeError ||
+      overlapError ||
+      run.job ||
+      run.unknown ||
+      start.isPending
+    ) {
       return;
     }
     const changed =
@@ -526,7 +534,9 @@ function ChunkForm({
             type="submit"
             variant="primary"
             loading={start.isPending && !confirming}
-            disabled={Boolean(blocked || sizeError || overlapError || run.job)}
+            disabled={Boolean(
+              blocked || sizeError || overlapError || run.job || run.unknown,
+            )}
           >
             Run chunking
           </Button>
@@ -535,6 +545,8 @@ function ChunkForm({
           ) : null}
         </div>
       </form>
+
+      {run.unknown ? <LookupFailed onRetry={run.lookAgain} /> : null}
 
       {refused ? (
         <div role="alert" className="rounded-md bg-danger-soft p-3 text-danger">

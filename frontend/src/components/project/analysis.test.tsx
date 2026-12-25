@@ -331,3 +331,18 @@ describe("an analysis and the documents", () => {
     expect(screen.queryByText(unknown)).not.toBeInTheDocument();
   });
 });
+
+describe("when running analyses cannot be looked up", () => {
+  it("starts none until they can", async () => {
+    server.refuse["GET /jobs"] = () => failure(500, "INTERNAL", "It broke");
+    const { run, actor } = await open();
+    const card = region("Analysis");
+    const retry = await within(card).findByRole("button", { name: "Retry" });
+    expect(run).toBeDisabled();
+    expect(ai()).toBeDisabled();
+    delete server.refuse["GET /jobs"];
+    await actor.click(retry);
+    await waitFor(() => expect(run).toBeEnabled());
+    expect(ai()).toBeEnabled();
+  });
+});

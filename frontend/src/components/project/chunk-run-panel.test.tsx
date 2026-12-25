@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Project } from "@/components/project/project-view";
 import type { ProjectAnalysis } from "@/lib/api/types";
-import { json } from "@/test/fixtures/auth";
+import { failure, json } from "@/test/fixtures/auth";
 import {
   chunkResult,
   chunkSettings,
@@ -348,5 +348,39 @@ describe("settings the form does not show", () => {
     await screen.findByRole("progressbar", { name: "Chunking" });
     expect(server.bodies).toHaveLength(1);
     expect(server.bodies[0]).not.toHaveProperty("config.threshold");
+  });
+});
+
+describe("the lookup of a running job", () => {
+  it("finds it behind more than a page of other jobs", async () => {
+    server.jobs = [
+      // Newer jobs of other kinds and of other projects.
+      ...Array.from({ length: 120 }, (_, n) =>
+        job({ id: `doc-${n}`, kind: "document.process" }),
+      ),
+      ...Array.from({ length: 120 }, (_, n) =>
+        job({ id: `other-${n}`, payload: { project_id: "p2" } }),
+      ),
+      job({ id: "mine" }),
+    ];
+    const { run } = await panel();
+    await screen.findByRole("progressbar", { name: "Chunking" });
+    expect(FakeEventSource.latest.url).toBe("/api/v1/jobs/mine/events");
+    expect(run).toBeDisabled();
+  });
+
+  it("is said to have failed, and allows no run until it is known", async () => {
+    server.refuse["GET /jobs"] = () => failure(500, "INTERNAL", "It broke");
+    const { run, actor } = await panel();
+    const card = within(screen.getByRole("region", { name: "Chunking" }));
+    const retry = await card.findByRole("button", { name: "Retry" });
+    expect(
+      card.getByText(/Could not check whether a run is already going/),
+    ).toBeInTheDocument();
+    expect(run).toBeDisabled();
+    delete server.refuse["GET /jobs"];
+    await actor.click(retry);
+    await waitFor(() => expect(run).toBeEnabled());
+    expect(card.queryByText(/Could not check/)).not.toBeInTheDocument();
   });
 });
