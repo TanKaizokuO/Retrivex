@@ -2100,3 +2100,51 @@ Mermaid diagram was not rendered; the statements of `architecture.md` were check
 the stack.
 
 Product bugs: none new found. The known ones are listed under "Known limits" in `architecture.md`.
+
+## P39b — README, write-up, public readiness, workflow — DONE
+
+Features: none new. Documents, one workflow, tests; one sentence of a generated block corrected. No migration, no
+dependency, no change of product behaviour.
+
+- New `README.md` and `docs/write-up.md` (their tables and the verdict come from `retrivex docs`), a short
+  `frontend/README.md`.
+- `.github/workflows/check.yml`: `make setup` and `make check` for a pull request or by hand, never on a push.
+  `tests/unit/test_check_workflow.py` checks triggers, permissions, timeout and the pinned actions.
+- `tests/unit/test_docs_sync.py`: every relative link in tracked Markdown resolves, heading anchors included; the two
+  documents keep their generated blocks.
+
+Decisions:
+- Actions pinned to the commit of their newest release on 2026-12-25 (`git ls-remote`; `pnpm/action-setup` has an
+  annotated tag, so the peeled commit): checkout v7.0.1, setup-uv v10.4.2, pnpm/action-setup v6.1.1, setup-node v7.2.0.
+  Their `action.yml` files declare the inputs used.
+- The workflow passes `NVM=` to make, so that an nvm on the runner cannot replace the Node that the job set up.
+- The contextual block said the context was the title and heading path. The code also adds the section's first
+  sentence; the block says so now.
+- The README and the write-up point to "Known limits" in `architecture.md` and do not repeat its items.
+- The README says that an `OPENAI_API_KEY` already in the shell turns the hosted model on outside the demo.
+- Nothing was archived or deleted and no licence was added: the owner has not answered.
+
+Open questions for the owner, before the repository goes public:
+1. **Licence.** None has been chosen, so the code may not be reused. The plan suggests MIT.
+2. **Origin of the specification.** Was the earlier product it describes entirely yours? If not, the plan recommends
+   archiving the specification.
+3. **E-mail address in the commits.** Accept that it becomes public, or publish a fresh repository from a clean
+   snapshot, which loses the history.
+4. **`RESEARCH.md`, `BUILD_PLAN.md` and the specification:** keep or archive. `RESEARCH.md` holds a home-directory
+   path and notes not written for readers; the plan recommends archiving it. It stays in the git history either way.
+
+Also before the switch (P39 plan, section 6): run `gitleaks` over the whole history, and check that the follow-ups in
+this log that name weaknesses are fixed or listed under "Known limits".
+
+Acceptance: `make check` exit 0 (backend 2,301 passed, 2 deselected, none skipped; frontend 750 tests in 68 files);
+`retrivex docs --check` up to date; `feature-coverage.sh --strict` 201 of 201. The quick start was followed from a fresh
+clone: `make setup`, `make check` (same counts), `retrivex migrate` on an empty database, the API and the web app;
+then registration, sign-in, a project and one upload that the in-process worker made ready, all through the web app's
+proxy. Differences from the README: `make db-up` was skipped (the database was already running), a test database was
+named in `RETRIVEX_DATABASE_URL`, the ports were 8111 and 3111 (the API's own command in place of `make dev-api`),
+and the package caches of this machine were warm.
+
+Not verified: the workflow has never run; `make db-up` and `make demo` (another builder had Docker); the steps for the
+recording were written from the code, not walked in a browser; no screenshot or GIF exists; `gitleaks` was not run.
+The figures of the write-up that are not in generated blocks were copied from the named files; no test checks them.
+The orchestrator compared them with those files on 2026-12-25 and added the cross-encoder figures with the hash.
