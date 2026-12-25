@@ -1,8 +1,17 @@
-// covers: F-UI-37, F-UI-38, F-UI-39
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+// covers: F-UI-37, F-UI-38, F-UI-39, F-UI-40, F-UI-41
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
+import { CostPopover } from "@/components/builder/cost-popover";
+import { ExportDialog } from "@/components/builder/export-dialog";
+import { HealthBadge } from "@/components/builder/health-badge";
 import { RecommendationLoader } from "@/components/builder/recommendation-loader";
 import { createBuilderStore } from "@/components/builder/store";
 import { TesterPanel } from "@/components/builder/tester-panel";
@@ -10,6 +19,7 @@ import { Wizard } from "@/components/builder/wizard";
 import { buildLinearGraph, type PipelineGraph } from "@/lib/pipeline-graph";
 import { hit } from "@/test/fixtures/analysis";
 import { json } from "@/test/fixtures/auth";
+import { estimate } from "@/test/fixtures/cost";
 import { detail } from "@/test/fixtures/project";
 import { rec, recommendVocabulary } from "@/test/fixtures/recommendation";
 import rules from "@/test/fixtures/pipeline-rules.json";
@@ -17,6 +27,16 @@ import { renderWithClient } from "@/test/render";
 
 let answer = () => json(rec());
 let tested = () => json(testAnswer());
+let exported = () => json({ files: FILES });
+let checked = () => json(report());
+const FILES = { "app.py": "print('app')", "README.md": "# Read me" };
+const report = (per_query = 0.002) => ({
+  errors: [],
+  warnings: [],
+  valid: true,
+  health: "green",
+  estimated_cost: estimate({ per_query }),
+});
 let stored = detail();
 const sent: unknown[] = [];
 
@@ -59,6 +79,8 @@ function testAnswer(over: object = {}) {
 beforeEach(() => {
   answer = () => json(rec());
   tested = () => json(testAnswer());
+  exported = () => json({ files: FILES });
+  checked = () => json(report());
   stored = detail();
   sent.length = 0;
   vi.stubGlobal("fetch", async (request: Request) => {
@@ -70,6 +92,12 @@ beforeEach(() => {
     if (pathname.endsWith("/pipeline-test")) {
       sent.push(await request.json());
       return tested();
+    }
+    if (pathname.endsWith("/export")) return exported();
+    if (pathname.endsWith("/validate")) {
+      const body = await request.json();
+      const queries = body.settings.queries_per_month;
+      return queries === 5 ? json(report(0.2)) : checked();
     }
     if (pathname.endsWith("/sample-queries")) {
       return json({ queries: [{ query: "What is clause 4?", source: "x" }] });
@@ -100,6 +128,9 @@ function open(graph?: PipelineGraph) {
       <Wizard />
       <RecommendationLoader />
       <TesterPanel />
+      <HealthBadge />
+      <CostPopover />
+      <ExportDialog />
     </BuilderContext>,
   );
   return store;
@@ -322,5 +353,82 @@ describe("the question tester", () => {
       target: { value: "Anything?" },
     });
     expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
+  });
+});
+
+describe("code export", () => {
+  it("lists every file and shows the chosen one", async () => {
+    open(buildLinearGraph({}));
+    press("Export code");
+    const list = await screen.findByRole("list", { name: "Files" });
+    expect(
+      within(list)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["README.md", "app.py"]);
+    expect(screen.getByLabelText("Contents of README.md")).toHaveTextContent(
+      "# Read me",
+    );
+    press("app.py");
+    expect(screen.getByLabelText("Contents of app.py")).toHaveTextContent(
+      "print('app')",
+    );
+  });
+
+  it("shows why the server refuses, goes to the node and shows no code", async () => {
+    exported = () =>
+      json(
+        {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "This pipeline cannot be exported: no retriever",
+            details: { reason: "export_unsupported", node_id: "chunker-1" },
+          },
+        },
+        422,
+      );
+    const store = open(buildLinearGraph({}));
+    press("Export code");
+    expect(await screen.findByRole("alert")).toHaveTextContent("no retriever");
+    expect(screen.queryByRole("list", { name: "Files" })).toBeNull();
+    press("Show the node");
+    expect(store.getState().selectedId).toBe("chunker-1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks to save unsaved changes first", () => {
+    const store = open(buildLinearGraph({}));
+    act(() => store.getState().setName("Changed"));
+    press("Export code");
+    expect(
+      screen.getByRole("button", { name: "Save and export" }),
+    ).toBeEnabled();
+  });
+});
+
+describe("the cost", () => {
+  const chip = (words: string) =>
+    screen.findByRole("button", { name: `Estimated cost: ${words}` });
+
+  it("comes from the check and follows the monthly count", async () => {
+    const store = open(buildLinearGraph({}));
+    fireEvent.click(await chip("$0.002 per query"));
+    fireEvent.change(screen.getByLabelText("Queries per month"), {
+      target: { value: "5" },
+    });
+    expect(store.getState().settings.queries_per_month).toBe(5);
+    expect(await chip("$0.20 per query")).toBeInTheDocument();
+  });
+
+  it("shows a failed check as an error, and asks again", async () => {
+    checked = () =>
+      json({ error: { code: "INTERNAL_ERROR", message: "No check" } }, 500);
+    open(buildLinearGraph({}));
+    fireEvent.click(await chip("Cost not available"));
+    const popover = screen.getByRole("dialog", { name: "Estimated cost" });
+    expect(popover).toHaveTextContent("No check");
+    checked = () => json(report());
+    fireEvent.click(within(popover).getByRole("button", { name: "Retry" }));
+    expect(await chip("$0.002 per query")).toBeInTheDocument();
   });
 });

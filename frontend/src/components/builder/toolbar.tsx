@@ -116,8 +116,10 @@ export function Toolbar({ slots }: { slots: BuilderSlots }) {
         Clear
       </Button>
       {slots.health}
+      {slots.cost}
       {slots.run}
       {slots.wizard}
+      {slots.code}
       <p role="status" className="text-xs text-muted">
         {dirty ? "Unsaved changes" : "No unsaved changes"}
       </p>

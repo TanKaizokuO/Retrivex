@@ -9,6 +9,8 @@ import { useShallow } from "zustand/react/shallow";
 
 import { ConfigPanel } from "@/components/builder/config/panel";
 import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
+import { CostPopover } from "@/components/builder/cost-popover";
+import { ExportDialog } from "@/components/builder/export-dialog";
 import { HealthBadge } from "@/components/builder/health-badge";
 import { nodeTitles, pair } from "@/components/builder/node-info";
 import { Palette } from "@/components/builder/palette";
@@ -41,6 +43,8 @@ const Canvas = dynamic(
 
 const SLOTS: BuilderSlots = {
   health: <HealthBadge />,
+  cost: <CostPopover />,
+  code: <ExportDialog />,
   run: <RunBar />,
   save: <SaveButton />,
   wizard: (

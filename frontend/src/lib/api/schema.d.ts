@@ -3736,12 +3736,20 @@ export interface components {
             doc_char_count: number;
             /** Ingestion */
             ingestion: number | null;
+            /** Ingestion Breakdown */
+            ingestion_breakdown: {
+                [key: string]: number;
+            } | null;
             /** Monthly Queries */
             monthly_queries: number | null;
             /** Notes */
             notes: string[];
             /** Per Query */
             per_query: number | null;
+            /** Per Query Breakdown */
+            per_query_breakdown: {
+                [key: string]: number;
+            } | null;
             /** Prices As Of */
             prices_as_of: string;
             /** Prices Verified */

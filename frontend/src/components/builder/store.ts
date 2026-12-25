@@ -75,6 +75,10 @@ export interface BuilderState {
   runId: string | null;
   /** What the last check of the graph found; null before one and when it failed. */
   report: Report | null;
+  /** Why the last check of this graph failed, when it did. */
+  checkError: unknown;
+  /** How often the check was asked for again. */
+  checks: number;
   /** The last refusal, to be shown. */
   notice: string | null;
   /** The node added last, for the canvas to bring into view. */
@@ -154,7 +158,9 @@ export interface BuilderState {
     states: Record<string, NodeRunState>,
     previews: Record<string, unknown>,
   ) => void;
-  setReport: (report: Report | null) => void;
+  setReport: (report: Report | null, error?: unknown) => void;
+  /** Asks the server to check the same graph once more. */
+  checkAgain: () => void;
   setNotice: (notice: string | null) => void;
 }
 
@@ -403,6 +409,8 @@ export function createBuilderStore(initial: BuilderSource) {
       previews: {},
       runId: null,
       report: null,
+      checkError: null,
+      checks: 0,
       notice: null,
       lastAdded: null,
 
@@ -685,7 +693,8 @@ export function createBuilderStore(initial: BuilderSource) {
         set({ previews: { ...get().previews, [node]: preview } }),
       follow: (runId) => set({ runId }),
       showRun: (runStates, previews) => set({ runStates, previews }),
-      setReport: (report) => set({ report }),
+      setReport: (report, error = null) => set({ report, checkError: error }),
+      checkAgain: () => set({ checks: get().checks + 1 }),
       setNotice: (notice) => set({ notice }),
     };
   });
