@@ -12,6 +12,7 @@ import { SourceForm } from "@/components/builder/config/source-form";
 import { VectorStoreForm } from "@/components/builder/config/vector-store-form";
 import { useBuilder } from "@/components/builder/context";
 import type { NodeConfigProps } from "@/components/builder/slots";
+import { cn } from "@/lib/utils";
 
 const FORMS: Record<string, ComponentType<NodeConfigProps>> = {
   source: SourceForm,
@@ -53,6 +54,33 @@ function Output({ nodeId }: { nodeId: string }) {
   );
 }
 
+/** What the last check says about this node, next to the settings that can put it right. */
+function Problems({ nodeId }: { nodeId: string }) {
+  const { store } = useBuilder();
+  const report = useStore(store, (s) => s.report);
+  const own = [...(report?.errors ?? []), ...(report?.warnings ?? [])].filter(
+    (issue) => issue.node_id === nodeId,
+  );
+  if (own.length === 0) return null;
+  return (
+    <ul aria-label="Problems of this node" className="flex flex-col gap-1">
+      {own.map((issue, at) => (
+        <li
+          key={at}
+          dir="auto"
+          className={cn(
+            "text-13 wrap-anywhere",
+            report!.errors.includes(issue) ? "text-danger" : "text-warn",
+          )}
+        >
+          {issue.field ? `${issue.field}: ` : ""}
+          {issue.message}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** The settings of the selected node; every change applies at once. */
 export function ConfigPanel(props: NodeConfigProps) {
   const Form = FORMS[props.type];
@@ -65,6 +93,7 @@ export function ConfigPanel(props: NodeConfigProps) {
           No configuration available for this node type.
         </p>
       )}
+      <Problems nodeId={props.nodeId} />
       <Output nodeId={props.nodeId} />
     </div>
   );

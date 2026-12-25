@@ -13,6 +13,7 @@ import type {
   NodeRunState,
   NodeType,
 } from "@/components/builder/types";
+import type { components } from "@/lib/api/schema";
 import type { PipelineRules } from "@/lib/api/types";
 import { connectionProblem } from "@/lib/connection-rules";
 import type { PipelineGraph, PipelineSettings } from "@/lib/pipeline-graph";
@@ -26,6 +27,8 @@ import {
   type Config,
   type TechniqueContext,
 } from "@/lib/technique-ops";
+
+export type Report = components["schemas"]["ValidationOut"];
 
 export const HISTORY_LIMIT = 50;
 /** Edits of the same thing closer together than this are one history entry. */
@@ -66,6 +69,10 @@ export interface BuilderState {
   tookOver: boolean;
   runStates: Record<string, NodeRunState>;
   previews: Record<string, unknown>;
+  /** The run being shown under the canvas. */
+  runId: string | null;
+  /** What the last check of the graph found; null before one and when it failed. */
+  report: Report | null;
   /** The last refusal, to be shown. */
   notice: string | null;
   /** The node added last, for the canvas to bring into view. */
@@ -139,6 +146,13 @@ export interface BuilderState {
   setRunState: (node: string, state: NodeRunState) => void;
   resetRun: () => void;
   setPreview: (node: string, preview: unknown) => void;
+  follow: (runId: string | null) => void;
+  /** What the followed run says about the nodes, replacing what an earlier one said. */
+  showRun: (
+    states: Record<string, NodeRunState>,
+    previews: Record<string, unknown>,
+  ) => void;
+  setReport: (report: Report | null) => void;
   setNotice: (notice: string | null) => void;
 }
 
@@ -370,6 +384,8 @@ export function createBuilderStore(initial: BuilderSource) {
       tookOver: false,
       runStates: {},
       previews: {},
+      runId: null,
+      report: null,
       notice: null,
       lastAdded: null,
 
@@ -640,6 +656,9 @@ export function createBuilderStore(initial: BuilderSource) {
       resetRun: () => set({ runStates: {} }),
       setPreview: (node, preview) =>
         set({ previews: { ...get().previews, [node]: preview } }),
+      follow: (runId) => set({ runId }),
+      showRun: (runStates, previews) => set({ runStates, previews }),
+      setReport: (report) => set({ report }),
       setNotice: (notice) => set({ notice }),
     };
   });

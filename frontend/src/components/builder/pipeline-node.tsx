@@ -62,6 +62,9 @@ export const PipelineNode = memo(function PipelineNode({
     (s) => nodeTitles(s.nodes, rules).get(id) ?? "",
   );
   const run = useStore(store, (s) => s.runStates[id]);
+  const faulty = useStore(store, (s) =>
+    Boolean(s.report?.errors.some((issue) => issue.node_id === id)),
+  );
   const previewed = useStore(store, (s) => s.previews[id] !== undefined);
   const projectId = useStore(store, (s) => s.projectId);
   const fed = useStore(store, (s) => s.edges.some((e) => e.target === id));
@@ -86,6 +89,7 @@ export const PipelineNode = memo(function PipelineNode({
         "w-60 rounded-md border bg-surface text-13 text-fg",
         selected ? "border-accent" : "border-border-strong",
         selected && "shadow-overlay",
+        faulty && RINGS.error,
         run && RINGS[run.status],
         // React Flow focuses its own wrapper around this card.
         "[:focus-visible>&]:outline-2 [:focus-visible>&]:outline-offset-2 [:focus-visible>&]:outline-accent",
@@ -150,6 +154,8 @@ export const PipelineNode = memo(function PipelineNode({
       <p dir="auto" className="px-2 pb-1 text-xs text-muted wrap-anywhere">
         {summary}
       </p>
+      {/* The ring alone would say it by colour only. */}
+      {faulty && <p className="px-2 pb-1 text-xs text-danger">Has an error</p>}
       {info.stage && <TechniqueList nodeId={id} type={type} config={config} />}
       <p
         className={cn(

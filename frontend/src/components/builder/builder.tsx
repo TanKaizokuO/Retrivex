@@ -9,8 +9,11 @@ import { useShallow } from "zustand/react/shallow";
 
 import { ConfigPanel } from "@/components/builder/config/panel";
 import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
+import { HealthBadge } from "@/components/builder/health-badge";
 import { nodeTitles, pair } from "@/components/builder/node-info";
 import { Palette } from "@/components/builder/palette";
+import { RunBar } from "@/components/builder/run-bar";
+import { RunFooter } from "@/components/builder/run-footer";
 import { SaveButton } from "@/components/builder/save-button";
 import { SidePanel } from "@/components/builder/side-panel";
 import type { BuilderSlots } from "@/components/builder/slots";
@@ -31,7 +34,13 @@ const Canvas = dynamic(
 );
 
 /** P36 adds its wizard here. */
-const SLOTS: BuilderSlots = { save: <SaveButton />, config: ConfigPanel };
+const SLOTS: BuilderSlots = {
+  health: <HealthBadge />,
+  run: <RunBar />,
+  save: <SaveButton />,
+  config: ConfigPanel,
+  footer: <RunFooter />,
+};
 
 const HEIGHT = "lg:h-[calc(100dvh-7.5rem)] lg:min-h-112";
 
