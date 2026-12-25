@@ -2065,3 +2065,44 @@ Follow-ups:
 - `mergeGraph` sets technique lists without `technique-ops`, so a merge can still leave a clashing rewrite (round F3b owns it).
 - Number fields outside the builder (project query and chunk panels, visualizer, synthesize dialog) were not checked for unreadable text.
 - A successful save does not close an earlier "Not saved" toast; it goes by its own timer.
+
+## Review F3b fixes — builder assist tools, landing and analyze pages — DONE
+
+The 10 findings of the F3b review, the refusals of P38a and B4, and the F3a leftovers. Features: F-UI-04, F-UI-33, F-UI-34, F-ING-01, F-EVL-02, F-CHK-03. No migration and no dependency; contract regenerated; no frozen file changed (`lib/api/types.ts` appended to).
+
+1. **The tester tests one connected path,** from one retriever back to its embedder and forward to its reranker and generator. With several retrievers a select picks the path (first connected preset), and the answer names it.
+2. **Scores are read from the true cosine similarity,** and not at all after `multi_query` (rank sums).
+3. **The notice comes from the stored chunk rows** of the documents the source selects, with the model in the key. New warning `files_without_chunks`.
+4. **Merge is computed before it is shown,** under "If you merge", with what stays and that only the first node of a type is changed.
+5. **No question without a chosen document.** The server answers 400 `no_documents` to an empty `document_ids` list; the builder's tester was the only caller that could send one.
+6. **An added reranker is put on the edges leaving its retriever;** no new validation error.
+7. **Starting a check clears the finished one,** so a refusal shows.
+8. **The test request carries `rerank.candidates`,** so no note is needed.
+9. **Replace keeps the Source settings;** the summary has a "Documents" row.
+10. "This can take several minutes"; the front page shows a refused or cancelled analysis.
+
+Refusals: one helper, `lib/refusal.ts`, decides Retry and names a `Retry-After` wait. The server's sentence is shown where the action was. A 409 naming a running analysis follows that job.
+
+Backend: `POST /recommend` returns `choices`, used by `recommendation-graph.ts` in place of its copy of the rule; `/cost/estimate-query` does not charge offline rerankers.
+
+Leftovers: a merge drops a clashing rewrite like every other write; a save sends the name only when it was changed here and takes a rename made elsewhere; a successful save closes an earlier "Not saved" toast. Number fields outside the builder already treat unreadable text (reported as empty) as an error, so no change.
+
+Decisions:
+- `files_without_chunks` only appears once the project has a chunk; with none, the tester already says so.
+- `POST /projects/{id}/recommend` returns no `choices`: its stored recommendation and answer stay equal. A stored analysis without `choices` no longer offers "Load recommendation".
+- Retry is also hidden for `extraction_limit` (seen by hand: the same upload is refused again) and `request_too_large`.
+- Only `semantic` gets a score insight; with `hyde` it is the similarity to the hypothetical text.
+
+**Changed tests,** each pinning what a finding or the task replaces:
+- `test_pipelines_crud` "warns when the project's chunks would be replaced": used the project's setting as truth for a document without chunks; now stores a chunk row (finding 3).
+- `recommendation-graph.test.ts`, `fixtures/recommendation.ts`, `assist.test.tsx`: the client's copy of the choices rule is gone, so the fixtures carry the server's `choices`. The shared JSON fixtures are unchanged; `test_recommendation_graph_fixtures.py` changed its docstring only.
+- `test-config.test.ts`: the request now carries `candidates` (finding 8).
+- `save-button.test.tsx`: an unchanged name is no longer sent (rename leftover).
+
+Acceptance: `make check` (2,246 backend, 2 deselected; 781 frontend), `pnpm build`, integration `test_f3b_review`, `test_pipelines_crud` and ten neighbouring files (169 passed). The new tests failed on the old code, except those that pin what must not change. By hand, production build, offline stub model, headless Chrome: two retrievers, each path tested and named; "Chosen documents" with none (Ask disabled, direct request 400); a merge on a canvas with two rerankers (preview, no new error); an analysis over the text limit refused in place. 360 and 1280 px, light and dark, no horizontal overflow; the console showed only the 401 before sign-in and the two provoked refusals.
+
+Not verified: the other refusals in a browser (tests only); findings 2, 3, 7, 8, 9 and 10 by hand; a screen reader; browsers other than Chrome; a real model. `make test-int` was not run as a whole.
+
+Follow-ups:
+- A file that yields no text (`no_text`) still offers "Analyse again".
+- A refused analysis on `/analyze` is shown both in place and as a toast.
