@@ -110,6 +110,44 @@ describe("the query panel", () => {
     expect(sent[0].body.filters).toEqual({ document_ids: ["d2"] });
   });
 
+  it("counts what it sends and names the ticked files it leaves out", async () => {
+    const a = { id: "d1", original_filename: "a.txt", status: "ready" };
+    const b = { id: "d2", original_filename: "b.txt", status: "ready" };
+    const holding = (...files: object[]) =>
+      detail({ total_chunks: 4, files: files as ProjectDetail["files"] });
+    const view = renderWithClient(<QueryPanel project={holding(a, b)} />);
+    const box = await screen.findByLabelText("Question");
+    await screen.findByRole("option", { name: "BM25" });
+    const actor = userEvent.setup();
+    await actor.click(screen.getByText("Search in: all files"));
+    await actor.click(screen.getByRole("checkbox", { name: "a.txt" }));
+    await actor.click(screen.getByRole("checkbox", { name: "b.txt" }));
+    expect(screen.getByText("Search in: 2 of 2 files")).toBeInTheDocument();
+    expect(screen.queryByText(/Left out/)).not.toBeInTheDocument();
+
+    // One ticked file is removed.
+    view.rerender(<QueryPanel project={holding(a)} />);
+    expect(screen.getByText("Search in: 1 of 1 files")).toBeInTheDocument();
+    expect(screen.getByText(/Left out/)).toHaveTextContent(
+      "Left out, because removed or not ready: b.txt.",
+    );
+    await actor.type(box, "x{Enter}");
+    await results();
+    expect(sent[0].body.filters).toEqual({ document_ids: ["d1"] });
+
+    // The other is being processed again: nothing is left, and that is not "all files".
+    view.rerender(
+      <QueryPanel project={holding({ ...a, status: "processing" })} />,
+    );
+    expect(screen.getByText(/Left out/)).toHaveTextContent("a.txt, b.txt");
+    expect(screen.getByText("Search in: 0 of 0 files")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
+    await actor.click(
+      screen.getByRole("button", { name: "Search all files" }),
+    );
+    expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled();
+  });
+
   it("shows a rank fusion score as a plain number, never a percentage", async () => {
     const { box, actor } = await open();
     await actor.type(box, "x{Enter}");
