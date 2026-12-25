@@ -14,7 +14,7 @@ The stack of `make demo` (`compose.yaml`):
 flowchart LR
     browser[Browser] -->|HTTP, only published port| proxy[Caddy]
     proxy --> web[web: Next.js]
-    web -->|/api/v1/*| api[api: FastAPI]
+    web -->|"/api/v1/*"| api["api: FastAPI"]
     api --> db[(PostgreSQL 16 + pgvector)]
     worker[worker: retrivex worker] --> db
     api --- files[[uploads volume]]
