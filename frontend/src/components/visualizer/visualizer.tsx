@@ -1,7 +1,7 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Activity,
   useEffect,
@@ -156,8 +156,21 @@ interface PreviewResult {
   contextProvider: string | null;
 }
 
+/**
+ * This page's search params. Next keeps a page that was left mounted and hidden, and shows it the
+ * params of the page that is open: those are not ours, and would empty what is kept.
+ */
+function useOwnSearch(): string {
+  const here = usePathname() === "/visualizer";
+  const search = useSearchParams().toString();
+  const [own, setOwn] = useState(search);
+  if (here && own !== search) setOwn(search);
+  return here ? search : own;
+}
+
 interface StageProps {
   vocabulary: Vocabulary;
+  search: string;
   params: VisualizerParams;
   form: ChunkConfigForm;
   onFormChange: (form: ChunkConfigForm) => void;
@@ -168,9 +181,15 @@ interface StageProps {
  * Everything that belongs to one document: the caller keys it by the document id, so nothing of
  * another document can be on screen.
  */
-function Stage({ vocabulary, params, form, onFormChange, tab }: StageProps) {
+function Stage({
+  vocabulary,
+  search,
+  params,
+  form,
+  onFormChange,
+  tab,
+}: StageProps) {
   const router = useRouter();
-  const search = useSearchParams();
   const { documentId } = params;
   const errors = validateChunkConfig(form, vocabulary);
   const valid = Object.keys(errors).length === 0;
@@ -260,6 +279,7 @@ function Stage({ vocabulary, params, form, onFormChange, tab }: StageProps) {
     if (!usable || isLong || !valid) return;
     setAsked("preview");
     setPick(null);
+    setNote(null);
     preview.run(
       configKey,
       async (signal) => {
@@ -299,11 +319,16 @@ function Stage({ vocabulary, params, form, onFormChange, tab }: StageProps) {
 
   // `autorun=1`: once, when the document can be read; then the flag leaves the URL.
   const ran = useRef(false);
-  const [notRun, setNotRun] = useState<string | null>(null);
+  // Why `autorun` ran nothing. It is about the settings it was said of, until something is run.
+  const [note, setNote] = useState<{ config: string; why: string } | null>(
+    null,
+  );
+  const notRun = note?.config === configKey ? note.why : null;
+  const setNotRun = (why: string) => setNote({ config: configKey, why });
   const autorun = useEffectEvent(() => {
     if (ran.current) return;
     ran.current = true;
-    const rest = new URLSearchParams(search.toString());
+    const rest = new URLSearchParams(search);
     rest.delete("autorun");
     router.replace(`/visualizer?${rest}`, { scroll: false });
     if (!usable) return;
@@ -376,7 +401,10 @@ function Stage({ vocabulary, params, form, onFormChange, tab }: StageProps) {
               projectId={document.project_id}
               config={config}
               valid={valid}
-              onFinished={() => setPick(null)}
+              onFinished={() => {
+                setPick(null);
+                setNote(null);
+              }}
             />
           ) : (
             <>
@@ -625,9 +653,9 @@ function Stage({ vocabulary, params, form, onFormChange, tab }: StageProps) {
 }
 
 function Workbench({ vocabulary }: { vocabulary: Vocabulary }) {
-  const search = useSearchParams();
+  const search = useOwnSearch();
   const params = parseVisualizerParams(
-    search,
+    new URLSearchParams(search),
     chunkers(vocabulary).map((t) => t.id),
   );
   const fromUrl = (form: ChunkConfigForm): ChunkConfigForm => ({
@@ -678,6 +706,7 @@ function Workbench({ vocabulary }: { vocabulary: Vocabulary }) {
           <Stage
             key={params.documentId ?? ""}
             vocabulary={vocabulary}
+            search={search}
             params={params}
             form={form}
             onFormChange={setForm}

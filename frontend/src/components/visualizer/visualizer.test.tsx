@@ -28,11 +28,13 @@ import { renderWithClient } from "@/test/render";
 const nav = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   const state = {
+    path: "/visualizer",
     search: new URLSearchParams(),
     visited: [] as string[],
     listeners,
     go(url: string) {
       state.visited.push(url);
+      state.path = url.split("?")[0];
       state.search = new URLSearchParams(url.split("?")[1] ?? "");
       listeners.forEach((listener) => listener());
     },
@@ -46,15 +48,13 @@ vi.mock("next/navigation", () => {
   };
   return {
     useRouter: () => router,
-    useSearchParams: () =>
-      useSyncExternalStore(
-        (listener) => {
-          nav.listeners.add(listener);
-          return () => nav.listeners.delete(listener);
-        },
-        () => nav.search,
-      ),
+    usePathname: () => useSyncExternalStore(subscribe, () => nav.path),
+    useSearchParams: () => useSyncExternalStore(subscribe, () => nav.search),
   };
+  function subscribe(listener: () => void) {
+    nav.listeners.add(listener);
+    return () => nav.listeners.delete(listener);
+  }
 });
 vi.mock("@/components/ui/toast", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
@@ -67,6 +67,7 @@ let server = visualizerServer();
 beforeEach(() => {
   server = visualizerServer();
   features.BUILDER_READY = false;
+  nav.path = "/visualizer";
   nav.search = new URLSearchParams();
   nav.visited = [];
   FakeEventSource.all = [];
@@ -168,6 +169,9 @@ describe("a preview", () => {
     );
     await actor.click(spans()[0]);
     expect(screen.getByText("Chunk 1 of 1")).toBeVisible();
+    expect(
+      screen.queryByRole("group", { name: "Chunks at this place" }),
+    ).toBeNull();
     expect(screen.getByText("about 6")).toBeVisible();
   });
 
@@ -298,6 +302,8 @@ describe("autorun", () => {
     expect(await screen.findByText(/can call a model/)).toBeVisible();
     expect(previews()).toBe(0);
     expect(nav.visited).toHaveLength(1);
+    size("128");
+    expect(screen.queryByText(/can call a model/)).toBeNull();
   });
 });
 
@@ -322,6 +328,17 @@ describe("leaving the page and returning", () => {
     await show("hidden");
     await show("visible");
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(spans()).toHaveLength(1);
+    expect(previews()).toBe(1);
+  });
+
+  it("keeps the answer while another page's params are in the URL", async () => {
+    const show = hideable();
+    await waitFor(() => expect(spans()).toHaveLength(1));
+    await show("hidden");
+    act(() => nav.go("/projects"));
+    act(() => nav.go(`/visualizer?documentId=${DOC}`));
+    await show("visible");
     expect(spans()).toHaveLength(1);
     expect(previews()).toBe(1);
   });
@@ -455,6 +472,7 @@ describe("a long document", () => {
     );
     await waitFor(() => expect(spans()).toHaveLength(101));
     expect(screen.getByText("The project run made 101 chunks.")).toBeVisible();
+    expect(screen.queryByText(/only chunked when you ask/)).toBeNull();
     // Only the first part of a long text is in the page.
     expect(text().textContent).toHaveLength(50_000);
     await actor.click(screen.getByRole("button", { name: "Next part" }));

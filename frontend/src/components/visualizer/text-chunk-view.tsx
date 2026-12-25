@@ -186,9 +186,14 @@ export function TextChunkView({
     const { chunkIndexes } = visible[index];
     if (chunkIndexes.length === 0) return;
     setActive(index);
-    setHere(index);
-    if (chunkIndexes.length === 1) onSelect(chunkIndexes[0]);
-    else focusList.current = byKeyboard;
+    // One chunk is selected at once; where several share the place, they are listed.
+    if (chunkIndexes.length === 1) {
+      setHere(null);
+      onSelect(chunkIndexes[0]);
+    } else {
+      setHere(index);
+      focusList.current = byKeyboard;
+    }
   };
 
   const segmentOf = (event: { target: EventTarget }) => {
