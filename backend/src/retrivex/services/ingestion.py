@@ -28,7 +28,7 @@ from retrivex.ingest.validation import (
     sanitize_filename,
 )
 from retrivex.jobs import queue
-from retrivex.services import project_stats
+from retrivex.services import project_stats, quota
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +90,8 @@ async def store_document(
 ) -> Document:
     """Validate, store and record one file as `pending`, with its processing job queued.
 
-    Flushes but does not commit. Raises `UploadRejected` (nothing stored). If the flush fails the
-    stored file is removed before the error propagates.
+    Flushes but does not commit. Raises `UploadRejected` (nothing stored), also when the user has
+    no room for it. If the flush fails the stored file is removed before the error propagates.
     """
     original = sanitize_filename(filename)
     if original is None:
@@ -120,6 +120,7 @@ async def store_document(
         is_processed=False,
     )
     try:
+        await quota.reserve(session, settings, user.id, stored.size)
         session.add(document)
         await session.flush()
         await enqueue_processing(session, user.id, document.id)

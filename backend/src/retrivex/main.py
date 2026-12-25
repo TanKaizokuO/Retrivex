@@ -49,6 +49,7 @@ from retrivex.jobs import routes as job_routes
 from retrivex.jobs.worker import Worker
 from retrivex.logging import REQUEST_ID_HEADER, RequestLoggingMiddleware, configure_logging
 from retrivex.presets import service as preset_service
+from retrivex.providers.llm.base import OPENAI_KEY_WITHHELD, openai_key_withheld
 from retrivex.ratelimit import SlidingWindowLimiter
 from retrivex.services import ai_analyze as _ai_analyze  # noqa: F401  registers project.ai_analyze
 from retrivex.services import chunking_service as _chunking_service  # noqa: F401  registers project.chunk
@@ -81,11 +82,22 @@ async def _handle_compute_limit(request: Request, exc: Exception) -> Response:
     )
 
 
+def _warn_about_credentials(settings: Settings) -> None:
+    if settings.environment == "production" and settings.allow_demo_credentials:
+        logger.warning(
+            "RETRIVEX_ALLOW_DEMO_CREDENTIALS is on in production: anyone can sign in as the demo "
+            "user with its published password"
+        )
+    if openai_key_withheld(settings):
+        logger.warning(OPENAI_KEY_WITHHELD)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the API application."""
     settings = settings or get_settings()
     configure_logging(settings.debug)
     _warn_about_open_spending(settings)
+    _warn_about_credentials(settings)
     engine = create_engine(settings)
 
     @asynccontextmanager
@@ -121,6 +133,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.auth_throttle = AuthThrottle(settings)
     app.state.hash_limiter = anyio.CapacityLimiter(settings.password_hash_concurrency)
+    app.state.upload_slots = {}  # user id -> uploads in flight in this process
 
     install_error_handlers(app)
     app.add_exception_handler(ComputeLimitError, _handle_compute_limit)

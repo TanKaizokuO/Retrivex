@@ -7,7 +7,12 @@ from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from retrivex.auth.security import SESSION_COOKIE, TokenError, TokenExpiredError, decode_token
+from retrivex.auth.security import (
+    TokenError,
+    TokenExpiredError,
+    decode_token,
+    session_cookie_name,
+)
 from retrivex.config import Settings
 from retrivex.db.base import Base
 from retrivex.db.models.user import User
@@ -23,7 +28,8 @@ def _extract_token(request: Request) -> str | None:
     scheme, _, value = header.partition(" ")
     if scheme.lower() == "bearer" and value.strip():
         return value.strip()
-    return request.cookies.get(SESSION_COOKIE) or None
+    name = session_cookie_name(request.app.state.settings)
+    return request.cookies.get(name) or None
 
 
 def _unauthenticated(message: str = "Authentication required") -> AppError:

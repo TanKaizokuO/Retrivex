@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal, Protocol, TypeVar
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ValidationError
 
@@ -252,13 +253,37 @@ async def complete_json[M: BaseModel](
     return JsonCompletion(value=fallback, source="fallback", error=last_error, results=results)
 
 
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+OPENAI_KEY_WITHHELD = (
+    "OPENAI_API_KEY is not sent to a custom RETRIVEX_LLM_BASE_URL; "
+    "set RETRIVEX_LLM_API_KEY if this endpoint needs a key"
+)
+
+
+def is_openai_url(base_url: str) -> bool:
+    """Whether OpenAI's own key may go there: the unset default, or OpenAI's host over TLS."""
+    parts = urlsplit(base_url)
+    return parts.scheme == "https" and parts.hostname == "api.openai.com"
+
+
+def openai_key_withheld(settings: Settings) -> bool:
+    """A custom endpoint, no key of its own, and an OpenAI key that must not be sent to it."""
+    return (
+        settings.llm_base_url is not None
+        and not is_openai_url(settings.llm_base_url)
+        and settings.llm_api_key is None
+        and settings.openai_api_key is not None
+    )
+
+
 def get_llm(settings: Settings | None = None) -> LLM:
     """`openai_compat` when a base URL or an API key is set (`auto`), else the offline `fake`."""
     from retrivex.providers.llm.fake import FakeLLM
     from retrivex.providers.llm.openai_compat import OpenAICompatLLM
 
     cfg = settings or get_settings()
-    api_key = cfg.llm_api_key or cfg.openai_api_key
+    base_url = cfg.llm_base_url or OPENAI_BASE_URL
+    api_key = cfg.llm_api_key or (cfg.openai_api_key if is_openai_url(base_url) else None)
     configured = cfg.llm_base_url is not None or api_key is not None
     if cfg.llm_provider == "fake" or (cfg.llm_provider == "auto" and not configured):
         return FakeLLM()
@@ -268,8 +293,9 @@ def get_llm(settings: Settings | None = None) -> LLM:
             reason=REASON_NOT_CONFIGURED,
         )
     return OpenAICompatLLM(
-        base_url=cfg.llm_base_url or "https://api.openai.com/v1",
+        base_url=base_url,
         api_key=api_key.get_secret_value() if api_key else None,
         default_model=cfg.llm_model,
         allowed_models=frozenset(allowed_llm_models(cfg)),
+        auth_hint=OPENAI_KEY_WITHHELD if openai_key_withheld(cfg) else None,
     )

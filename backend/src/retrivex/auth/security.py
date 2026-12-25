@@ -13,6 +13,22 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from retrivex.config import Settings
 
 SESSION_COOKIE = "retrivex_session"
+# A `Secure` cookie carries the prefix: a browser then accepts it only from this very host, so a
+# sibling subdomain cannot plant one.
+SECURE_SESSION_COOKIE = f"__Host-{SESSION_COOKIE}"
+
+
+def cookie_is_secure(settings: Settings) -> bool:
+    if settings.cookie_secure is not None:
+        return settings.cookie_secure
+    return settings.environment == "production"
+
+
+def session_cookie_name(settings: Settings) -> str:
+    """The one cookie name this server sets and reads."""
+    return SECURE_SESSION_COOKIE if cookie_is_secure(settings) else SESSION_COOKIE
+
+
 TOKEN_TTL = timedelta(days=7)
 ALGORITHM = "HS256"
 
