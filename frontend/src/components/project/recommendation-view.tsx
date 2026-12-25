@@ -211,7 +211,7 @@ function Stages({
 }
 
 /** Where these choices landed on the benchmark grid. In-sample, so always with its note. */
-function Measured({
+export function Measured({
   measured,
 }: {
   measured: NonNullable<Recommendation["measured"]>;

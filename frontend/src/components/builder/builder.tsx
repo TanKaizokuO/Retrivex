@@ -12,6 +12,7 @@ import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
 import { HealthBadge } from "@/components/builder/health-badge";
 import { nodeTitles, pair } from "@/components/builder/node-info";
 import { Palette } from "@/components/builder/palette";
+import { RecommendationLoader } from "@/components/builder/recommendation-loader";
 import { RunBar } from "@/components/builder/run-bar";
 import { RunFooter } from "@/components/builder/run-footer";
 import { SaveButton } from "@/components/builder/save-button";
@@ -23,6 +24,7 @@ import {
 } from "@/components/builder/store";
 import type { BuilderSource } from "@/components/builder/types";
 import { Toolbar } from "@/components/builder/toolbar";
+import { Wizard } from "@/components/builder/wizard";
 import { StrategyDrawer } from "@/components/guide/strategy-drawer";
 import { LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -36,11 +38,16 @@ const Canvas = dynamic(
   { ssr: false, loading: () => <LoadingState label="Loading the canvas" /> },
 );
 
-/** P36 adds its wizard here. */
 const SLOTS: BuilderSlots = {
   health: <HealthBadge />,
   run: <RunBar />,
   save: <SaveButton />,
+  wizard: (
+    <>
+      <Wizard />
+      <RecommendationLoader />
+    </>
+  ),
   config: ConfigPanel,
   footer: <RunFooter />,
 };

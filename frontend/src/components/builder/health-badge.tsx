@@ -12,7 +12,11 @@ import { useStore } from "zustand";
 
 import { useBuilder } from "@/components/builder/context";
 import { nodeTitles } from "@/components/builder/node-info";
-import { contentOf, type Report } from "@/components/builder/store";
+import {
+  contentOf,
+  type BuilderState,
+  type Report,
+} from "@/components/builder/store";
 import { Button } from "@/components/ui/button";
 import { useCloseOnHide } from "@/components/ui/overlay";
 import { api, toApiError } from "@/lib/api/client";
@@ -36,19 +40,21 @@ function count(issues: Issue[], word: string): string {
   return `${listed}${more ? "+" : ""} ${word}${listed === 1 && !more ? "" : "s"}`;
 }
 
+/** What the server's check reads of a pipeline, as one string: not where its nodes are drawn. */
+export function checkedBody(state: BuilderState): string {
+  const { nodes, edges, settings } = contentOf(state);
+  return JSON.stringify({
+    nodes: nodes.map((node) => ({ ...node, position: undefined })),
+    edges,
+    settings,
+    project_id: state.projectId,
+  });
+}
+
 /** Green, yellow or red from the server's check, made shortly after the graph changes. */
 export function HealthBadge() {
   const { store, rules } = useBuilder();
-  // What the server checks: not where the nodes are drawn.
-  const asked = useStore(store, (s) => {
-    const { nodes, edges, settings } = contentOf(s);
-    return JSON.stringify({
-      nodes: nodes.map((node) => ({ ...node, position: undefined })),
-      edges,
-      settings,
-      project_id: s.projectId,
-    });
-  });
+  const asked = useStore(store, checkedBody);
   const request = useLatestRequest<Report>();
   const [open, setOpen] = useState(false);
   useCloseOnHide(open, () => setOpen(false));
