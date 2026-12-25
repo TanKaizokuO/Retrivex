@@ -418,7 +418,9 @@ describe("the document", () => {
     ).toBeVisible();
     expect(screen.getByText(/other settings than these chunks/)).toBeVisible();
     await actor.click(spans()[0]);
-    expect(screen.getByText("3")).toBeVisible();
+    // The same estimate as for a preview. The stored count (3 here) is words, not tokens.
+    expect(screen.getByText("about 2")).toBeVisible();
+    expect(screen.queryByText("3")).toBeNull();
     expect(previews()).toBe(0);
   });
 });
