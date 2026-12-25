@@ -9,15 +9,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from retrivex.auth.deps import CurrentUser, DbSession
 from retrivex.auth.security import (
-    SESSION_COOKIE,
     TOKEN_TTL,
+    cookie_is_secure,
     create_token,
     hash_password_in_thread,
     password_needs_rehash,
+    session_cookie_name,
     verify_password_in_thread,
 )
 from retrivex.config import Settings
 from retrivex.db.models.user import User
+from retrivex.demo import demo_login_refused
 from retrivex.errors import AppError, ErrorCode
 from retrivex.schemas.common import MessageOut
 from retrivex.services.users import create_user, get_user_by_email, normalize_email
@@ -49,12 +51,12 @@ class LoginOut(BaseModel):
 
 def _set_cookie(response: Response, settings: Settings, token: str) -> None:
     response.set_cookie(
-        SESSION_COOKIE,
+        session_cookie_name(settings),
         token,
         max_age=int(TOKEN_TTL.total_seconds()),
         httponly=True,
         samesite="lax",
-        secure=settings.environment == "production",
+        secure=cookie_is_secure(settings),
         path="/",
     )
 
@@ -82,7 +84,9 @@ async def login(
     user = await get_user_by_email(session, body.email)
     await session.commit()  # give the connection back while hashing
     stored = user.password_hash if user else None
-    if not await verify_password_in_thread(body.password, stored, limiter) or user is None:
+    verified = await verify_password_in_thread(body.password, stored, limiter)
+    # Checked after the hash, so a refused demo login takes as long as any wrong password.
+    if not verified or user is None or demo_login_refused(settings, user.email, body.password):
         raise AppError(
             ErrorCode.INVALID_CREDENTIALS,
             "Invalid email or password",
@@ -97,9 +101,17 @@ async def login(
 
 
 @router.post("/logout", response_model=MessageOut)
-async def logout(response: Response) -> MessageOut:
+async def logout(request: Request, response: Response) -> MessageOut:
     """Clear the session cookie. Tokens are stateless: a copied Bearer token lives until expiry."""
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    settings: Settings = request.app.state.settings
+    # A browser ignores the removal of a `__Host-` cookie that is not itself `Secure`.
+    response.delete_cookie(
+        session_cookie_name(settings),
+        path="/",
+        secure=cookie_is_secure(settings),
+        httponly=True,
+        samesite="lax",
+    )
     return MessageOut(message="Logged out")
 
 

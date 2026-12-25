@@ -27,7 +27,7 @@ from retrivex.jobs import queue
 from retrivex.jobs.worker import JobContext, register
 from retrivex.providers.llm.base import get_llm
 from retrivex.schemas.datasets import SynthesizeRequest, UnresolvedEvidence
-from retrivex.services import project_jobs
+from retrivex.services import project_jobs, quota
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +216,7 @@ async def synthesize_dataset(ctx: JobContext) -> dict[str, Any] | None:
     await ctx.raise_if_cancelled()
 
     async with ctx.sessionmaker() as session:
+        await quota.reserve_dataset(session, ctx.settings, ctx.owner_id)
         dataset = TestDataset(
             owner_id=ctx.owner_id,
             project_id=project_id,

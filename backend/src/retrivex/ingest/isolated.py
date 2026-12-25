@@ -6,25 +6,20 @@ safe from a threaded asyncio process. Cancelling the awaiting task kills the chi
 """
 
 import asyncio
-import contextlib
 import json
 import logging
-import os
-import signal
 import sys
-import weakref
 from dataclasses import dataclass
 from pathlib import Path
 
+from retrivex import isolation
 from retrivex.config import Settings
 from retrivex.ingest.extraction import Extraction, ExtractionError
+from retrivex.isolation import MB, OUTSIDE_SIGNALS
 
 logger = logging.getLogger(__name__)
 
 CHILD_MODULE = "retrivex.ingest.child"
-MB = 1024 * 1024
-_CHUNK = 64 * 1024
-_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "SYSTEMROOT")
 BUDGET_MESSAGE = "The time limit for extracting this request's files was reached"
 
 
@@ -39,10 +34,6 @@ class ExtractionCrashedError(RuntimeError):
 class ExtractionKilledError(ExtractionCrashedError):
     """The child was ended by a signal that the system or an operator sends. The job may retry;
     the message is written for the user."""
-
-
-# A service stop or the system's out-of-memory killer, not something the file does every time.
-_OUTSIDE_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGKILL)
 
 
 @dataclass(frozen=True)
@@ -69,28 +60,6 @@ class TimeBudget:
     seconds: float
 
 
-_slots: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _slot(size: int) -> asyncio.Semaphore:
-    """Bounds the children of this process, so memory stays within size x the memory cap."""
-    loop = asyncio.get_running_loop()
-    semaphore = _slots.get(loop)
-    if semaphore is None:
-        semaphore = _slots[loop] = asyncio.Semaphore(size)
-    return semaphore
-
-
-def _child_environment() -> dict[str, str]:
-    """No settings or secrets: a parser needs neither."""
-    env = {key: os.environ[key] for key in _ENV_KEYS if key in os.environ}
-    source_root = str(Path(__file__).resolve().parents[2])
-    env["PYTHONPATH"] = os.pathsep.join(filter(None, [source_root, os.environ.get("PYTHONPATH")]))
-    return env
-
-
 async def extract_isolated(
     path: Path,
     file_type: str,
@@ -105,7 +74,7 @@ async def extract_isolated(
     loop = asyncio.get_running_loop()
     if sys.platform != "linux":
         logger.warning("the extraction memory cap is not enforced on this platform")
-    async with _slot(limits.max_concurrency):
+    async with isolation.slot("extraction", limits.max_concurrency):
         timeout = limits.timeout_seconds
         if budget is not None:
             if budget.seconds <= 0:
@@ -135,43 +104,11 @@ async def extract_isolated(
 async def _run(request: bytes, seconds: float, limits: Limits) -> tuple[int, bytes]:
     """(exit status, stdout) of one child; it is dead when this returns or raises."""
     # JSON escaping can grow a byte to six; the child enforces the real cap.
-    max_read = limits.max_output_mb * MB * 6 + _CHUNK
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-P",
-        "-m",
-        CHILD_MODULE,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        env=_child_environment(),
-        start_new_session=True,
-    )
-    assert process.stdin is not None and process.stdout is not None
+    max_read = limits.max_output_mb * MB * 6 + 64 * 1024
     try:
-        async with asyncio.timeout(seconds):
-            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-                process.stdin.write(request)
-                await process.stdin.drain()
-            process.stdin.close()
-            output = bytearray()
-            while chunk := await process.stdout.read(_CHUNK):
-                output += chunk
-                if len(output) > max_read:
-                    raise _too_much_output(limits)
-            return await process.wait(), bytes(output)
-    finally:
-        await asyncio.shield(_reap(process))
-
-
-async def _reap(process: asyncio.subprocess.Process) -> None:
-    if process.returncode is None:
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-    assert process.stdout is not None
-    while await process.stdout.read(_CHUNK):  # a full pipe would keep `wait` from returning
-        pass
-    await process.wait()
+        return await isolation.run_child(CHILD_MODULE, request, seconds=seconds, max_read=max_read)
+    except isolation.OutputTooLarge:
+        raise _too_much_output(limits) from None
 
 
 def _timed_out(limits: Limits) -> ExtractionLimitError:
@@ -187,9 +124,9 @@ def _too_much_output(limits: Limits) -> ExtractionLimitError:
 def _result(status: int, output: bytes, limits: Limits) -> Extraction:
     if status < 0:
         logger.warning("extraction process was killed", extra={"status": status})
-        if -status in (signal.SIGALRM, signal.SIGXCPU):
+        if -status in isolation.TIME_SIGNALS:
             raise _timed_out(limits)
-        if -status in _OUTSIDE_SIGNALS:
+        if -status in OUTSIDE_SIGNALS:
             raise ExtractionKilledError(
                 "Extraction did not finish: its process was ended from outside, or the file "
                 f"needs more than the {limits.max_memory_mb} MB memory limit"

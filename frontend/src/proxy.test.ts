@@ -65,4 +65,9 @@ describe("the redirect", () => {
     expect(response.headers.get("location")).toBeNull();
     expect(response.headers.get("x-middleware-next")).toBe("1");
   });
+
+  it("accepts the `__Host-` name of a `Secure` cookie", () => {
+    const response = visit("/dashboard", "__Host-retrivex_session=anything");
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+  });
 });

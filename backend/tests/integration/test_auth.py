@@ -155,3 +155,61 @@ async def test_101st_call_in_a_minute_is_429(database_url: str) -> None:
     assert int(over.headers["retry-after"]) >= 1
     assert other.status_code == 200
     assert anon.status_code == 401
+
+
+SECRET = "a-long-random-production-secret-of-enough-length"
+DEMO = {"email": "Demo@Retrivex.local", "password": "retrivex-demo"}
+
+
+async def test_the_published_demo_password_is_refused_in_production(
+    database_url: str, client: httpx.AsyncClient
+) -> None:
+    # The row exists, as it does after a demo seed.
+    assert (await client.post("/api/v1/auth/register", json=DEMO)).status_code == 201
+    assert (await client.post("/api/v1/auth/login", json=DEMO)).status_code == 200
+
+    for allowed, status in ((False, 401), (True, 200)):
+        app = create_app(
+            Settings(
+                database_url=database_url,
+                environment="production",
+                secret_key=SECRET,
+                allow_demo_credentials=allowed,
+            )
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="https://test") as http:
+            login = await http.post("/api/v1/auth/login", json=DEMO)
+        await app.state.engine.dispose()
+        assert login.status_code == status, login.text
+        if not allowed:
+            assert login.json()["error"]["code"] == "INVALID_CREDENTIALS"
+            assert "set-cookie" not in login.headers
+
+
+async def test_a_secure_session_reads_only_the_host_cookie(database_url: str) -> None:
+    app = create_app(
+        Settings(database_url=database_url, environment="production", secret_key=SECRET)
+    )
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://test") as http:
+        assert (await http.post("/api/v1/auth/register", json=CREDS)).status_code == 201
+        login = await http.post("/api/v1/auth/login", json=CREDS)
+        cookie = login.headers["set-cookie"]
+        assert cookie.startswith("__Host-retrivex_session=") and "Secure" in cookie
+        assert (await http.get("/api/v1/auth/me")).status_code == 200
+
+        token = login.json()["access_token"]
+        http.cookies.clear()
+        # The name a sibling subdomain could plant is not read, even with a good token in it.
+        planted = await http.get("/api/v1/auth/me", headers={"cookie": f"retrivex_session={token}"})
+        assert planted.status_code == 401
+        # A planted plain cookie beside the real one changes nothing, so sign-in cannot loop.
+        both = f"retrivex_session=junk; __Host-retrivex_session={token}"
+        assert (await http.get("/api/v1/auth/me", headers={"cookie": both})).status_code == 200
+
+        out = await http.post("/api/v1/auth/logout")
+        removal = out.headers["set-cookie"]
+        assert removal.startswith('__Host-retrivex_session="";')
+        assert "Secure" in removal and "Max-Age=0" in removal and "Path=/" in removal
+    await app.state.engine.dispose()

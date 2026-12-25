@@ -38,8 +38,10 @@ class OpenAICompatLLM(BaseLLM):
         backoff: float = DEFAULT_BACKOFF_SECONDS,
         sleep: Sleep = asyncio.sleep,
         allowed_models: frozenset[str] | None = None,
+        auth_hint: str | None = None,
     ) -> None:
         self._allowed = allowed_models
+        self._auth_hint = auth_hint  # what to say when the endpoint refuses the credentials
         self.default_model = default_model
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._api_key = api_key
@@ -80,16 +82,26 @@ class OpenAICompatLLM(BaseLLM):
                 }
             )
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
-        body = await post_json(
-            self._url,
-            provider=self.provider,
-            headers=headers,
-            payload=payload,
-            timeout=self._timeout,
-            retries=self._retries,
-            backoff=self._backoff,
-            sleep=self._sleep,
-        )
+        try:
+            body = await post_json(
+                self._url,
+                provider=self.provider,
+                headers=headers,
+                payload=payload,
+                timeout=self._timeout,
+                retries=self._retries,
+                backoff=self._backoff,
+                sleep=self._sleep,
+            )
+        except ProviderError as exc:
+            if self._auth_hint is None or exc.upstream_status not in (401, 403):
+                raise
+            raise ProviderError(
+                f"{exc.message}. {self._auth_hint}",
+                provider=self.provider,
+                reason=exc.reason,
+                upstream_status=exc.upstream_status,
+            ) from exc
         return self._parse(body, model)
 
     def _parse(self, body: dict[str, Any], model: str) -> RawCompletion:

@@ -11,6 +11,7 @@ import respx
 from pydantic import BaseModel, ConfigDict
 
 from retrivex.config import Settings
+from retrivex.main import create_app
 from retrivex.providers.errors import (
     REASON_NOT_CONFIGURED,
     EmptyReplyError,
@@ -382,6 +383,44 @@ def test_get_llm_picks_openai_compat_from_base_url_or_key() -> None:
     by_key = get_llm(settings(openai_api_key="sk-x", llm_model="gpt-4o"))
     assert isinstance(by_key, OpenAICompatLLM)
     assert by_key.default_model == "gpt-4o"
+
+
+@pytest.mark.parametrize(
+    ("base_url", "own_key", "sent", "withheld"),
+    [
+        (None, None, "sk-openai", False),
+        ("https://api.openai.com/v1", None, "sk-openai", False),
+        ("http://api.openai.com/v1", None, None, True),  # never over plain http
+        ("https://api.openai.com.example/v1", None, None, True),
+        ("http://localhost:11434/v1", None, None, True),
+        ("https://llm.example/v1", "sk-own", "sk-own", False),
+    ],
+)
+async def test_the_openai_key_is_not_sent_to_a_custom_endpoint(
+    base_url: str | None, own_key: str | None, sent: str | None, withheld: bool
+) -> None:
+    llm = get_llm(settings(llm_base_url=base_url, llm_api_key=own_key, openai_api_key="sk-openai"))
+    assert isinstance(llm, OpenAICompatLLM)
+    url = (base_url or "https://api.openai.com/v1") + "/chat/completions"
+    with respx.mock:
+        route = respx.post(url).respond(401)
+        with pytest.raises(ProviderError) as caught:
+            await llm.complete(USER)
+    authorization = route.calls.last.request.headers.get("authorization")
+    assert authorization == (f"Bearer {sent}" if sent else None)
+    # A setup that relied on the old fallback is told which setting to use.
+    assert ("RETRIVEX_LLM_API_KEY" in caught.value.message) is withheld
+    assert "sk-openai" not in caught.value.message
+    assert caught.value.upstream_status == 401
+
+
+def test_a_custom_endpoint_with_only_the_openai_key_warns_at_startup(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    create_app(settings(llm_base_url="http://localhost:1234/v1", openai_api_key="sk-openai"))
+    out = capsys.readouterr().out
+    assert "OPENAI_API_KEY is not sent" in out
+    assert "sk-openai" not in out
 
 
 def test_get_llm_fake_wins_when_forced() -> None:

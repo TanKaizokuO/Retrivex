@@ -250,6 +250,28 @@ async def test_import_rejects_bad_files(client: httpx.AsyncClient, signup) -> No
 # -- synthesize ----------------------------------------------------
 
 
+async def test_a_synthesis_that_finds_the_limit_reached_stores_nothing(
+    client: httpx.AsyncClient,
+    corpus,
+    app: FastAPI,
+    settings: Settings,  # type: ignore[no-untyped-def]
+) -> None:
+    pid, h = corpus
+    created = await client.post(D, json={"name": "mine", "items": [ITEM]}, headers=h)
+    assert created.status_code == 201
+    # The limit fills up between the request and the job: here the job's limit is simply lower.
+    strict = Worker(
+        app.state.sessionmaker,
+        settings.model_copy(update={"max_datasets_per_user": 1}),
+        handlers={dataset_service.JOB_KIND: dataset_service.synthesize_dataset},
+    )
+    resp = await client.post(f"{P}/{pid}/datasets/synthesize", json={"n": 4}, headers=h)
+    job = await run_job(client, strict, h, resp)
+    assert job["status"] == "failed", job
+    assert "limit of 1 datasets" in job["error"]
+    assert (await client.get(D, headers=h)).json()["total"] == 1
+
+
 async def test_synthesize_offline_is_deterministic_and_stored(
     client: httpx.AsyncClient,
     corpus,

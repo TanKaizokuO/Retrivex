@@ -8,7 +8,11 @@ import { isIP } from "node:net";
 
 export type ProxyEnv = Readonly<Record<string, string | undefined>>;
 
-const SESSION_COOKIE = "retrivex_session";
+/** The API reads the `__Host-` name when its cookie is `Secure`, and the plain one otherwise. */
+const SESSION_COOKIES = [
+  "__Host-retrivex_session",
+  "retrivex_session",
+] as const;
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
 /** Also the longest wait `fetch` itself allows for response headers. */
 const DEFAULT_TIMEOUT_SECONDS = 300;
@@ -132,19 +136,24 @@ function isSameOrigin(headers: Headers): boolean {
 }
 
 /**
- * A sibling subdomain can plant a second session cookie, and give it a longer path so that the
- * browser sends it first. Nothing tells which one is ours, so two that differ mean no session.
+ * A sibling subdomain can plant a second cookie under the plain name (never under `__Host-`), and
+ * give it a longer path so that the browser sends it first. Nothing tells which one is ours, so
+ * two that differ mean that name is not passed on.
  */
 function sessionCookie(header: string | null): string | null {
-  const values = new Set<string>();
-  for (const part of header?.split(";") ?? []) {
-    const equals = part.indexOf("=");
-    if (equals > 0 && part.slice(0, equals).trim() === SESSION_COOKIE) {
-      values.add(part.slice(equals + 1).trim());
+  const parts = header?.split(";") ?? [];
+  const kept = SESSION_COOKIES.flatMap((name) => {
+    const values = new Set<string>();
+    for (const part of parts) {
+      const equals = part.indexOf("=");
+      if (equals > 0 && part.slice(0, equals).trim() === name) {
+        values.add(part.slice(equals + 1).trim());
+      }
     }
-  }
-  const [value] = values;
-  return values.size === 1 ? `${SESSION_COOKIE}=${value}` : null;
+    const [value] = values;
+    return values.size === 1 ? [`${name}=${value}`] : [];
+  });
+  return kept.length > 0 ? kept.join("; ") : null;
 }
 
 function upstreamHeaders(request: Request, env: ProxyEnv): Headers {
