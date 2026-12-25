@@ -17,10 +17,14 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import update
 
+from retrivex.bench import synth
 from retrivex.config import Settings
 from retrivex.db.models.document import Document
+from retrivex.ingest import processing
+from retrivex.ingest.extraction import Extraction
+from retrivex.jobs.worker import Worker
 from retrivex.main import create_app
-from retrivex.services import quota
+from retrivex.services import dataset_service, quota
 
 D = "/api/v1/documents"
 DATASETS = "/api/v1/datasets"
@@ -226,3 +230,144 @@ async def test_two_datasets_at_once_cannot_both_take_the_last_place(
     monkeypatch.setattr(quota, "require_dataset_room", slow_count)
     replies = await asyncio.gather(*(create(client, headers) for _ in range(4)))
     assert sorted(r.status_code for r in replies) == [201, 409, 409, 409]
+
+
+# -- extracted text ---------------------------------------------------------------------------
+
+
+def processing_worker(app: FastAPI) -> Worker:
+    return Worker(
+        app.state.sessionmaker,
+        app.state.settings,
+        handlers={processing.JOB_KIND: processing.process_document},
+    )
+
+
+def extracts(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """Every file yields `text`, as a small compressed one can yield far more than its size."""
+
+    async def extract(*_: Any) -> Extraction:
+        return Extraction(text=text, page_count=None, metadata={})
+
+    monkeypatch.setattr(processing, "_extract", extract)
+
+
+async def document(client: httpx.AsyncClient, headers: dict[str, str], did: str) -> dict[str, Any]:
+    reply = await client.get(f"{D}/{did}", headers=headers)
+    body: dict[str, Any] = reply.json()
+    return body
+
+
+async def stored_text(app: FastAPI, did: str) -> str | None:
+    async with app.state.sessionmaker() as session:
+        found = await session.get(Document, uuid.UUID(did))
+        assert found is not None
+        return found.extracted_text
+
+
+async def test_text_over_the_limit_is_not_stored(
+    client: httpx.AsyncClient, signup: Any, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers = await signup()
+    did = (await upload(client, headers, 10)).json()["id"]
+    extracts(monkeypatch, "x" * (1024 * KB))  # with the file, just over the limit
+    await processing_worker(app).run_until_idle()
+    found = await document(client, headers, did)
+    assert found["status"] == "failed"
+    assert "1 MB of storage" in found["error"]
+    assert await stored_text(app, did) is None
+    jobs = (await client.get("/api/v1/jobs", headers=headers)).json()["items"]
+    assert [j["status"] for j in jobs] == ["completed"]  # deterministic: not retried
+
+
+async def test_two_documents_at_once_cannot_both_take_the_last_space_with_their_text(
+    client: httpx.AsyncClient, signup: Any, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers = await signup()
+    ids = [(await upload(client, headers, 10, n)).json()["id"] for n in ("a.txt", "b.txt")]
+    extracts(monkeypatch, secrets.token_urlsafe(600 * KB)[: 700 * KB])
+    measure = quota.usage
+
+    async def slow_usage(*args: Any) -> quota.Usage:
+        used = await measure(*args)
+        await asyncio.sleep(0.3)  # without the lock both would now store their text
+        return used
+
+    monkeypatch.setattr(quota, "usage", slow_usage)
+    workers = [processing_worker(app), processing_worker(app)]
+    await asyncio.gather(*(w.run_until_idle() for w in workers))
+    states = sorted([(await document(client, headers, d))["status"] for d in ids])
+    assert states == ["failed", "ready"]
+
+
+async def test_reprocessing_does_not_count_the_old_text_again(
+    client: httpx.AsyncClient, signup: Any, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers = await signup()
+    did = (await upload(client, headers, 10)).json()["id"]
+    extracts(monkeypatch, secrets.token_urlsafe(600 * KB)[: 700 * KB])  # does not compress much
+    await processing_worker(app).run_until_idle()
+    assert (await document(client, headers, did))["status"] == "ready"
+    assert (await client.post(f"{D}/{did}/reprocess", headers=headers)).status_code == 202
+    await processing_worker(app).run_until_idle()
+    assert (await document(client, headers, did))["status"] == "ready"
+
+
+# -- synthesis --------------------------------------------------------------------------------
+
+
+async def synthesis_project(
+    client: httpx.AsyncClient, headers: dict[str, str], app: FastAPI
+) -> str:
+    """A project with one processed document; returns its synthesize URL."""
+    made = await client.post("/api/v1/projects", json={"name": "p"}, headers=headers)
+    path = f"/api/v1/projects/{made.json()['id']}"
+    text = "The service listens on port 7420. Backups run every night at two o'clock. " * 20
+    sent = await client.post(
+        f"{path}/documents", files={"file": ("a.txt", text.encode())}, headers=headers
+    )
+    assert sent.status_code == 201, sent.text
+    await processing_worker(app).run_until_idle()
+    return f"{path}/datasets/synthesize"
+
+
+async def test_a_queued_synthesis_takes_one_of_the_dataset_places(
+    client: httpx.AsyncClient, signup: Any, app: FastAPI
+) -> None:
+    headers = await signup()
+    first = await synthesis_project(client, headers, app)
+    second = await synthesis_project(client, headers, app)
+    assert (await create(client, headers)).status_code == 201
+    assert (await client.post(first, json={}, headers=headers)).status_code == 202
+    assert_dataset_limit(await client.post(second, json={}, headers=headers))
+
+
+async def test_synthesis_asks_for_room_before_its_first_model_call(
+    client: httpx.AsyncClient, signup: Any, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers = await signup()
+    url = await synthesis_project(client, headers, app)
+    queued = await client.post(url, json={"mode": "llm"}, headers=headers)
+    assert queued.status_code == 202, queued.text
+    for _ in range(2):  # the room goes while the job waits
+        assert (await create(client, headers)).status_code == 201
+
+    called = False
+    generate = synth.generate_with_llm
+
+    async def counted(*args: Any, **kwargs: Any) -> synth.SynthesisResult:
+        nonlocal called
+        called = True
+        return await generate(*args, **kwargs)
+
+    monkeypatch.setattr(synth, "generate_with_llm", counted)
+    worker = Worker(
+        app.state.sessionmaker,
+        app.state.settings,
+        handlers={dataset_service.JOB_KIND: dataset_service.synthesize_dataset},
+    )
+    await worker.run_until_idle()
+    job = (await client.get(f"/api/v1/jobs/{queued.json()['job_id']}", headers=headers)).json()
+    assert job["status"] == "failed"
+    assert "2 datasets" in job["error"]
+    assert not called

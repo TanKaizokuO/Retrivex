@@ -62,7 +62,8 @@ class JobContext:
 
     async def abort_on_cancel[T](self, work: Coroutine[Any, Any, T]) -> T:
         """Await `work`, cancelling it (and raising `JobCancelledError`) once the job is
-        cancelled. For long steps that cannot call `raise_if_cancelled` themselves."""
+        cancelled. For long steps that cannot call `raise_if_cancelled` themselves. A check that
+        fails to reach the database is logged and made again."""
         task = asyncio.create_task(work)
         poll = self.settings.job_poll_interval_seconds
         try:
@@ -70,7 +71,10 @@ class JobContext:
                 done, _ = await asyncio.wait({task}, timeout=poll)
                 if done:
                     return task.result()
-                await self.raise_if_cancelled()
+                try:
+                    await self.raise_if_cancelled()
+                except (SQLAlchemyError, OSError) as exc:  # as the heartbeat does: ask again
+                    log.warning("cancel check failed", extra={"error_type": type(exc).__name__})
         finally:
             if not task.done():
                 task.cancel()

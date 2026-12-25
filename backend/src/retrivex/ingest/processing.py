@@ -25,7 +25,7 @@ from retrivex.ingest.extraction import Extraction, ExtractionError
 from retrivex.ingest.isolated import ExtractionKilledError, Limits, extract_isolated
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobCancelledError, JobContext, register
-from retrivex.services import chunking_service, project_stats
+from retrivex.services import chunking_service, project_stats, quota
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +82,39 @@ async def _mark(ctx: JobContext, document_id: uuid.UUID, **values: Any) -> bool:
         document.updated_at = datetime.now(UTC)
         await session.commit()
         return True
+
+
+async def _store(
+    ctx: JobContext, document_id: uuid.UUID, extraction: Extraction, metadata: dict[str, Any]
+) -> dict[str, Any]:
+    """Keep the text and mark the document ready, or failed when the user has no room for it."""
+    async with ctx.sessionmaker() as session:
+        # The quota lock comes before the lease and the document row (`services.quota`). The text
+        # is already extracted, so a job waits longer for it than a request does.
+        await quota.lock_documents(session, ctx.owner_id, wait_seconds=60)
+        await _hold_lease(session, ctx)
+        document = await session.get(Document, document_id, with_for_update={"key_share": True})
+        if document is None:
+            return {"document_id": str(document_id), "status": "missing"}
+        message = await quota.text_over_limit(
+            session, ctx.settings, ctx.owner_id, document_id, extraction.text
+        )
+        if message is None:
+            document.status = "ready"
+            document.is_processed = True
+            document.extracted_text = extraction.text
+            document.page_count = extraction.page_count
+            document.doc_metadata = metadata
+        else:
+            document.status = "failed"
+            document.is_processed = False
+            document.extracted_text = None
+        document.error = message
+        document.updated_at = datetime.now(UTC)
+        await session.commit()
+    if message is not None:
+        return {"document_id": str(document_id), "status": "failed", "error": message}
+    return {"document_id": str(document_id), "status": "ready", "chars": len(extraction.text)}
 
 
 async def _fail(ctx: JobContext, document_id: uuid.UUID, message: str) -> dict[str, Any]:
@@ -142,26 +175,16 @@ async def process_document(ctx: JobContext) -> dict[str, Any] | None:
     await ctx.raise_if_cancelled()
     merged = {**document.doc_metadata, **extraction.metadata}
     try:
-        stored = await _mark(
-            ctx,
-            document_id,
-            status="ready",
-            is_processed=True,
-            error=None,
-            extracted_text=extraction.text,
-            page_count=extraction.page_count,
-            doc_metadata=merged,
-        )
+        outcome = await _store(ctx, document_id, extraction, merged)
     except JobCancelledError:
         raise
     except Exception:
         await _fail(ctx, document_id, SAVE_MESSAGE)
         raise
     await ctx.set_progress(100, "Done")
-    if not stored:
-        return {"document_id": str(document_id), "status": "missing"}
-    logger.info(
-        "document processed",
-        extra={"document_id": str(document_id), "chars": len(extraction.text)},
-    )
-    return {"document_id": str(document_id), "status": "ready", "chars": len(extraction.text)}
+    if outcome["status"] == "ready":
+        logger.info(
+            "document processed",
+            extra={"document_id": str(document_id), "chars": len(extraction.text)},
+        )
+    return outcome

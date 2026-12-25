@@ -450,3 +450,9 @@ async def test_an_analysis_upload_takes_a_slot(signed_in: uuid.UUID, path: str) 
     sent = await api.call(path, body_of(b"x"))
     assert status_of(sent) == 429
     assert error_of(sent)["details"] == {"reason": "too_many_uploads"}
+
+
+def test_a_slow_upload_has_as_long_as_the_web_server_gives_it() -> None:
+    # `frontend/server-preload.mjs` allows a request 3600 s; a slow upload within the size
+    # limits needs more than the 600 s it used to get.
+    assert Settings(environment="test").upload_body_timeout_seconds == 3600

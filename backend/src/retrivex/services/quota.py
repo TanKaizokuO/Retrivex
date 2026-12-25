@@ -27,8 +27,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from retrivex.config import Settings
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.document import Document
+from retrivex.db.models.job import Job
 from retrivex.errors import AppError, ErrorCode
 from retrivex.ingest.validation import UploadRejected
+from retrivex.jobs import queue
 
 MB = 1024 * 1024
 LOCK_WAIT_SECONDS = 5
@@ -59,9 +61,11 @@ async def _lock(session: AsyncSession, name: str, wait_seconds: int) -> None:
     await session.execute(text("SET LOCAL lock_timeout TO DEFAULT"))
 
 
-async def lock_documents(session: AsyncSession, user_id: uuid.UUID) -> None:
+async def lock_documents(
+    session: AsyncSession, user_id: uuid.UUID, *, wait_seconds: int = LOCK_WAIT_SECONDS
+) -> None:
     """Held until the transaction ends, by whatever adds documents or extracted text."""
-    await _lock(session, f"quota:{user_id}", LOCK_WAIT_SECONDS)
+    await _lock(session, f"quota:{user_id}", wait_seconds)
 
 
 async def lock_datasets(
@@ -107,18 +111,57 @@ def require_fits(settings: Settings, used: Usage, size: int) -> None:
     )
 
 
+async def text_over_limit(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    document_id: uuid.UUID,
+    content: str,
+) -> str | None:
+    """Why `content` cannot be stored as the document's text, or None when it fits. Call it under
+    `lock_documents` and store the text in the same transaction.
+
+    The text is not stored yet, so it counts by its length in UTF-8, which is the most it can take
+    (PostgreSQL may compress it). The document's old text no longer counts."""
+    old = await session.scalar(
+        select(func.coalesce(func.pg_column_size(Document.extracted_text), 0)).where(
+            Document.id == document_id
+        )
+    )
+    used = await usage(session, user_id)
+    size = used.bytes - int(old or 0) + len(content.encode("utf-8", "surrogatepass"))
+    if size <= settings.max_storage_mb_per_user * MB:
+        return None
+    return (
+        f"The text of this document would pass your limit of {settings.max_storage_mb_per_user} "
+        "MB of storage; delete documents and process it again"
+    )
+
+
 async def require_room(session: AsyncSession, settings: Settings, user_id: uuid.UUID) -> None:
     """Refuse a user who is already at a limit, before their upload is read. Takes no lock."""
     require_fits(settings, await usage(session, user_id), 1)
 
 
 async def require_dataset_room(
-    session: AsyncSession, settings: Settings, user_id: uuid.UUID
+    session: AsyncSession, settings: Settings, user_id: uuid.UUID, *, pending: str | None = None
 ) -> None:
-    """409 when the user is already at the dataset limit. Takes no lock."""
+    """409 when the user is already at the dataset limit. Takes no lock. With ``pending``, each of
+    the user's queued or running jobs of that kind counts as the dataset it will add."""
     count = await session.scalar(
         select(func.count()).select_from(TestDataset).where(TestDataset.owner_id == user_id)
     )
+    if pending is not None:
+        jobs = await session.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(
+                Job.owner_id == user_id,
+                Job.kind == pending,
+                Job.status.in_(queue.ACTIVE_STATUSES),
+            )
+        )
+        count = (count or 0) + (jobs or 0)
     if (count or 0) >= settings.max_datasets_per_user:
         raise AppError(
             ErrorCode.BAD_REQUEST,

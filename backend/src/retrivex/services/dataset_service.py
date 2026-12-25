@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.bench import synth
 from retrivex.bench.golden import GoldenItem, evidence_limit_problem, resolve_items
+from retrivex.config import Settings
 from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.document import Document
 from retrivex.db.models.project import Project
@@ -131,14 +132,21 @@ def stored_items(dataset: TestDataset) -> list[GoldenItem]:
 
 
 async def enqueue_synthesis(
-    session: AsyncSession, user: User, project: Project, body: SynthesizeRequest
+    session: AsyncSession,
+    settings: Settings,
+    user: User,
+    project: Project,
+    body: SynthesizeRequest,
 ) -> uuid.UUID:
     """400 when the project has no extracted text; 409 while a synthesis of it is running."""
     if not await project_texts(session, project.id):
         raise AppError(ErrorCode.BAD_REQUEST, "The project has no processed documents")
+    # Under the lock, so that two requests cannot both take the last place.
+    await quota.lock_datasets(session, user.id)
     await project_jobs.refuse_second_job(
         session, project.id, JOB_KIND, "A synthesis for this project is already queued or running"
     )
+    await quota.require_dataset_room(session, settings, user.id, pending=JOB_KIND)
     job = await queue.enqueue(
         session,
         owner_id=user.id,
@@ -173,6 +181,8 @@ async def synthesize_dataset(ctx: JobContext) -> dict[str, Any] | None:
     n = int(ctx.payload["n"])
     name = str(ctx.payload.get("name") or DEFAULT_NAME)
     async with ctx.sessionmaker() as session:
+        # Before anything is paid for; the place is taken only when the questions are stored.
+        await quota.require_dataset_room(session, ctx.settings, ctx.owner_id)
         corpus = await project_corpus(session, project_id)
         groups = {
             doc: str(group)
