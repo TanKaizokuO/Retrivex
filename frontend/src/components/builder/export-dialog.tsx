@@ -1,7 +1,7 @@
 "use client";
 
 import { Download, FileCode } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useStore } from "zustand";
 
 import { useBuilder } from "@/components/builder/context";
@@ -10,6 +10,7 @@ import { contentOf } from "@/components/builder/store";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { useReturnFocus } from "@/components/ui/overlay";
 import { toast } from "@/components/ui/toast";
 import { api, toApiError } from "@/lib/api/client";
 import { zipName } from "@/lib/export-name";
@@ -50,7 +51,7 @@ const isRefusal = (error: unknown) =>
   "export_unsupported";
 
 /** The saved pipeline's files: a list, the chosen one's text, copy and the ZIP. */
-function Files({ onClose }: { onClose: () => void }) {
+function Files({ onShow }: { onShow: (node: string) => void }) {
   const { store } = useBuilder();
   const id = useStore(store, (s) => s.pipelineId);
   const name = useStore(store, (s) => s.name);
@@ -86,13 +87,7 @@ function Files({ onClose }: { onClose: () => void }) {
 
   if (request.status === "error") {
     return isRefusal(request.error) ? (
-      <Refused
-        error={request.error}
-        onShow={(node) => {
-          store.getState().select(node);
-          onClose();
-        }}
-      />
+      <Refused error={request.error} onShow={onShow} />
     ) : (
       <ErrorState error={request.error} onRetry={ask} />
     );
@@ -172,18 +167,22 @@ function Files({ onClose }: { onClose: () => void }) {
 }
 
 /** Export reads what is saved, so changes are saved first, on the user's word. */
-function Export({ onClose }: { onClose: () => void }) {
+function Export({ onShow }: { onShow: (node: string) => void }) {
   const { store } = useBuilder();
   const dirty = useStore(store, (s) => s.dirty);
   const stale = useStore(store, (s) => s.stale);
+  const other = useStore(store, (s) => s.otherVersion);
+  const saveError = useStore(store, (s) => s.saveError);
   const save = useSavePipeline();
 
-  if (!dirty && !stale) return <Files onClose={onClose} />;
+  if (!dirty && !stale) return <Files onShow={onShow} />;
   return (
     <div className="flex flex-col items-start gap-2 text-13">
       <p>
         {stale
-          ? "This pipeline was changed elsewhere. Saving replaces that version."
+          ? `This pipeline was changed elsewhere${
+              other === undefined ? "" : ` (version ${other})`
+            }. Saving replaces that version.`
           : "Export reads the saved pipeline, and there are unsaved changes."}
       </p>
       <div className="flex flex-wrap gap-2">
@@ -194,25 +193,30 @@ function Export({ onClose }: { onClose: () => void }) {
         )}
         <Button
           variant="primary"
-          loading={save.isPending}
+          loading={save.saving}
           onClick={() => {
-            if (!save.isPending) save.mutate(contentOf(store.getState()));
+            if (save.saving) return;
+            save.mutate({ sent: contentOf(store.getState()), over: other });
           }}
         >
           {stale ? "Replace it and export" : "Save and export"}
         </Button>
       </div>
-      {save.isError && (
+      {saveError ? (
         <p role="alert" className="wrap-anywhere text-danger">
-          Not saved. {saveProblem(toApiError(save.error))}
+          Not saved. {saveProblem(toApiError(saveError))}
         </p>
-      )}
+      ) : null}
     </div>
   );
 }
 
 export function ExportDialog() {
+  const { store } = useBuilder();
   const [open, setOpen] = useState(false);
+  const back = useReturnFocus();
+  /** The node "Show the node" leads to: the focus goes there when the dialog closes. */
+  const shown = useRef<string | null>(null);
   return (
     <>
       <Button size="sm" onClick={() => setOpen(true)}>
@@ -225,8 +229,28 @@ export function ExportDialog() {
         title="Export as a Python app"
         size="lg"
         description="The system prompt and filters are written into the files as readable text. Until APP_API_KEY is set, the exported app answers only the computer it runs on."
+        onOpenAutoFocus={back.onOpenAutoFocus}
+        onCloseAutoFocus={(event) => {
+          const id = shown.current;
+          shown.current = null;
+          const node = [...document.querySelectorAll(".react-flow__node")].find(
+            (element) => element.getAttribute("data-id") === id,
+          );
+          if (!(node instanceof HTMLElement)) {
+            back.onCloseAutoFocus(event);
+            return;
+          }
+          event.preventDefault();
+          node.focus();
+        }}
       >
-        <Export onClose={() => setOpen(false)} />
+        <Export
+          onShow={(node) => {
+            store.getState().select(node);
+            shown.current = node;
+            setOpen(false);
+          }}
+        />
       </Dialog>
     </>
   );

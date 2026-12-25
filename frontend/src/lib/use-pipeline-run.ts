@@ -41,6 +41,8 @@ export function usePipelineRun() {
   const client = useQueryClient();
   const pipelineId = useStore(store, (s) => s.pipelineId);
   const nodeIds = useStore(store, (s) => s.nodes.map((n) => n.id).join("\n"));
+  const unmapped = useStore(store, (s) => s.unmappedRun);
+  const replaced = useStore(store, (s) => s.replaced);
 
   const latest = $api.useQuery(
     "get",
@@ -80,6 +82,8 @@ export function usePipelineRun() {
   useEffect(() => {
     if (!run) return;
     const state = store.getState();
+    const version = run.version ?? undefined;
+    if (unmapped === run.id) return state.showRun({}, {}, version);
     state.showRun(
       mapNodeStates(
         run,
@@ -91,8 +95,9 @@ export function usePipelineRun() {
           node.output ? [[id, node.output]] : [],
         ),
       ),
+      version,
     );
-  }, [store, rules, run, nodeIds]);
+  }, [store, rules, run, nodeIds, unmapped, replaced]);
 
   return { record, job };
 }

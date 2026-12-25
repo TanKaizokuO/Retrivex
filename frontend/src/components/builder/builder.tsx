@@ -12,7 +12,11 @@ import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
 import { CostPopover } from "@/components/builder/cost-popover";
 import { ExportDialog } from "@/components/builder/export-dialog";
 import { HealthBadge } from "@/components/builder/health-badge";
-import { nodeTitles, pair } from "@/components/builder/node-info";
+import {
+  nodeTitles,
+  pair,
+  schemaDefault,
+} from "@/components/builder/node-info";
 import { Palette } from "@/components/builder/palette";
 import { RecommendationLoader } from "@/components/builder/recommendation-loader";
 import { RunBar } from "@/components/builder/run-bar";
@@ -101,6 +105,14 @@ function useBuilderKeys(
       if (key !== "delete" && key !== "backspace") return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (!nowhere && !canvas.current?.contains(target)) return;
+      // On a control inside a node the key is that control's: only the node itself reacts.
+      const inNode = target.closest(".react-flow__node");
+      const control = target.closest(
+        "button, input, a[href], summary, [role=button], [role=checkbox], [role^=menuitem], [role=radio]",
+      );
+      if (inNode && control && control !== inNode && inNode.contains(control)) {
+        return;
+      }
       // What has the focus goes first, else what is selected.
       const edge =
         target.closest(".react-flow__edge")?.getAttribute("data-id") ?? null;
@@ -201,7 +213,11 @@ export function Builder({
   slots?: BuilderSlots;
 }) {
   // Made once: the pipeline shown by one builder never changes (it is keyed by id).
-  const [store] = useState(() => createBuilderStore(pipeline));
+  const [store] = useState(() =>
+    createBuilderStore(pipeline, {
+      defaults: (type, key) => schemaDefault(vocabulary, type, key),
+    }),
+  );
   const [guide, setGuide] = useState<StrategyRef | null>(null);
   const env = useMemo(
     (): BuilderEnv => ({ store, rules, vocabulary, openGuide: setGuide }),
@@ -256,10 +272,24 @@ export function Builder({
       <div ref={root} className="flex min-w-0 flex-1 flex-col">
         <Toolbar slots={slots} />
         {stale && (
-          <p role="status" className="bg-warn-soft px-3 py-2 text-13">
-            This pipeline was changed elsewhere. Your unsaved changes are kept
-            here.
-          </p>
+          <div className="flex flex-wrap items-center gap-2 bg-warn-soft px-3 py-2 text-13">
+            <p role="status" className="min-w-0 flex-1 basis-64">
+              This pipeline was changed elsewhere.{" "}
+              {dirty
+                ? "Your unsaved changes are kept here."
+                : "What you undid here can still be redone."}{" "}
+              Loading the other version drops that.
+            </p>
+            <Button
+              size="sm"
+              onClick={() => {
+                store.getState().takeServer();
+                canvas.current?.focus();
+              }}
+            >
+              Load the other version
+            </Button>
+          </div>
         )}
         {tookOver && (
           <p role="status" className="bg-warn-soft px-3 py-2 text-13">

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toGraph } from "@/components/builder/graph-adapter";
-import { createBuilderStore } from "@/components/builder/store";
+import { contentOf, createBuilderStore } from "@/components/builder/store";
 import type { BuilderSource } from "@/components/builder/types";
 import { buildLinearGraph } from "@/lib/pipeline-graph";
 import rules from "@/test/fixtures/pipeline-rules.json";
@@ -279,12 +279,13 @@ describe("saved state", () => {
   it("takes the server's copy once the edits that held it back are undone", () => {
     const store = open();
     const state = () => store.getState();
-    state().updateConfig("chunker-1", { overlap: 1 });
+    // Held back by a rename: taking back an edit by undo leaves a step to redo.
+    state().setName("Mine");
     state().syncServer(
       source({ name: "Elsewhere", updated_at: "2026-02-01T00:00:00Z" }),
     );
-    expect(state()).toMatchObject({ name: "First", stale: true });
-    state().undo();
+    expect(state()).toMatchObject({ name: "Mine", stale: true });
+    state().setName("First");
     expect(state()).toMatchObject({
       name: "Elsewhere",
       stale: false,
@@ -317,6 +318,149 @@ describe("saved state", () => {
     store.getState().syncServer(source({ updated_at: "2026-03-01T00:00:00Z" }));
     expect(store.getState().stale).toBe(false);
     expect(store.getState().past).toHaveLength(1);
+  });
+});
+
+describe("versions saved elsewhere (review F3a)", () => {
+  const later = "2026-02-01T00:00:00Z";
+  const latest = "2026-03-01T00:00:00Z";
+  /** The server's copy of what `store` would send, with the defaults it fills in. */
+  const filled = (
+    store: ReturnType<typeof createBuilderStore>,
+    over: Partial<BuilderSource> = {},
+    extra: object = {},
+  ) => {
+    const { nodes, edges } = graph(store);
+    return source({
+      version: 4,
+      updated_at: later,
+      settings: { queries_per_month: 1000, origin: null },
+      nodes: nodes.map((node) =>
+        node.type === "chunker"
+          ? {
+              ...node,
+              label: null,
+              config: {
+                primary: "recursive",
+                techniques: [],
+                ...node.config,
+                ...extra,
+              },
+            }
+          : node,
+      ),
+      edges,
+      ...over,
+    });
+  };
+  const defaults = (type: string, key: string) =>
+    type === "chunker" && key === "primary" ? "recursive" : undefined;
+  const openAt = () =>
+    createBuilderStore(source({ version: 3 }), { defaults });
+
+  it("keeps the undone edit when an undo leaves nothing unsaved", () => {
+    const store = openAt();
+    const state = () => store.getState();
+    state().updateConfig("chunker-1", { chunk_size: 300 });
+    state().syncServer(
+      source({ name: "Elsewhere", version: 4, updated_at: later }),
+    );
+    state().undo();
+    expect(state()).toMatchObject({
+      name: "First",
+      stale: true,
+      dirty: false,
+      otherVersion: 4,
+    });
+    state().redo();
+    expect(state().nodes[1].data.config).toMatchObject({ chunk_size: 300 });
+    expect(state()).toMatchObject({ stale: true, dirty: true });
+  });
+
+  it.each([
+    ["what was last sent", true],
+    ["what is shown", false],
+  ])("counts a copy equal to %s as saved", (_, sent) => {
+    const store = openAt();
+    const state = () => store.getState();
+    state().updateConfig("chunker-1", { overlap: 1 });
+    if (sent) state().noteSent(contentOf(state()));
+    state().syncServer(filled(store));
+    expect(state()).toMatchObject({
+      dirty: false,
+      stale: false,
+      version: 4,
+    });
+    expect(state().past).toHaveLength(1);
+  });
+
+  it("keeps later edits unsaved when the lost save arrives", () => {
+    const store = openAt();
+    const state = () => store.getState();
+    state().updateConfig("chunker-1", { overlap: 1 });
+    state().noteSent(contentOf(state()));
+    const copy = filled(store);
+    vi.advanceTimersByTime(600);
+    state().updateConfig("chunker-1", { overlap: 2 });
+    state().syncServer(copy);
+    expect(state()).toMatchObject({ dirty: true, stale: false, version: 4 });
+    state().undo();
+    expect(state().dirty).toBe(false);
+  });
+
+  it("does not count a copy with another value in a field not sent", () => {
+    const store = openAt();
+    store.getState().updateConfig("chunker-1", { overlap: 1 });
+    store.getState().noteSent(contentOf(store.getState()));
+    store.getState().syncServer(filled(store, {}, { primary: "sentence" }));
+    expect(store.getState()).toMatchObject({ stale: true, dirty: true });
+  });
+
+  it("ignores an answer older than the last save", () => {
+    const store = openAt();
+    const state = () => store.getState();
+    state().updateConfig("chunker-1", { overlap: 1 });
+    state().markSaved(
+      contentOf(state()),
+      filled(store, { updated_at: latest }),
+    );
+    // A project change answered after the save that followed it.
+    state().syncServer(
+      source({ version: 3, updated_at: later, project_id: "old" }),
+    );
+    expect(state()).toMatchObject({
+      dirty: false,
+      stale: false,
+      version: 4,
+      projectId: null,
+    });
+    expect(state().past).toHaveLength(1);
+  });
+
+  it("follows the version when the graph comes back as it was", () => {
+    const store = openAt();
+    store.getState().syncServer(source({ version: 5, updated_at: later }));
+    expect(store.getState()).toMatchObject({ version: 5, stale: false });
+  });
+
+  it("keeps a newer copy that arrived before the save was answered", () => {
+    const store = openAt();
+    const state = () => store.getState();
+    state().updateConfig("chunker-1", { overlap: 1 });
+    const sent = contentOf(state());
+    const answer = filled(store);
+    state().noteSent(sent);
+    vi.advanceTimersByTime(600);
+    state().updateConfig("chunker-1", { overlap: 2 });
+    state().syncServer(
+      source({ name: "Theirs", version: 5, updated_at: latest }),
+    );
+    state().markSaved(sent, answer);
+    expect(state()).toMatchObject({
+      stale: true,
+      version: 4,
+      otherVersion: 5,
+    });
   });
 });
 
