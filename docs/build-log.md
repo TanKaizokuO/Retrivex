@@ -1883,3 +1883,55 @@ Follow-ups:
 - Retry while the server is still storing the cancelled upload could store a file twice.
 - With a 409 for a second analysis (P38a), the rules run should follow the running job as the AI run does.
 - `components/builder` and `app/pipelines` were not on this base, so they were not checked; `app/analyze` was, with nothing to report.
+
+## P38b — Docker images, compose stack, demo seed, smoke test — DONE
+
+Features: X-DEMO-01.
+
+- `retrivex migrate` and `retrivex seed-demo [--reset]`; the seed (project, nine documents, chunks, questions, an
+  evaluation, a benchmark, a pipeline) runs its own jobs on the offline models, whatever providers are configured.
+- `make demo`: `compose.yaml` now runs db, a one-shot `migrate` step, API, worker, web and Caddy (the only published
+  port, `127.0.0.1:3000`). `scripts/demo-env.sh` writes `.env.demo` once with random secrets. `make e2e` runs
+  `scripts/smoke-stack.sh`: a fresh stack as `retrivex-smoke` on 3100, nine Playwright tests, then `down -v`.
+- One new dev dependency, `@playwright/test` 1.62.1 (the version whose Chromium was already installed). Frozen file
+  changed, as planned: `frontend/next.config.ts` (`output: "standalone"`).
+
+Deviations and decisions:
+- **No internal `data` network:** API, worker and migrate join the default network, where `db` already is, so that the
+  `db` service and its network stay as they were (`make db-up` does not recreate the container: same config hash).
+  Web and proxy cannot reach the database; the database container is not cut off from outbound traffic.
+- **Lower child caps in the stack** than P38a's defaults: extraction 2 x 512 MB, compute 1 x 1024 MB (server-wide
+  settings still win). Container limits: API 3 GB, worker 3 GB, web 1.5 GB, proxy 256 MB. API and worker: parent about
+  0.5 GB + 2 x (0.15 + 0.5) + 1 x (0.15 + 1) GB = about 3 GB, each process counting its own slots.
+- **HTTP/1.1 only:** the demo is plain HTTP on loopback and browsers use HTTP/2 only with TLS. `deploy/Caddyfile` says
+  how to serve a host name with TLS; nothing was bought or registered.
+- `pnpm start` is unchanged and still serves; Next warns that it is not how to run a standalone build.
+
+Measured in the containers (16 cores, other work running):
+- Memory: five 19.5 MB text files to `/analyze/corpus` end in 422 `analysis_limit` after 55 s; two such requests at
+  once likewise. API peak 1,861 MB of 3 GB, no kill, no restart, a small analysis works afterwards.
+- Web while 495 MB passes through in one batch: 46 MB at start, about 0.6 GB after one, 1.1 GB after two at once. Seven
+  single uploads in a row stayed at 0.6 GB. The memory is kept (`MALLOC_ARENA_MAX=2` changed nothing). At a 1 GB limit
+  it hit the limit and swapped, hence 1.5 GB.
+- Absolute-form request: 400 from Caddy. Twenty-one failed sign-ins, each with another forged `X-Forwarded-For`: 429;
+  at the same moment another source address got 401.
+- `docker compose stop api` with a job's event stream open: the stream ends after 20.3 s, the command after 20.9 s
+  (grace 30 s), and the job, which runs in the worker, completes. A worker stopped in the middle of a chunking job takes
+  it up again 63 s after it starts (second attempt) and completes it.
+
+Acceptance: `make check` (2,215 backend unit, 654 frontend, contract unchanged); the six integration files touched or
+close to the change (51 passed), not the whole suite; `pnpm build`; `docker compose config -q`; `make demo` from no
+volumes leaves a clean tree; `make e2e` from no volumes, 9 of 9 passed.
+
+Not verified: TLS, a real host name or a second proxy in front; arm64; a real model or provider; the worker's memory
+under its own worst case (two extractions and one compute child at once); more than one API or worker process; the
+stack on macOS or Windows.
+
+Follow-ups:
+- Web proxy (`src/server/api-proxy.ts`): when the API refuses an upload before reading it, the web server sometimes
+  answers 502 "The upload was interrupted" instead of the API's answer (seen once for a third simultaneous upload).
+- Web: find why a batch upload's memory is kept, before the storage or upload limits are raised or many users share it.
+- The worker does not handle SIGTERM: a job it was running waits for the heartbeat to expire before it starts again,
+  and evaluation and benchmark jobs, which have one attempt, fail.
+- A later phase can reuse `services/demo_seed.py` (`seed_demo`), `services/project_removal.py`, `scripts/demo-env.sh`,
+  `scripts/smoke-stack.sh` and `frontend/e2e/smoke.spec.ts`.
