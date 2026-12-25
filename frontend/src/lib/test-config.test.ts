@@ -1,4 +1,4 @@
-// covers: F-QRY-03, F-UI-39
+// covers: F-QRY-03, F-UI-55
 import { describe, expect, it } from "vitest";
 
 import { scoreInsight, testConfigFrom, type TestNode } from "@/lib/test-config";

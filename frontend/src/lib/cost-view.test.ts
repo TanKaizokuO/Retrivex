@@ -1,4 +1,4 @@
-// covers: F-CST-04, F-UI-41
+// covers: F-UI-57
 import { describe, expect, it } from "vitest";
 
 import { costChip, partRows, totalRows } from "@/lib/cost-view";

@@ -1,4 +1,4 @@
-// covers: F-PIP-08, F-UI-37
+// covers: F-UI-35, F-UI-53
 import { describe, expect, it } from "vitest";
 
 import type { Recommendation, Vocabulary } from "@/lib/api/types";
