@@ -44,11 +44,13 @@ type Preset = keyof typeof PRESETS;
 
 function RunForm({
   projects,
+  projectsNote,
   initialProject,
   onCancel,
   onStarted,
 }: {
   projects: Project[];
+  projectsNote?: string;
   initialProject: string;
   onCancel: () => void;
   onStarted: (run: BenchmarkSummary) => void;
@@ -57,8 +59,15 @@ function RunForm({
   const [datasetId, setDatasetId] = useState("");
   const [preset, setPreset] = useState<Preset>("quick");
   const [name, setName] = useState("");
+  // The project's datasets and those without a project: both can be run against it.
   const datasets = $api.useQuery("get", "/api/v1/datasets", {
-    params: { query: { per_page: 100 } },
+    params: {
+      query: {
+        project_id: projectId,
+        include_unassigned: true,
+        per_page: 100,
+      },
+    },
   });
   const start = $api.useMutation(
     "post",
@@ -66,10 +75,11 @@ function RunForm({
     { meta: { silent: true }, onSuccess: onStarted },
   );
 
-  // A dataset without a project can be run against any project.
-  const usable = (datasets.data?.items ?? []).filter(
-    (d) => d.project_id === null || d.project_id === projectId,
-  );
+  const usable = datasets.data?.items ?? [];
+  const cut =
+    datasets.data && datasets.data.total > usable.length
+      ? `Only ${usable.length} of ${datasets.data.total} datasets are listed: this project's first, then those without a project.`
+      : null;
   const dataset = usable.find((d) => d.id === datasetId) ?? usable[0];
 
   const submit = (event: FormEvent) => {
@@ -87,7 +97,7 @@ function RunForm({
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
-      <Field label="Project" required>
+      <Field label="Project" hint={projectsNote} required>
         <Select
           value={projectId}
           onChange={(event) => {
@@ -108,13 +118,16 @@ function RunForm({
       ) : !datasets.data ? (
         <LoadingState label="Loading datasets" />
       ) : !dataset ? (
-        <p>
-          This project has no dataset.{" "}
-          <Link className="link" href="/datasets">
-            Import or generate one
-          </Link>
-          .
-        </p>
+        <div className="flex flex-col gap-1">
+          <p>
+            This project has no dataset.{" "}
+            <Link className="link" href="/datasets">
+              Import or generate one
+            </Link>
+            .
+          </p>
+          {cut && <p className="text-xs text-muted">{cut}</p>}
+        </div>
       ) : (
         <div className="flex flex-col gap-1">
           <Field label="Dataset" required>
@@ -131,9 +144,7 @@ function RunForm({
           </Field>
           <p className="text-xs text-muted">
             Dataset source: <Badge>{dataset.source}</Badge>
-            {datasets.data.total > datasets.data.items.length
-              ? ` Only the ${datasets.data.items.length} most recently updated datasets are listed.`
-              : ""}
+            {cut ? ` ${cut}` : ""}
           </p>
         </div>
       )}
@@ -195,6 +206,7 @@ export function RunDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projects: Project[];
+  projectsNote?: string;
   initialProject: string;
   onStarted: (run: BenchmarkSummary) => void;
 }) {

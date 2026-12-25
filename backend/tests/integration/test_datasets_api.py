@@ -396,3 +396,100 @@ async def test_sample_queries_fill_with_doc_type_for_a_tiny_project(
     sources = [q["source"] for q in queries]
     assert sources[0] == "content_sample" and "doc_type" in sources
     assert sources == sorted(sources, key=["ai_profile", "content_sample", "doc_type"].index)
+
+
+# -- review F4 ---------------------------------------------------------------------------------
+
+
+async def _import(
+    client: httpx.AsyncClient, headers: dict[str, str], rows: list[dict[str, Any]], **data: str
+) -> httpx.Response:
+    content = "".join(json.dumps(row) + "\n" for row in rows).encode()
+    return await client.post(
+        f"{D}/import",
+        data={"name": "d", **data},
+        files={"file": ("d.jsonl", content)},
+        headers=headers,
+    )
+
+
+async def test_import_refuses_more_items_than_an_edit_may_send(
+    client: httpx.AsyncClient,
+    signup,  # type: ignore[no-untyped-def]
+) -> None:
+    h = await signup()
+    rows = [{"id": str(i), "group": "g", "question": "q"} for i in range(2001)]
+    refused = await _import(client, h, rows)
+    assert refused.status_code == 400, refused.text
+    message = refused.json()["error"]["message"]
+    assert "2000" in message and "2001" in message
+    assert (await client.get(D, headers=h)).json()["total"] == 0
+
+    accepted = await _import(client, h, rows[:2000])
+    assert accepted.status_code == 201, accepted.text
+    items = accepted.json()["items"]
+    smaller = await client.patch(
+        f"{D}/{accepted.json()['id']}", json={"items": items[1:]}, headers=h
+    )
+    assert smaller.status_code == 200, smaller.text
+
+
+async def test_import_refuses_a_dataset_no_edit_could_send_back(
+    client: httpx.AsyncClient,
+    signup,  # type: ignore[no-untyped-def]
+) -> None:
+    """Under 10 MB as a file, over the 8 MB a JSON request may be."""
+    h = await signup()
+    rows = [{"id": str(i), "group": "g", "question": "q" * 8_600} for i in range(1000)]
+    refused = await _import(client, h, rows)
+    assert refused.status_code == 400, refused.text
+    assert "8 MB" in refused.json()["error"]["message"]
+    assert (await client.get(D, headers=h)).json()["total"] == 0
+
+
+async def test_a_nul_character_is_refused_on_import_create_and_update(
+    client: httpx.AsyncClient,
+    signup,  # type: ignore[no-untyped-def]
+) -> None:
+    h = await signup()
+    bad = {**ITEM, "question": "a\x00b"}
+
+    imported = await _import(client, h, [ITEM, {**bad, "id": "q2"}])
+    assert imported.status_code == 400, imported.text
+    assert "line 2" in imported.json()["error"]["message"]
+    assert "question" in imported.json()["error"]["message"]
+    for field in ("name", "description"):
+        resp = await _import(client, h, [ITEM], **{field: "a\x00b"})
+        assert resp.status_code == 400, resp.text
+        assert field in resp.json()["error"]["message"]
+
+    for body in ({"name": "a\x00"}, {"name": "a", "description": "\x00"}):
+        assert (await client.post(D, json=body, headers=h)).status_code == 422
+    assert (await client.post(D, json={"name": "a", "items": [bad]}, headers=h)).status_code == 422
+    did = (await client.post(D, json={"name": "a"}, headers=h)).json()["id"]
+    for body in ({"name": "a\x00"}, {"description": "\x00"}, {"items": [bad]}):
+        assert (await client.patch(f"{D}/{did}", json=body, headers=h)).status_code == 422
+
+
+async def test_the_list_can_give_a_projects_datasets_with_the_unassigned_ones(
+    client: httpx.AsyncClient,
+    signup,  # type: ignore[no-untyped-def]
+) -> None:
+    a = await signup("a@example.com")
+    b = await signup("b@example.com")
+    mine = (await client.post(P, json={"name": "mine"}, headers=a)).json()["id"]
+    other = (await client.post(P, json={"name": "other"}, headers=a)).json()["id"]
+    # The project's dataset is the oldest, so every other one is more recently updated.
+    for name, project in (("of mine", mine), ("of other", other), ("unassigned", None)):
+        body = {"name": name, "project_id": project}
+        assert (await client.post(D, json=body, headers=a)).status_code == 201
+
+    params = {"project_id": mine, "include_unassigned": "true", "per_page": "1"}
+    first = (await client.get(D, params=params, headers=a)).json()
+    assert first["total"] == 2 and [d["name"] for d in first["items"]] == ["of mine"]
+    both = (await client.get(D, params={**params, "per_page": "100"}, headers=a)).json()
+    assert [d["name"] for d in both["items"]] == ["of mine", "unassigned"]
+    only = (await client.get(D, params={"project_id": mine}, headers=a)).json()
+    assert [d["name"] for d in only["items"]] == ["of mine"]
+    # Another user's project is not found.
+    assert (await client.get(D, params=params, headers=b)).status_code == 404

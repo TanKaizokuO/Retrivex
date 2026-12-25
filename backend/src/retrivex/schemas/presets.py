@@ -1,17 +1,29 @@
 """Preset request and response schemas (F-PRE-02, F-PRE-03)."""
 
 import uuid
-from typing import Annotated, Self
+from typing import Annotated, Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
-from retrivex.pipeline.schema import RerankerConfig, StrictModel
+from retrivex.pipeline.limits import MAX_BODY_BYTES, Oversize, config_values, json_size
+from retrivex.pipeline.schema import RerankerConfig, StoredModel, StrictModel, too_large
 from retrivex.presets.graph import ExpectedMetrics, PresetCategory, PresetConfiguration
 from retrivex.schemas.pipelines import ValidationOut
 
 Item = Annotated[str, Field(min_length=1, max_length=200)]
 Items = Annotated[list[Item], Field(max_length=30)]
+
+
+def _check_body(data: Any, key: str) -> None:
+    """The size caps of a body that holds a preset configuration under `key`."""
+    if not isinstance(data, dict):
+        return
+    configuration = data.get(key)
+    if isinstance(configuration, dict):
+        too_large(config_values(configuration.get("retriever"), configuration.get("reranker")))
+    if json_size(data, MAX_BODY_BYTES) > MAX_BODY_BYTES:
+        too_large(Oversize("body", MAX_BODY_BYTES, "the request body"))
 
 
 class PresetSummaryOut(BaseModel):
@@ -44,7 +56,7 @@ class RecommendedModelOut(BaseModel):
     reason: str | None
 
 
-class RecommendedRerankerOut(BaseModel):
+class RecommendedRerankerOut(StoredModel):
     config: RerankerConfig
     available: bool
     reason: str | None
@@ -59,7 +71,7 @@ class RecommendedOut(BaseModel):
     llm_model: RecommendedModelOut | None
 
 
-class PresetOut(PresetSummaryOut):
+class PresetOut(PresetSummaryOut, StoredModel):
     """`limitations`: what the preset's name or the product spec promises and this build does not
     do. `edited`: an admin changed it, so seeding no longer updates it."""
 
@@ -85,6 +97,10 @@ class PresetUpdate(StrictModel):
     configuration: PresetConfiguration | None = None
     is_public: bool | None = None
 
+    @classmethod
+    def check_size(cls, data: Any) -> None:
+        _check_body(data, "configuration")
+
     @model_validator(mode="after")
     def _not_null(self) -> Self:
         for name in self.model_fields_set - {"description"}:
@@ -103,6 +119,10 @@ class PresetApply(StrictModel):
     project_id: uuid.UUID | None = None
     config_override: PresetConfiguration | None = None
     use_recommended: bool = False
+
+    @classmethod
+    def check_size(cls, data: Any) -> None:
+        _check_body(data, "config_override")
 
     @model_validator(mode="after")
     def _one_configuration(self) -> Self:

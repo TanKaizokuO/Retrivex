@@ -12,11 +12,13 @@ type Mode = "auto" | "offline" | "llm";
 
 function SynthesizeForm({
   projects,
+  projectsNote,
   initialProject,
   onStarted,
   onCancel,
 }: {
   projects: Project[];
+  projectsNote?: string;
   initialProject: string;
   onStarted: (jobId: string) => void;
   onCancel: () => void;
@@ -44,7 +46,7 @@ function SynthesizeForm({
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-3">
-      <Field label="Project" required>
+      <Field label="Project" hint={projectsNote} required>
         <Select
           value={projectId}
           onChange={(event) => {
@@ -124,6 +126,7 @@ export function SynthesizeDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projects: Project[];
+  projectsNote?: string;
   initialProject: string;
   onStarted: (jobId: string) => void;
 }) {

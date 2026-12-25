@@ -202,9 +202,20 @@ async def test_a_run_reports_every_node_and_leaks_no_checkpoint(
     worker: Worker,
     env: tuple[Headers, str],
     caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     headers, project = env
     secret = "zebraquery refunds"
+    held: dict[str, Any] = {}  # the checkpoints as they were before the run ended
+    finish = pipeline_service._finish
+
+    async def spy(ctx: JobContext, run: PipelineRun, *rest: Any) -> None:
+        async with ctx.sessionmaker() as session:
+            column = select(PipelineRun.checkpoints).where(PipelineRun.id == run.id)
+            held.update((await session.execute(column)).scalar_one())
+        await finish(ctx, run, *rest)
+
+    monkeypatch.setattr(pipeline_service, "_finish", spy)
     pipeline = await create(client, headers, linear(reranker={}), project)
     caplog.set_level(logging.DEBUG, logger="retrivex")
     started = await start(client, headers, pipeline, query=secret)
@@ -248,15 +259,18 @@ async def test_a_run_reports_every_node_and_leaks_no_checkpoint(
     assert listed["items"][0]["id"] == accepted["run_id"]
     assert listed["items"][0]["total_cost_usd"] == 0.0
 
-    # checkpoints hold full chunk text and appear in no response
+    # checkpoints hold full chunk text, are dropped once the run completes and appear in no
+    # response
     async with app.state.sessionmaker() as session:
-        checkpoints = (
+        stored_checkpoints = (
             await session.execute(
                 select(PipelineRun.checkpoints).where(
                     PipelineRun.id == uuid.UUID(accepted["run_id"])
                 )
             )
         ).scalar_one()
+    assert stored_checkpoints == {}
+    checkpoints = held
     assert set(checkpoints) == set(result["node_states"])
     retriever_id = next(i for i, s in result["node_states"].items() if s["type"] == "retriever")
     saved = nodes.load_value("retriever", checkpoints[retriever_id])

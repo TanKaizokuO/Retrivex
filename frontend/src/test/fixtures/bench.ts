@@ -139,6 +139,7 @@ export function cell(
     metrics: mrr === null ? {} : { "mrr@10": mrr },
     latency_ms: {},
     cost: { per_query_usd: cost },
+    stub_llm: false,
     ...extra,
   };
 }

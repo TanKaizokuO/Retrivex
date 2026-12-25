@@ -158,3 +158,59 @@ def test_a_held_out_document_is_never_in_sample(tmp_path: Path) -> None:
 
 def test_nothing_committed_loads_nothing(tmp_path: Path) -> None:
     assert committed.load_committed(tmp_path / "missing") == []
+
+
+# -- review F4: the stub mark, per cell --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("config", "llm", "want"),
+    [
+        # Written before cells recorded who scored them: the specification decides.
+        ({"reranker": {"name": "llm_pointwise"}}, "fake", True),
+        ({"reranker": {"name": "llm"}}, "fake", True),
+        ({"reranker": {"name": "cascade", "parameters": {}}}, "fake", True),
+        (
+            {"reranker": {"name": "cascade", "parameters": {"stages": [{"method": "bm25"}]}}},
+            "fake",
+            False,
+        ),
+        (
+            {"reranker": {"name": "contextual", "parameters": {"base": "llm_listwise"}}},
+            "fake",
+            True,
+        ),
+        (
+            {
+                "reranker": {
+                    "name": "lost_in_middle",
+                    "parameters": {"pre_reranker": {"method": "cascade"}},
+                }
+            },
+            "fake",
+            True,
+        ),
+        ({"retriever": {"name": "hyde"}, "reranker": {"name": "none"}}, "fake", True),
+        ({"retriever": {"name": "hybrid"}, "reranker": {"name": "bm25"}}, "fake", False),
+        ({"reranker": {"name": "llm_pointwise"}}, "anthropic", False),
+        ({"reranker": {"name": "llm_pointwise"}}, None, False),
+        ({}, "fake", False),
+        # Recorded: that decides, whatever the specification says.
+        ({"reranker": {"name": "cascade"}, "scored_by": ["retrivex"]}, "fake", False),
+        ({"reranker": {"name": "bm25"}, "scored_by": ["fake"]}, "fake", True),
+        ({"reranker": {"name": "llm_pointwise"}, "scored_by": ["anthropic"]}, "anthropic", False),
+    ],
+)
+def test_the_stub_mark_of_a_cell(config: dict[str, Any], llm: str | None, want: bool) -> None:
+    assert committed.stub_llm(config, llm) is want
+
+
+def test_the_report_says_per_cell_whether_the_stub_scored_it(built: dict[str, Any]) -> None:
+    """The committed sweep records no provider per cell and still loads."""
+    configs = _document("default")["configs"]
+    assert not any("scored_by" in c for c in configs)
+    served = built["sweeps"][0]["configs"]
+    assert [c["stub_llm"] for c in served] == [
+        c["reranker"]["name"] == "llm_pointwise" for c in configs
+    ]
+    assert any(c["stub_llm"] for c in served)

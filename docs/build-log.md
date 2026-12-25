@@ -1445,6 +1445,40 @@ Follow-ups:
 - Bump `version` in a preset file whenever its content changes, or existing databases keep the old row.
 - There is no way to return an edited builtin to the file's content, or to create or delete user presets.
 
+## A10 — fixes: pipelines and presets (review A10) — DONE
+
+All nine findings. Migration `0011`; no new dependency.
+
+- **Graph sizes (1).** Compact JSON as JSONB prints it: 8 KB for `filters.metadata` and for `parameters`, 256 KB for a graph (nodes, edges, settings), 2,000 characters for `description`, checked in `pipeline/limits.py` before anything else walks the value, on every route that takes a graph or a part of one. Unstorable values are looked for once, at the top level, and never on output. A graph already stored above the limits can be read, renamed, replaced and deleted; saving or running it as it is gives a 422 naming the field and the limit. All ten builtin presets pass.
+- **Findings reports (2).** At most `MAX_LISTED_ERRORS` findings plus one `findings_left_out`; `parse_graph` runs in the worker thread. Pydantic still builds every error first; the size caps bound that.
+- **Embedding model (3).** A pipeline run and a chunk run store the new model only when every chunk of the project has a vector of it; the chunking config is still stored when the chunks change. `/query` answers `degraded` with a count when it used vectors and some chunks (of the listed documents, if the query lists any) have none of its model.
+- **Listed documents (4).** In `documents` mode the chunker node also gives the listed documents' chunks vectors of the project's model when that is not the run's (output `project_model`); the call estimate and `replaces_project_chunks` say so. An unusable project model fails the node before any chunk is replaced.
+- **Listings (5).** `node_count` comes from `jsonb_array_length`; pipeline and version lists load no graph. `GET /jobs` returns `result: null` and only the scalar `payload` values of at most 1 KB (`project_id` among them); `GET /jobs/{id}` is unchanged.
+- **Stored text (6).** A completed run drops its checkpoints (only a resume reads them). Deleting a project empties the checkpoints, node outputs, answer texts and citations of its runs, and the `result` of its `pipeline.execute` jobs. 0011 does the same for existing rows.
+- **Fallbacks (7).** Each answer has `notes` and is `partial` when a node upstream fell back; the run output has `status` and `notes`. The run's `status` column stays `completed`. Outputs stored before this read as `ok`.
+- **Dates (8).** `date_after` / `date_before` take ISO dates and date-times only; a bare day as `date_before` covers that day; a date-time with a zone is compared in UTC. Both search backends share `retrieval.base.date_bound`. A graph stored earlier with a free-text date can still be read; saving or running it is refused.
+- **Indexes (9).** `pipeline_version_id` of `pipeline_runs` and `execution_logs`.
+
+Why the model switch is safe (3). The project row changes only after the last vector, under the job's lease and a lock on the row. A crash, cancel, provider failure or daily cap before that leaves the old model; a retry or resume embeds only what is missing and then switches. When the chunking and the model change together and the run stops, the re-chunked documents have no vector of the old model: the old model is kept all the same, keyword search still finds them, and `/query` says `degraded`. Only the chunker's own embedder switches, only in `project` mode. A project indexed for the first time whose run stops halfway keeps the model it had, so vector search finds nothing until the run is repeated, and says why.
+
+Acceptance: `make check` green (2032 backend unit, 325 frontend tests); `pnpm build`. The pipeline, preset, chunk, query, job, project, evaluation, budget and migration integration files over three databases: 484 tests, one of which asserted the old checkpoint behaviour and passed after the change below. The new tests of each finding failed on the old code first (`test_graph_limits.py` unit and integration, `test_index_safety.py`, a date case in `retrieval_contract.py`, an estimate in `test_pipeline_calls.py`).
+
+Before and after, the reviewer's reproductions on this machine (request time / longest event-loop stall):
+- 3.9 MB of `[{}]` in a filter, `POST /pipelines`: 201 in 12.5 s / 7.0 s, peak memory 619 MB; now 422 in 0.14 s / 0.07 s.
+- One node with 700,000 unknown keys, validate: 200 in 7.3 s / 5.0 s, 83.2 MB answer, 1,646 MB; now 422 in 0.50 s / 0.47 s, under 400 MB for the whole script.
+- `GET /jobs`, 10 jobs of 7 MB: 70.0 MB; now under 0.1 MB. `GET /pipelines`, 10 stored graphs of 7.6 MB: 2.1 s; now 0.09 s.
+
+Changed expectations in existing tests: in `test_a_run_reports_every_node_and_leaks_no_checkpoint` the stored checkpoints of the completed run are now `{}`; its checkpoint checks run on a copy read before the run ends.
+
+Not verified: no real provider (paid calls of the new embedding step only as an estimate); no browser; migration 0011 only on test databases; `make test-int` as a whole not run.
+
+Follow-ups:
+- UI (P34 to P36): show answer `partial` and `notes`; a `null` job `result` in the list; the new 422s. During a chunk run that changes the model, `GET /chunk-status` without `embedding_model` reports the old model: pass the new one.
+- `/pipeline/execute` results have no run-level `notes`; a fallback shows on the node output.
+- Other job results that may quote documents (self-test, AI analysis, evaluations) are not cleared when a project is deleted.
+- Dates stored in chunk metadata are still compared as text; a zone in them is not converted.
+- The `file_type` and metadata filters are not applied to the count behind the `degraded` note.
+
 ## P27 — code export — DONE
 
 Features: F-EXP-01, F-EXP-02, F-EXP-03, F-EXP-04, F-EXP-05. No migration, no new dependency (jinja2 was already
@@ -1549,6 +1583,68 @@ Not verified: a screen reader; Firefox and Safari (the table's keyboard scrollin
 Follow-ups:
 - `Tabs` with a count has the accessible name "Chunking8", without a space.
 - Unrelated to this page: with no `local` extra, the default reranker (`cross_encoder`) is listed as unavailable.
+
+## P33 — Chunk visualizer (text mode) and live preview — DONE
+
+Features: F-UI-27, F-UI-28, F-UI-30, F-UI-31, F-UI-32. Phase plan `P33.md`. No backend, schema, contract or dependency change, and no frozen file.
+
+- **`/visualizer`:** a document's extracted text with its chunks in colour, overlaps drawn once and striped, a chunk detail panel, all nine chunkers from the vocabulary, stored chunks or a preview, a project run for a document over 200,000 characters, and a "Typed text" tab with the live preview. `?documentId=&method=&size=&overlap=&autorun=1` is validated; a bad value is ignored with a notice.
+- **For P31:** `visualizerUrl` and `parseVisualizerParams` in `lib/chunk-config.ts`; `VISUALIZER_READY` is now in `lib/features.ts`.
+- **For P34:** `ChunkConfigPanel`, `chunkers`, `configFor`, `validateChunkConfig`, `needsModel`, and `useLatestRequest` (only the newest request's answer is kept).
+- **For P35:** `LivePreview({config, onApply?})`, independent of the page; `TextChunkView` and `CodePointText`.
+
+Acceptance: `make check` (backend 2076 passed, 2 deselected; frontend 437 tests in 40 files, 438 with a 409 test added after it) and `pnpm build`. By hand on the production build (web 3133, API 8133, database `rtx_p25_1`, stub model) in headless Chrome: the sample document through all 9 methods; emoji, combining characters and CRLF (every drawn chunk equals the answer's text); 230,000 characters in a project (confirm, job, all pages, parts) and without one (Run disabled); a failed document; an unknown id; bad URL values; quick setting changes on a slowed network; an offline preview and Retry; keyboard-only selection of overlapping chunks; autorun once, also after leaving and returning; light and dark at 360 and 1280 px; the "Build pipeline" body accepted by `POST /pipelines` with and without a project. The console shows only the provoked 401, 404 and offline errors, and 404s for the prefetch of `/analyze` and `/pipelines`, which are not built yet.
+
+Timing, 199,990 characters, median of 3 runs on a busy machine (load about 5), click to painted / response to painted: recursive 512/50 (707 chunks) 130 / 71 ms; fixed 64/16 (4,167 chunks) 153 / 60 ms; fixed 32/16 (12,499 chunks) 420 / 103 ms. Selecting by click, Next or arrow key: about 31 ms (two frames, the floor of the method); a jump to another part at most 91 ms.
+
+Deviations and decisions (where the plan and the code differed, the code was used):
+- The preview takes `document_id` (R7, A2-9), so the page does not send the document's text.
+- Overlap may be at most half the size (and the window), not just less than it. The API checks the default overlap of 50 also for methods that ignore it, so the page sends `overlap: 0` for those when the size is under 100.
+- Stored chunks are shown first for any document that has them, with a note when the panel's settings differ. A change of settings drops a preview and the selection.
+- Past 3,000 segments or 200,000 characters only 50,000 characters are in the page at a time ("Previous part", "Next part").
+- `embed_text` is left out of the metadata rows: it repeats the context and the text.
+- "Build pipeline" is hidden until P34 sets `BUILDER_READY`.
+- Next shows a hidden, preserved page the search params of the open page. The visualizer keeps its own, or leaving it would empty it.
+
+Not verified: the whole `make test-int` (no backend change); "Build pipeline" by clicking on the real stack (hidden; unit test, and its body by API); a document still being processed and the 409 of a running chunk job (unit tests only); more than 100 documents in the picker; Copy by hand; a screen reader; a real touch device; Firefox and Safari; any paid provider. P31's "Continue" link is not built, so nothing links here with `autorun` yet.
+
+Follow-ups:
+- Other pages that read `useSearchParams` while preserved see the open page's params too; `/guide` and the project pages have not been checked for it.
+- Stored chunks do not record `window_size`, `min_chunk_size` or `threshold_percentile`; the page says so.
+
+## F4 fixes — review of the benchmark and dataset pages — DONE
+
+All 12 findings (4 MEDIUM, 8 LOW) of the F4 review. No migration, no new dependency; API contract regenerated. `bench/results/` and `docs/benchmark-report.md` are untouched and no figure changed.
+
+- **FlashRank (1).** Everywhere the benchmarks page names it, the label reads "flashrank (BM25 in this build)": `displayLabel` in `lib/bench.ts`, for display only.
+- **Editor closing (2).** Escape, a click outside, Cancel and Close ask before changes are discarded. Nothing closes it while a save runs, a failed save keeps the text, and a finished save closes only the item it saved.
+- **Stale copy (3).** A save reads the item first; if its content differs from the copy the editor started from, nothing is written, the typed text stays and "Load the current version" is offered. Changes to other items do not count.
+- **Import limits (4).** More than 2000 items is a 400 naming the limit and the number found.
+- **JSONL lines (5).** `parse_jsonl` splits on `\n` only, so U+2028, U+2029 and U+0085 inside a string no longer cut a line. A test checks that every committed golden file parses as before.
+- **NUL (6).** Refused in every stored text field of an item and in a dataset's name and description (400 on import, 422 on create and update), naming the line or field. A synthesized pair with one is counted as rejected.
+- **Import dialog (7).** Closing it aborts the upload and navigates nowhere; a second submit sends nothing.
+- **Damaged held-out files (8).** The page says the result "could not be read" and still that the recommender is not shown to beat the fixed default.
+- **Hidden charts (9).** `accessibilityLayer={false}`: no keyboard stop inside `aria-hidden`.
+- **Stub mark (10).** `BenchConfigSummary.stub_llm`, decided by the server per cell from the providers that scored it (`ConfigResult.scored_by`); shown in the tables, lists and tooltip. A result file without `scored_by` is marked when its run used the stub and the configuration calls the model.
+- **Cut lists (11).** `GET /datasets` takes `include_unassigned` with `project_id` (owner-checked); the run dialog asks for the chosen project's datasets. Project and dataset selectors say when they are cut.
+- **Run list (12).** Refreshes every 3 s while a listed run is pending or running and the tab is shown.
+
+Found by hand and fixed: closing the item editor left the keyboard nowhere, because the Edit button was disabled while the item was read (also so before this round).
+
+Acceptance: `make check` green (2063 backend unit, 2 deselected; 370 frontend tests in 31 files); `pnpm build`; the integration files of the datasets, benchmark runs, benchmark report and extraction limits 52 passed. The new tests of the findings failed on the old code first (the golden-file and CRLF guards pass on both, by design). By hand on the production build (web 3431, API 8431, database `rtx_p37_1`, stub model) in headless Chrome: `/benchmarks` signed out in light and dark at 1280 and 360 px (no bare "flashrank", no horizontal page scroll, stub mark in the tooltip, 21 Tab stops with none inside hidden content); signed in: an import submitted twice (one request), Escape, a click outside, Cancel and Discard with focus returned, the same and another item changed from a second tab, an import cancelled mid-upload (nothing stored), and a 36-configuration run watched in the list without selecting it from "1 of 36" to "Completed 36 of 36", after which the list was not asked again. The page's 1327 figures and labels were compared with `bench/results/` by the reviewer's script: 0 differences. Console: only the signed-out `/auth/me` 401 and the prefetch 404s of pages not built yet.
+
+Changed expectations in existing tests: in `bench.test.tsx` the stub cell of "sorts by a head, ..." now says `stub_llm: true` (decision 10: the label no longer decides) and the `llmProvider` prop is gone there and in `hitk-chart.test.tsx`; the `cell()` fixture has `stub_llm: false`.
+
+Not verified: a screen reader; Firefox and Safari; a real touch device. No tooltip of a `flashrank` point was reached by hovering (they lie under the `bm25` points with the same values); the unit test covers its text. `make test-int` was not run in full.
+
+Deviations and decisions:
+- An import is also refused (400) when its items would not fit the JSON body limit (8 MB) of an edit, since such a dataset could never be edited.
+- A foreign `project_id` with `include_unassigned` is 404.
+- A retriever that calls the model (HyDE and the like) is marked too: the stub took part in the ranking.
+
+Follow-ups:
+- A chunker that writes its context with the stub model (`contextual`) is not part of the mark.
+- Browser Back or a reload still drops text typed in the item editor.
 
 ## P30c — project page: analysis, recommendation and querying — DONE
 

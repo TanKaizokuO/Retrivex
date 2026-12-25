@@ -33,6 +33,7 @@ export function Report({ report }: { report: BenchReport }) {
       <HoldoutPanel
         calibrations={report.holdout}
         comparison={report.holdout_comparison}
+        unreadable={report.unreadable}
       />
       {calibrations.length > 0 && (
         <section

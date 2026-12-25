@@ -4,7 +4,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { ItemEditor } from "@/components/datasets/item-editor";
+import {
+  editedItem,
+  ItemChanged,
+  ItemEditor,
+  sameContent,
+  SaveRefused,
+} from "@/components/datasets/item-editor";
 import {
   DatasetSourceBadge,
   ItemSourceBadge,
@@ -65,11 +71,12 @@ function Item({
           : "No document: an unanswerable question"}
       </p>
       <div className="flex gap-2">
+        {/* Not `disabled`: that drops the focus, which the editor gives back on closing. */}
         <Button
           size="sm"
-          disabled={busy}
+          aria-disabled={busy || undefined}
           aria-label={`Edit item ${item.id}`}
-          onClick={onEdit}
+          onClick={busy ? undefined : onEdit}
         >
           Edit
         </Button>
@@ -128,13 +135,19 @@ export function Dataset({ id }: { id: string }) {
     }
   };
 
-  const save = async (next: GoldenItem) => {
+  const save = async (
+    base: GoldenItem,
+    fields: Parameters<typeof editedItem>[1],
+  ) => {
     const { items } = await latest();
-    if (!items.some((item) => item.id === next.id)) {
-      throw new Error("That item has been deleted; nothing was saved.");
+    const current = items.find((item) => item.id === base.id);
+    if (!current) {
+      throw new SaveRefused("That item has been deleted; nothing was saved.");
     }
+    if (!sameContent(base, current)) throw new ItemChanged(current);
+    const next = editedItem(current, fields);
     await write(items.map((item) => (item.id === next.id ? next : item)));
-    setEditing(null);
+    setEditing((open) => (open?.id === next.id ? null : open));
   };
 
   if (!query.data) {

@@ -102,15 +102,17 @@ async def list_pipelines(
     total = (
         await session.execute(select(func.count()).select_from(Pipeline).where(*conditions))
     ).scalar_one()
+    # counted by the database: a list never loads graphs
+    columns = [c for c in Pipeline.__table__.c if c.name not in pipeline_store.GRAPH_KEYS]
     rows = (
         await session.execute(
-            select(Pipeline)
+            select(*columns, func.jsonb_array_length(Pipeline.nodes).label("node_count"))
             .where(*conditions)
             .order_by(Pipeline.updated_at.desc(), Pipeline.id)
             .limit(per_page)
             .offset((page - 1) * per_page)
         )
-    ).scalars()
+    ).all()
     items = [PipelineSummaryOut.model_validate(p) for p in rows]
     return Page[PipelineSummaryOut](items=items, total=total, page=page, per_page=per_page)
 
@@ -147,20 +149,26 @@ async def list_versions(
     per_page: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[VersionOut]:
     """Newest first."""
-    pipeline = await pipeline_store.get_pipeline(session, user, pipeline_id)
-    condition = PipelineVersion.pipeline_id == pipeline.id
+    await pipeline_store.require_pipeline(session, user, pipeline_id)
+    condition = PipelineVersion.pipeline_id == pipeline_id
     total = (
         await session.execute(select(func.count()).select_from(PipelineVersion).where(condition))
     ).scalar_one()
+    nodes = func.jsonb_array_length(PipelineVersion.config["nodes"])
     rows = (
         await session.execute(
-            select(PipelineVersion)
+            select(
+                PipelineVersion.id,
+                PipelineVersion.version_number,
+                PipelineVersion.created_at,
+                nodes.label("node_count"),
+            )
             .where(condition)
             .order_by(PipelineVersion.version_number.desc())
             .limit(per_page)
             .offset((page - 1) * per_page)
         )
-    ).scalars()
+    ).all()
     return Page[VersionOut](
         items=[VersionOut.model_validate(r) for r in rows],
         total=total,

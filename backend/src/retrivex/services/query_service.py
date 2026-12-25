@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sqlalchemy import select, text
@@ -257,6 +257,15 @@ async def run_query(
                 result = await run_augmented(backend, request, augmentation, base, stage=method)
             else:
                 result = await registry.get_strategy(method)(backend, request)
+            if "vector" in result.legs:
+                only = params.filters.document_ids if params.filters else None
+                missing = await embedding_service.count_missing(session, project.id, model_id, only)
+                if missing:  # a model change or an indexing run that did not finish
+                    note = (
+                        f"{missing} chunks have no vector of {model_id}, so vector search cannot "
+                        "find them: chunk the project again"
+                    )
+                    result = replace(result, status="degraded", notes=(*result.notes, note))
             stage.detail.update(
                 status=result.status,
                 results=len(result.chunks),
@@ -372,7 +381,7 @@ def comparison_hint(stats: ScoreStatsData, coverage_pct: float, status: str) -> 
     if coverage_pct < 100.0:
         parts.append(f"only {coverage_pct:.0f}% of chunks have a vector for this model")
     if status == "degraded":
-        parts.append("a retrieval leg did not run (see notes)")
+        parts.append("the search is degraded (see notes)")
     return ("Scores: " + "; ".join(parts) + ".") if parts else "Scores look healthy."
 
 

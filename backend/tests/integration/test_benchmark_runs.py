@@ -284,3 +284,22 @@ async def test_a_cancelled_benchmark_stops_and_is_marked_failed(
     run = await finish(client, worker, h, await start(client, h, pid, did, sweep=SWEEP))
     assert run["status"] == "failed" and run["error"] == "Cancelled"
     assert run["results"] is None
+
+
+async def test_a_run_says_per_cell_whether_the_stub_scored_it(
+    client: httpx.AsyncClient,
+    worker: Worker,
+    env,  # type: ignore[no-untyped-def]
+) -> None:
+    # covers: X-BEN-03
+    pid, did, h = env
+    sweep = {
+        **SWEEP,
+        "retrievers": [{"name": "hybrid"}],
+        "rerankers": [{"name": "cascade"}, "bm25"],
+    }
+    run = await finish(client, worker, h, await start(client, h, pid, did, sweep=sweep))
+    assert run["status"] == "completed", run["error"]
+    cells = run["results"]["configs"]
+    assert [c["stub_llm"] for c in cells] == [True, False]
+    assert not any("llm_" in c["label"] for c in cells)

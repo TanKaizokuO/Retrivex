@@ -11,6 +11,17 @@ export const SAME_MARGIN = 0.01;
 
 type Value = number | null;
 
+/**
+ * A configuration label as it is shown. FlashRank is not installed: this build runs BM25 under its
+ * name (`rerank/registry.py`), and the committed labels keep the name.
+ */
+export function displayLabel(label: string): string {
+  return label.replace(
+    /\bflashrank\b(?! \(BM25)/g,
+    "flashrank (BM25 in this build)",
+  );
+}
+
 export function metric(cell: BenchCell, name: string): Value {
   return cell.status === "ok" ? (cell.metrics[name] ?? null) : null;
 }
@@ -268,6 +279,7 @@ export function readRunResults(
       cost: isObject(config.cost)
         ? (config.cost as Record<string, number | null>)
         : {},
+      stub_llm: config.stub_llm === true,
     })),
   };
 }
