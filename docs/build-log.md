@@ -1578,3 +1578,39 @@ Not verified: a real model; a screen reader; Firefox and Safari; a real touch de
 Follow-ups:
 - `GET /projects/{id}/sample-queries` exists and is not offered in the query form.
 - The analyze route starts a second job while one runs (no 409). The page disables its buttons; another tab can still do it.
+
+## Review A11 fixes — code export — DONE
+
+The 11 findings of the code export review, all accepted, each with a test that failed on the old code first. Changes are in `export/templates/` plus one constant in `generator.py` (`uses_keywords`); no product module, vendored code, route, schema, contract or dependency changed.
+
+1. **One bad file** fails alone, named with its error type only (id and `index.replace` included; non-UTF-8 names are escaped). What was done is saved when a later file or an interrupt ends the run. A partly failed ingest still exits 0 (README says so).
+2. **Without `APP_API_KEY`** only `/health` answers a `Host` that is not `localhost`, `127.0.0.1` or `[::1]` (403). With a key there is no host check.
+3. **One ingest at a time:** `flock` on `index.lock` from load to save, CLI and server; the second fails at once (HTTP 409).
+4. **The index is loaded once** per file version (mtime, size, inode) and load, search and save run in a thread. The memory backend is read-only after it is built, so queries share it.
+5. **Key and host are checked before the body is read;** `/query` takes 64 KB; validation errors do not repeat the input.
+6. **README** says keyword ranking is BM25 here and PostgreSQL full text in Retrivex, only for retrievers that use keywords (D18 unchanged).
+7. **A name twice** in one request: the first is taken, the rest are listed as skipped.
+8. **An index of other settings** is refused by `ingest` too; nothing is replaced by itself. No existing test pinned the replacement.
+9. **`LLM_MODEL`** wins for the reranker's model calls too.
+10. **A damaged index** gives the "delete and ingest again" message; record shapes and vector dtype, shape and finiteness are checked; HTTP texts carry no path.
+11. **`$` in `.env`:** single quotes keep it in both the shell and Compose (checked); said in `.env.example` and the README.
+
+Also: an integration test that the exported app and the server's code on the memory backend give the same answer text and passages (six graphs, three questions, sample corpus).
+
+Deviations and decisions:
+- The server's side of the parity test replaces `PgSearchBackend` with the memory backend over the stored chunks, ordering equal scores by the export's chunk ids (the server's ids are random).
+- **Changed test:** `tests/integration/test_export.py` now calls the exported app as `http://localhost`; its old host `app` is refused without a key.
+- **With a key every path needs it** except `/health` and the API docs, so unknown paths answer 401. The check reads the path as the router does: a first version compared it literally, and `/query%0A` or a `--root-path` prefix passed without the key.
+- **Without `fcntl` (Windows)** the app runs without the lock; the README says to run one ingest at a time.
+- **The offline embedder pauses between batches** (`OfflineEmbedder` in `providers.py`): in a thread it still kept `/health` waiting through a whole large upload.
+- A provider that is unavailable still ends the run (every later file would fail the same way); what was done is saved. Messages of the app's own extraction errors are still shown.
+
+Measured with a 62 MB index (16 cores, other work running), before → after: one query 1.0 s → 0.07-0.16 s; five at once 1.0-5.8 s → 0.2-0.65 s, worst `/health` 5.8 s → 0.4 s; during a 5 MB upload, worst `/health` 1.4-2.4 s → 0.1 s. The first query after a change to the index still pays the load (1-2.5 s).
+
+Acceptance: `make check`, `pnpm build`, `tests/integration/test_export.py`. By hand: "General Purpose QA" and a hybrid BM25 pipeline exported through the ZIP route and run with `retrivex` blocked (folder with a damaged PDF; queries; serve with and without a key; foreign `Host`; two ingests at once; Ctrl+C keeping the done files); `docker compose config`.
+
+Not verified: an image build or a running container; macOS and Windows; a real model.
+
+Follow-ups:
+- The PDF library's own warnings ("Invalid MediaBox") still reach stderr during ingest.
+- Reading the index's JSON holds the interpreter lock, so a much larger index would again delay other requests while it loads.
