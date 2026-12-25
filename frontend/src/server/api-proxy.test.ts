@@ -2,6 +2,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
+import { Readable } from "node:stream";
 import {
   afterAll,
   afterEach,
@@ -398,6 +399,62 @@ describe("request bodies", () => {
     expect((await pending).status).toBe(200);
     expect(seen[0]!.body.toString()).toBe("firstlast");
   });
+
+  it("reads an upload only as fast as the API does", async () => {
+    const total = 200 * 1024 * 1024;
+    const piece = 64 * 1024;
+    let taken = 0;
+    handler = (request, response) => {
+      request.on("data", (chunk: Buffer) => {
+        taken += chunk.length;
+        request.pause();
+        setTimeout(() => request.resume(), 1); // about 60 MB/s
+      });
+      request.on("end", () => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("{}");
+      });
+    };
+    function* pieces() {
+      for (let at = 0; at < total; at += piece) yield Buffer.alloc(piece, 1);
+    }
+    let peak = 0;
+    const sampling = setInterval(() => {
+      peak = Math.max(peak, process.memoryUsage().arrayBuffers);
+    }, 20);
+    const before = process.memoryUsage().arrayBuffers;
+    try {
+      // The body as Next gives it: a web stream over a Node stream.
+      const response = await call("/api/v1/documents", {
+        method: "POST",
+        headers: { ...SAME_ORIGIN, "content-length": String(total) },
+        body: Readable.from(pieces()) as unknown as BodyInit,
+      });
+      expect(response.status).toBe(200);
+    } finally {
+      clearInterval(sampling);
+    }
+    expect(taken).toBe(total);
+    expect(peak - before).toBeLessThan(64 * 1024 * 1024);
+  }, 60_000);
+
+  // Node writes no framing for these by itself: the API would read the body as a next request.
+  it.each(["DELETE", "PATCH", "PUT"])(
+    "frames a %s body that has no Content-Length",
+    async (method) => {
+      const response = await call("/api/v1/documents/1", {
+        method,
+        headers: SAME_ORIGIN,
+        body: chunked(Buffer.from("GET /smuggled HTTP/1.1\r\n\r\n")),
+      });
+      expect(response.status).toBe(200);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.headers["transfer-encoding"]).toBe("chunked");
+      expect(seen[0]!.body.toString()).toBe(
+        "GET /smuggled HTTP/1.1\r\n\r\n",
+      );
+    },
+  );
 
   it("does not send a body that disagrees with its Content-Length as if complete", async () => {
     const response = await call("/api/v1/documents", {
