@@ -9,13 +9,14 @@ stored under another hash, so the next run does it again, and the run is `partia
 Overlapping runs cannot duplicate chunks: queueing locks the project row, and writing a document's
 chunks locks the job's lease and the document row and rechecks the text that was chunked.
 
-Chunking runs in a worker thread (`anyio.to_thread`); strategies that call a model reach the async
-providers through `chunking.bridges`.
+Strategies that call no model go through `compute` (a capped child process for a large text).
+Those that call one run in a worker thread and reach the async providers through `chunking.bridges`.
 """
 
 import hashlib
 import json
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -32,13 +33,13 @@ from retrivex.chunking import (
 )
 from retrivex.chunking import (
     ChunkConfig,
-    ChunkingContext,
     ChunkingError,
     chunk_text,
     get_spec,
 )
 from retrivex.chunking.base import ContextCacheKey, ContextOutcome
 from retrivex.chunking.bridges import build_context
+from retrivex.compute import ChunkingLimitError, chunk_plain
 from retrivex.config import Settings
 from retrivex.db.models.chunk import Chunk
 from retrivex.db.models.document import Document
@@ -282,30 +283,40 @@ async def _chunk_document(
     cache: dict[ContextCacheKey, ContextOutcome],
     digest: str,
 ) -> tuple[list[ChunkResult], dict[str, Any] | None]:
-    """Run the strategy in a worker thread; returns the chunks and the contextual stats."""
+    """The document's chunks and the contextual stats. A strategy that calls no model goes through
+    `compute` (a killable child for a large text); one that does runs in a worker thread with a
+    deadline between its model calls."""
     spec = get_spec(config.method)
     base = get_spec(config.base_method) if config.method == "contextual" else None
     needs_embedder = spec.needs_embedder or (base is not None and base.needs_embedder)
     title = document.doc_metadata.get("title") or document.original_filename
-    if spec.needs_llm or needs_embedder:
-        context = build_context(
-            embedder=embedder if needs_embedder else None,
-            llm=llm if spec.needs_llm else None,
-            llm_model=llm.default_model if spec.needs_llm and llm is not None else None,
-            title=title,
-            max_doc_chars=ctx.settings.contextual_max_doc_chars,
-        )
-    else:
-        context = ChunkingContext(title=title)
-    context.metadata = {**document.doc_metadata, "file_type": document.file_type}
+    metadata = {**document.doc_metadata, "file_type": document.file_type}
+    text = document.extracted_text or ""
+    if not (spec.needs_llm or needs_embedder):
+        work = chunk_plain(ctx.settings, text, config, title=title, metadata=metadata)
+        return await ctx.abort_on_cancel(work), None
+
+    context = build_context(
+        embedder=embedder if needs_embedder else None,
+        llm=llm if spec.needs_llm else None,
+        llm_model=llm.default_model if spec.needs_llm and llm is not None else None,
+        title=title,
+        max_doc_chars=ctx.settings.contextual_max_doc_chars,
+    )
+    context.metadata = metadata
     context.doc_sha = document.sha256 or digest
     context.cache = cache  # shared across the run: identical (doc, span, model) calls are reused
+    seconds = ctx.settings.chunking_model_timeout_seconds
+    deadline = time.monotonic() + seconds
 
     def check_cancel() -> None:
+        if time.monotonic() > deadline:
+            raise ChunkingLimitError(
+                f"Chunking this document took longer than {seconds:g} seconds and was stopped"
+            )
         from_thread.run(ctx.raise_if_cancelled)
 
     context.check_cancel = check_cancel
-    text = document.extracted_text or ""
     chunks = await anyio.to_thread.run_sync(chunk_text, text, config, context)
     return chunks, context.stats.get("contextual")
 

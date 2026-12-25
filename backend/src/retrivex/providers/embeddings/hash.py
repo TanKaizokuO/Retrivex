@@ -10,6 +10,7 @@ word and text in other scripts gives no token at all, so it cannot tell such tex
 that would change stored vectors under the same model id, so it is left as it is.
 """
 
+import asyncio
 import hashlib
 import itertools
 import math
@@ -22,6 +23,8 @@ HASH_PROVIDER = "retrivex"
 HASH_MAX_TOKENS = 8192
 BIGRAM_WEIGHT = 0.5
 EMPTY_TOKEN = "\x00empty"  # empty/symbol-only text still maps to a unit vector
+# Characters hashed between two turns of the event loop: a few milliseconds of work.
+SLICE_CHARS = 32_768
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _SUFFIXES = ("ing", "ed", "es", "s")
@@ -81,7 +84,17 @@ class HashEmbedder:
         self.dim = dim
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return [hash_embed(text, self.dim) for text in texts]
+        """Hashing is pure Python on the event loop, so a large batch lets the loop serve other
+        requests after every `SLICE_CHARS` characters."""
+        vectors: list[list[float]] = []
+        hashed = 0
+        for text in texts:
+            if hashed >= SLICE_CHARS:
+                await asyncio.sleep(0.001)
+                hashed = 0
+            vectors.append(hash_embed(text, self.dim))
+            hashed += len(text)
+        return vectors
 
     async def embed_query(self, text: str) -> list[float]:
         return hash_embed(text, self.dim)

@@ -2,6 +2,7 @@
 
 # covers: F-EMB-01, F-EMB-02, F-EMB-03, F-EMB-04, F-EMB-06, X-OFF-01
 
+import asyncio
 import math
 import sys
 import types
@@ -15,7 +16,13 @@ from retrivex.config import Settings
 from retrivex.providers.embeddings import catalogue, local
 from retrivex.providers.embeddings.base import Embedder, batched, get_embedder
 from retrivex.providers.embeddings.catalogue import MODEL_SPECS, UNSUPPORTED_MODELS, find_spec
-from retrivex.providers.embeddings.hash import HashEmbedder, hash_embed, stem, tokenize
+from retrivex.providers.embeddings.hash import (
+    SLICE_CHARS,
+    HashEmbedder,
+    hash_embed,
+    stem,
+    tokenize,
+)
 from retrivex.providers.embeddings.hosted import (
     COHERE_EMBED_URL,
     OPENAI_EMBEDDINGS_URL,
@@ -566,3 +573,20 @@ def test_catalogue_matches_spec_b3_for_shared_models() -> None:
             max_tokens,
             cost,
         )
+
+
+async def test_hashing_a_large_batch_lets_the_loop_turn_and_changes_no_vector() -> None:
+    texts = [f"chunk {i} " + "alpha beta gamma delta " * 300 for i in range(40)]
+    turns = 0
+
+    async def ticker() -> None:
+        nonlocal turns
+        while True:
+            turns += 1
+            await asyncio.sleep(0)
+
+    task = asyncio.create_task(ticker())
+    vectors = await HashEmbedder("retrivex-hash-384", 384).embed_documents(texts)
+    task.cancel()
+    assert vectors == [hash_embed(text, 384) for text in texts]
+    assert turns >= sum(map(len, texts)) // SLICE_CHARS - 1

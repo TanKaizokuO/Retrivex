@@ -16,6 +16,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import insert, select, text
 
+from retrivex import compute
 from retrivex.chunking import ChunkConfig, chunk_text
 from retrivex.config import Settings
 from retrivex.db.models.chunk import Chunk
@@ -952,3 +953,37 @@ async def test_preview_of_a_document_matches_its_run(
     stranger = await signup("b@example.com")
     foreign = await client.post(url, json={"document_id": doc}, headers=stranger)
     assert foreign.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("setting", "method"),
+    [("chunking_timeout_seconds", "recursive"), ("chunking_model_timeout_seconds", "semantic")],
+)
+async def test_a_document_over_the_chunking_limit_fails_alone(
+    client: httpx.AsyncClient,
+    worker: Worker,
+    corpus,  # type: ignore[no-untyped-def]
+    settings: Settings,
+    setting: str,
+    method: str,
+) -> None:
+    pid, headers, _ = corpus
+    large = "The comet returns every few decades to the inner system. " * 4_000
+    assert len(large) > compute.INLINE_MAX_CHARS
+    resp = await client.post(
+        f"{P}/{pid}/documents", files={"file": ("large.txt", large.encode())}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    await worker.run_until_idle()
+    # Plain strategies: only the large document goes to a child. Semantic: the deadline is for
+    # every document, so it is one that the small ones cannot meet either.
+    setattr(settings, setting, 1e-9)
+
+    result = await run_chunking(client, worker, pid, headers, {"config": {"method": method}})
+
+    files = {f["filename"]: f for f in result["files"]}
+    failed = files["large.txt"]
+    assert failed["status"] == "chunking_failed"
+    assert "took longer than" in failed["error"]
+    others = {f["status"] for name, f in files.items() if name != "large.txt"}
+    assert others == ({"done"} if method == "recursive" else {"chunking_failed"})

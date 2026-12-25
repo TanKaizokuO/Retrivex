@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import anyio
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from retrivex import __version__
@@ -35,9 +35,15 @@ from retrivex.api import (
 from retrivex.auth import routes as auth_routes
 from retrivex.auth.throttle import AuthThrottle
 from retrivex.body_limit import BodyLimitMiddleware
+from retrivex.compute import ComputeLimitError
 from retrivex.config import Settings, get_settings
 from retrivex.db.session import create_engine, create_sessionmaker, create_unpooled_engine
-from retrivex.errors import install_error_handlers, unhandled_error_response
+from retrivex.errors import (
+    ErrorCode,
+    error_response,
+    install_error_handlers,
+    unhandled_error_response,
+)
 from retrivex.ingest import processing as _processing  # noqa: F401  registers document.process
 from retrivex.jobs import routes as job_routes
 from retrivex.jobs.worker import Worker
@@ -65,6 +71,14 @@ def _warn_about_open_spending(settings: Settings) -> None:
             "RETRIVEX_ALLOW_REGISTRATION=false for a public deployment",
             settings.daily_model_call_cap,
         )
+
+
+async def _handle_compute_limit(request: Request, exc: Exception) -> Response:
+    """A text too slow or too big to analyse (`errors.py` is vendored into exports, so it does
+    not know `compute`)."""
+    return error_response(
+        422, ErrorCode.VALIDATION_ERROR, str(exc), details={"reason": "analysis_limit"}
+    )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -109,6 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.hash_limiter = anyio.CapacityLimiter(settings.password_hash_concurrency)
 
     install_error_handlers(app)
+    app.add_exception_handler(ComputeLimitError, _handle_compute_limit)
     app.add_middleware(BodyLimitMiddleware)  # added first so that it is innermost
     app.add_middleware(RequestLoggingMiddleware, on_unhandled=unhandled_error_response)
     # Added last so that it is outermost: CORS headers also reach error responses.

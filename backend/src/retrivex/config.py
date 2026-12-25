@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     # Caps on one /analyze request, over all its files.
     extraction_request_timeout_seconds: float = Field(default=300.0, gt=0)
     analyze_max_text_mb: int = Field(default=100, gt=0)
+    # Large texts are analysed and chunked in a killable child process (`compute`). The defaults
+    # allow `analyze_max_text_mb` of text, which took about 2 minutes and 1.5 GB when measured.
+    analysis_timeout_seconds: float = Field(default=300.0, gt=0)
+    chunking_timeout_seconds: float = Field(default=120.0, gt=0)
+    # Semantic and contextual chunking call models, so they stay in a thread with this deadline.
+    chunking_model_timeout_seconds: float = Field(default=1800.0, gt=0)
+    compute_max_memory_mb: int = Field(default=2048, gt=0)  # on top of the interpreter
+    compute_max_concurrency: int = Field(default=2, gt=0)  # children per server process
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
     rate_limit_per_minute: int = Field(default=100, gt=0)
     # Paid model calls per user per UTC day, retries included; 0 refuses all of them. Offline

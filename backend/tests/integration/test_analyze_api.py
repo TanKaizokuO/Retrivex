@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from sqlalchemy import select
 
 import evalkit
+from retrivex import compute
 from retrivex.chunking import implemented_methods
 from retrivex.config import Settings
 from retrivex.db.models.project import Project
@@ -270,6 +271,94 @@ async def test_project_analysis_errors(
     other = await signup("other@example.com")
     assert (await client.post(f"{P}/{pid}/analyze", headers=other)).status_code == 404
     assert (await client.post(f"{P}/{pid}/analyze")).status_code == 401
+
+
+LARGE = ("A telescope gathers light from distant galaxies.\n\n" * 5_000).encode()
+
+
+async def test_a_second_project_analysis_job_is_a_409(
+    client: httpx.AsyncClient, headers: dict[str, str], worker: Worker
+) -> None:
+    pid = await evalkit.make_project(client, headers, worker, chunk=False)
+    first = await client.post(f"{P}/{pid}/analyze", headers=headers)
+    assert first.status_code == 202, first.text
+    second = await client.post(f"{P}/{pid}/analyze", headers=headers)
+    assert second.status_code == 409, second.text
+    error = second.json()["error"]
+    assert error["code"] == "ALREADY_EXISTS"
+    assert error["details"] == {"resource": "job", "id": first.json()["job_id"]}
+    await worker.run_until_idle()
+    again = await client.post(f"{P}/{pid}/analyze", headers=headers)
+    assert again.status_code == 202, again.text
+
+
+async def test_a_large_text_is_analysed_like_a_small_one(
+    client: httpx.AsyncClient, headers: dict[str, str]
+) -> None:
+    assert len(LARGE) > compute.INLINE_MAX_CHARS
+    resp = await client.post(A, files={"file": ("large.txt", LARGE)}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["content_signals"]["total_words"] > 30_000
+
+
+async def test_a_text_over_the_analysis_limit_is_422(
+    client: httpx.AsyncClient, headers: dict[str, str], settings: Settings
+) -> None:
+    settings.analysis_timeout_seconds = 0.01
+    text = LARGE.decode()[: compute.INLINE_MAX_CHARS + 1]
+    for resp in (
+        await client.post(A, files={"file": ("large.txt", LARGE)}, headers=headers),
+        await client.post("/api/v1/suggest/profile", json={"text": text}, headers=headers),
+        await client.post("/api/v1/suggest/recommend", json={"text": text}, headers=headers),
+    ):
+        assert resp.status_code == 422, resp.text
+        error = resp.json()["error"]
+        assert error["code"] == "VALIDATION_ERROR"
+        assert error["details"] == {"reason": "analysis_limit"}
+        assert "took longer than" in error["message"]
+
+
+async def test_a_project_with_too_much_text_is_refused_before_it_is_loaded(
+    client: httpx.AsyncClient, headers: dict[str, str], worker: Worker, settings: Settings
+) -> None:
+    pid = (await client.post(P, json={"name": "big"}, headers=headers)).json()["id"]
+    half = b"word " * 110_000  # two of them are over 1 MB of characters
+    for name in ("a.txt", "b.txt"):
+        await client.post(
+            f"{P}/{pid}/documents", files={"file": (name, half + name.encode())}, headers=headers
+        )
+    await worker.run_until_idle()
+    settings.analyze_max_text_mb = 1
+    resp = await client.post(f"{P}/{pid}/analyze", headers=headers)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["error"]["details"] == {"reason": "too_much_text"}
+
+
+async def test_an_analysis_job_cancelled_while_computing_stores_nothing(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    worker: Worker,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pid = await evalkit.make_project(client, headers, worker, chunk=False)
+    job_id = (await client.post(f"{P}/{pid}/analyze", headers=headers)).json()["job_id"]
+    real = compute.analyze_corpus
+
+    async def cancelled_meanwhile(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = await real(*args, **kwargs)
+        resp = await client.post(f"/api/v1/jobs/{job_id}/cancel", headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert result["status"] == "ok"
+        return result
+
+    monkeypatch.setattr(compute, "analyze_corpus", cancelled_meanwhile)
+    await worker.run_until_idle()
+    job = (await client.get(f"/api/v1/jobs/{job_id}", headers=headers)).json()
+    assert job["status"] == "cancelled", job
+    async with app.state.sessionmaker() as session:
+        project = (await session.execute(select(Project))).scalar_one()
+        assert project.analysis_result is None
 
 
 async def test_profile_endpoint(client: httpx.AsyncClient, headers: dict[str, str]) -> None:

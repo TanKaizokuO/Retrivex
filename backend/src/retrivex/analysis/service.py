@@ -4,7 +4,8 @@ Uploaded files are streamed to a private, short-lived file (same validator and s
 ingestion), extracted in a capped child process, analysed and deleted. A ZIP is expanded and each
 entry is analysed on its own; when every file fails the result has ``status: "failed"``. One
 `RequestBudget` covers all files of a request. Heavy text work always runs through
-``anyio.to_thread``. A project analysis is stored on the project.
+``compute``: a worker thread for small texts, a capped child process for large ones. A project
+analysis is stored on the project.
 """
 
 import logging
@@ -16,8 +17,8 @@ import anyio
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from retrivex import compute
 from retrivex.analysis import report
-from retrivex.analysis.profile import profile_text
 from retrivex.config import Settings
 from retrivex.db.models.document import Document
 from retrivex.db.models.project import Project
@@ -42,8 +43,8 @@ from retrivex.ingest.validation import (
     sanitize_filename,
 )
 from retrivex.jobs import queue
-from retrivex.jobs.worker import JobContext, register
-from retrivex.recommend import vocabulary
+from retrivex.jobs.worker import JobCancelledError, JobContext, register
+from retrivex.services import project_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -228,18 +229,10 @@ async def analyze_sources(
     budget: str,
     file_count: int | None = None,
 ) -> dict[str, Any]:
-    """The corpus result for ``sources``, computed in a worker thread."""
-    result: dict[str, Any] = await anyio.to_thread.run_sync(
-        lambda: report.analyze_corpus(
-            sources,
-            enable_nli=settings.enable_nli,
-            vocabulary=vocabulary.build(settings),
-            file_count=file_count,
-            priority=priority,
-            budget=budget,
-        )
+    """The corpus result for ``sources``."""
+    return await compute.analyze_corpus(
+        settings, sources, priority=priority, budget=budget, file_count=file_count
     )
-    return result
 
 
 async def analyze_single(
@@ -248,24 +241,13 @@ async def analyze_single(
     """The single-file result. A file without text is a 422-style failure for the caller."""
     if source.error is not None or not source.text.strip():
         return report.failed_file(source.name, source.error or report.NO_TEXT_MESSAGE)
-    result: dict[str, Any] = await anyio.to_thread.run_sync(
-        lambda: report.analyze_text(
-            source.name,
-            source.text,
-            enable_nli=settings.enable_nli,
-            vocabulary=vocabulary.build(settings),
-            priority=priority,
-            budget=budget,
-        )
+    return await compute.analyze_text(
+        settings, source.name, source.text, priority=priority, budget=budget
     )
-    return result
 
 
 async def profile(settings: Settings, text: str, doc_type: str | None) -> dict[str, Any]:
-    result: dict[str, Any] = await anyio.to_thread.run_sync(
-        lambda: profile_text(text, doc_type, enable_nli=settings.enable_nli)
-    )
-    return result
+    return await compute.profile_of(settings, text, doc_type)
 
 
 # -- projects -------------------------------------------------------------------------------------
@@ -307,6 +289,24 @@ def _kept_selection(previous: dict[str, Any]) -> dict[str, Any]:
     return {"ai_selection": {"corpus_fingerprint": previous.get("corpus_fingerprint"), **selection}}
 
 
+async def _check_text_size(session: AsyncSession, settings: Settings, project: Project) -> None:
+    """Refused before loading: the texts of a whole project are held in memory at once."""
+    total = (
+        await session.execute(
+            select(func.coalesce(func.sum(func.length(Document.extracted_text)), 0)).where(
+                Document.project_id == project.id
+            )
+        )
+    ).scalar_one()
+    if total > settings.analyze_max_text_mb * MB:
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            f"The project holds more than {settings.analyze_max_text_mb} MB of text, too much to "
+            "analyse at once",
+            details={"reason": "too_much_text"},
+        )
+
+
 async def analyze_project(
     session: AsyncSession,
     settings: Settings,
@@ -314,9 +314,14 @@ async def analyze_project(
     *,
     priority: str,
     budget: str,
+    ctx: JobContext | None = None,
 ) -> dict[str, Any]:
     """Analyse every document of the project with its real size and the caller's priority and
-    budget; store the result on the project unless every document failed."""
+    budget; store the result on the project unless every document failed.
+
+    No transaction is open while computing. With ``ctx`` (a job) the computation stops when the
+    job is cancelled, and nothing is stored once the job no longer holds its lease."""
+    await _check_text_size(session, settings, project)
     sources = await project_sources(session, project.id)
     if not sources:
         raise AppError(
@@ -324,13 +329,20 @@ async def analyze_project(
             "The project has no documents to analyse",
             details={"reason": "no_documents"},
         )
-    result = await analyze_sources(
+    await session.commit()  # give the connection back while computing
+    work = analyze_sources(
         settings, sources, priority=priority, budget=budget, file_count=len(sources)
     )
+    result = await (work if ctx is None else ctx.abort_on_cancel(work))
     result["project_id"] = str(project.id)
     if result["status"] != "failed":
+        if ctx is not None and not await queue.lock_lease(session, ctx.job_id, ctx.lease):
+            raise JobCancelledError(str(ctx.job_id))
         # Read again under a row lock: an AI analysis may have stored a selection meanwhile.
-        await session.refresh(project, with_for_update=True)
+        found = await session.get(Project, project.id, with_for_update=True, populate_existing=True)
+        if found is None:
+            raise AppError(ErrorCode.NOT_FOUND, "Project not found")
+        project = found
         kept = _kept_selection(project.analysis_result or {})
         project.analysis_result = {
             **kept,
@@ -365,6 +377,9 @@ async def document_count(session: AsyncSession, project_id: uuid.UUID) -> int:
 async def enqueue_project_analysis(
     session: AsyncSession, user: User, project: Project, *, priority: str, budget: str
 ) -> uuid.UUID:
+    await project_jobs.refuse_second_job(
+        session, project.id, JOB_KIND, "An analysis of this project is already queued or running"
+    )
     job = await queue.enqueue(
         session,
         owner_id=user.id,
@@ -392,6 +407,7 @@ async def analyze_project_job(ctx: JobContext) -> dict[str, Any] | None:
             project,
             priority=str(ctx.payload.get("priority", report.DEFAULT_PRIORITY)),
             budget=str(ctx.payload.get("budget", report.DEFAULT_BUDGET)),
+            ctx=ctx,
         )
     await ctx.raise_if_cancelled()
     return result

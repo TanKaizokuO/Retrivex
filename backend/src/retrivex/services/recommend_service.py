@@ -9,7 +9,7 @@ from typing import Any
 import anyio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from retrivex.analysis.profile import profile_text
+from retrivex import compute
 from retrivex.analysis.report import recommended_config
 from retrivex.config import Settings
 from retrivex.db.models.project import Project
@@ -96,10 +96,12 @@ async def suggest_recommend(
     """Primary plus two alternatives. ``profile`` wins over ``text``; ``doc_type`` wins over the
     profile's."""
 
+    given = profile
+    if given is None:
+        given = await compute.profile_of(settings, text or "", doc_type)
+
     def run() -> dict[str, Any]:
-        used = dict(profile) if profile is not None else profile_text(
-            text or "", doc_type, enable_nli=settings.enable_nli
-        )  # fmt: skip
+        used = dict(given)
         signals, metrics = signals_and_metrics(used)
         resolved = doc_type or used.get("doc_type") or "general"
         used["doc_type"] = resolved
