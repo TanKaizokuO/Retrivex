@@ -136,7 +136,7 @@ function Questions({ onClose }: { onClose: () => void }) {
           Recommendation
         </h3>
         <RecommendationSummary applying={applying} />
-        <ApplyChoice />
+        <ApplyChoice applying={applying} />
         <div className="flex flex-wrap justify-end gap-2">
           <Button className="mr-auto" onClick={() => go(STEPS.length - 1)}>
             Back

@@ -6,6 +6,7 @@
 import { createStore } from "zustand/vanilla";
 
 import { edgeId, toFlow, toGraph } from "@/components/builder/graph-adapter";
+import { mergeInto } from "@/components/builder/merge-graph";
 import type {
   BuilderEdge,
   BuilderNode,
@@ -18,11 +19,9 @@ import type { PipelineRules } from "@/lib/api/types";
 import { connectionProblem } from "@/lib/connection-rules";
 import type { PipelineGraph, PipelineSettings } from "@/lib/pipeline-graph";
 import {
-  MAX_TECHNIQUES,
   addTechnique,
   removeTechnique,
   setPrimaryTechnique,
-  techniqueList,
   toggleTechnique,
   type Config,
   type TechniqueContext,
@@ -673,56 +672,7 @@ export function createBuilderStore(
       },
 
       mergeGraph: (graph, rules) => {
-        const incoming = toFlow(graph);
-        const nodes = [...get().nodes];
-        let edges = [...get().edges];
-        const ids = new Map<string, string>();
-        const added = new Set<string>();
-        for (const node of incoming.nodes) {
-          const at = nodes.findIndex((n) => n.type === node.type);
-          if (at < 0) {
-            const free = !nodes.some((n) => n.id === node.id);
-            const id = free ? node.id : crypto.randomUUID();
-            ids.set(node.id, id);
-            added.add(id);
-            nodes.push({ ...node, id });
-            continue;
-          }
-          const own = nodes[at];
-          ids.set(node.id, own.id);
-          nodes[at] = {
-            ...own,
-            data: {
-              ...own.data,
-              config: mergeConfig(
-                own.type as string,
-                own.data.config ?? {},
-                node.data.config ?? {},
-              ),
-            },
-          };
-        }
-        for (const edge of incoming.edges) {
-          const source = ids.get(edge.source) as string;
-          const target = ids.get(edge.target) as string;
-          const kinds = nodes.map((n) => ({ id: n.id, type: n.type as string }));
-          const fits = (among: BuilderEdge[]) =>
-            !connectionProblem(rules, kinds, among, { source, target });
-          let kept = edges;
-          if (!fits(kept) && added.has(source)) {
-            // The new node goes between the target and what fed both it and the new node.
-            const fed = new Set(
-              edges.filter((e) => e.target === source).map((e) => e.source),
-            );
-            const around = edges.filter(
-              (e) => !(e.target === target && fed.has(e.source)),
-            );
-            if (around.length < edges.length && fits(around)) kept = around;
-          }
-          if (fits(kept)) {
-            edges = [...kept, { id: edgeId(source, target), source, target }];
-          }
-        }
+        const { nodes, edges } = mergeInto(get(), graph, rules);
         replace(nodes, edges, graph.settings as PipelineSettings);
       },
 
@@ -897,27 +847,6 @@ export function createBuilderStore(
     }
   });
   return store;
-}
-
-/** A recommended config over the one a node has, keeping the technique list's rules. */
-function mergeConfig(type: string, own: Config, incoming: Config): Config {
-  let next: Config = { ...own };
-  const primary = incoming.primary as string | undefined;
-  if (primary !== undefined && own.techniques !== undefined) {
-    const context = { defaultPrimary: primary, reranker: type === "reranker" };
-    const { rows } = techniqueList(next, context);
-    if (!rows.some((row) => row.id === primary)) {
-      // A full list gives up its last row, so that the primary is always in it.
-      next = { ...next, techniques: rows.slice(0, MAX_TECHNIQUES - 1) };
-      next = addTechnique(next, primary, context);
-    }
-    next = setPrimaryTechnique(next, primary, context);
-  } else if (primary !== undefined && primary !== own.primary) {
-    // Another reranker: its model and parameters were the old one's.
-    if ("model" in next && type === "reranker") delete next.model;
-    if ("parameters" in next) delete next.parameters;
-  }
-  return { ...next, ...incoming };
 }
 
 export type BuilderStore = ReturnType<typeof createBuilderStore>;
