@@ -98,6 +98,7 @@ class Settings(BaseSettings):
     enable_nli: bool = False
     contextual_max_doc_chars: int = Field(default=24000, gt=0)
     seed_demo: bool = False  # the demo stack turns it on
+    demo_password: SecretStr | None = None  # for the seeded account; unset: the published one
     seed_presets: bool = True  # builtin presets, at API startup
     db_pool_size: int = Field(default=5, gt=0)
     db_max_overflow: int = Field(default=10, ge=0)
@@ -122,6 +123,7 @@ class Settings(BaseSettings):
         "test_database_url",
         "bench_results_dir",
         "cookie_secure",
+        "demo_password",
         mode="before",
     )
     @classmethod

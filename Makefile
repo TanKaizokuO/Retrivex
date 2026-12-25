@@ -2,9 +2,10 @@ SHELL := /bin/bash
 NVM := source $$HOME/.nvm/nvm.sh >/dev/null 2>&1;
 COMPOSE_DEV := docker compose -f compose.yaml -f compose.dev.yaml
 TEST_DB_URL := postgresql+asyncpg://retrivex:retrivex@127.0.0.1:54329/retrivex_test
+DEMO := docker compose -p retrivex-demo --env-file .env.demo
 CONTRACT := frontend/src/lib/api/openapi.json frontend/src/lib/api/schema.d.ts
 
-.PHONY: setup lint typecheck test check contract contract-gen db-up db-down test-int dev-api dev-web
+.PHONY: setup lint typecheck test check contract contract-gen db-up db-down test-int dev-api dev-web demo demo-down e2e
 
 setup:
 	cd backend && uv sync
@@ -49,3 +50,16 @@ dev-api:
 
 dev-web:
 	cd frontend && $(NVM) pnpm dev
+
+# The whole stack with the demo data, on http://127.0.0.1:3000 (README "Run the demo").
+demo:
+	scripts/demo-env.sh
+	$(DEMO) up -d --build --wait
+
+# Stops the demo and keeps its volumes.
+demo-down:
+	$(DEMO) down
+
+# The browser test against a fresh stack of its own (port 3100), removed afterwards.
+e2e:
+	scripts/smoke-stack.sh
