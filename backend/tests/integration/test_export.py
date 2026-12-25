@@ -158,7 +158,7 @@ import app
 async def main():
     out = {}
     transport = httpx.ASGITransport(app=app.api)
-    async with httpx.AsyncClient(transport=transport, base_url="http://app") as http:
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as http:
         text = b"Backups are retained for thirty five days."
         files = {"file": ('../../my "notes".txt', text)}
         question = {"question": "How long are backups retained?"}

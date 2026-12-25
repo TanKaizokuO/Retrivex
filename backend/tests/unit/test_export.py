@@ -411,3 +411,48 @@ def test_docker_files() -> None:
     assert set(files) == {"Dockerfile", "compose.yaml", ".env.example"}
     assert '"127.0.0.1:8000:8000"' in files["compose.yaml"]
     assert "USER app" in files["Dockerfile"] and "COPY . " not in files["Dockerfile"]
+
+
+KEYWORD_SENTENCE = (
+    "Keyword ranking uses BM25 here and PostgreSQL full-text ranking in Retrivex, so passages and\n"
+    "scores can differ."
+)
+
+
+@pytest.mark.parametrize(
+    ("configs", "keywords"),
+    [
+        ({}, True),  # hybrid
+        ({"retriever": {"primary": "keyword"}}, True),
+        ({"retriever": {"primary": "metadata_filter"}}, True),
+        ({"retriever": {"primary": "hyde"}}, True),  # augmented: hybrid underneath
+        ({"retriever": {"primary": "ensemble"}}, True),
+        ({"retriever": {"primary": "ensemble", "children": ["vector", "keyword"]}}, True),
+        ({"retriever": {"primary": "semantic"}}, False),
+        ({"retriever": {"primary": "semantic"}, "reranker": {"primary": "bm25"}}, False),
+        ({"retriever": {"primary": "mmr", "augmentation": "multi_query"}}, False),
+        ({"retriever": {"primary": "parent_document"}}, False),
+        ({"retriever": {"primary": "sentence_window"}}, False),
+        ({"retriever": {"primary": "hybrid", "alpha": 1.0}}, False),
+        ({"retriever": {"primary": "ensemble", "children": ["semantic", "mmr"]}}, False),
+    ],
+)
+def test_readme_says_when_keyword_ranking_differs(configs: dict[str, Any], keywords: bool) -> None:
+    assert (KEYWORD_SENTENCE in export(**configs)["README.md"]) is keywords
+
+
+def test_readme_and_env_example_say_how_the_app_behaves() -> None:
+    files = export()
+    readme = " ".join(files["README.md"].split())
+    for said in (
+        "path below the folder you give",
+        "To remove a document, delete the index",
+        "exits with 0 when at least one file was ingested",
+        "another ingest is running",
+        "localhost, 127.0.0.1 or [::1]",
+        "values with `$` in single quotes",
+    ):
+        assert said in readme, said
+    env = " ".join(files[".env.example"].replace("#", " ").split())
+    assert "Put values with $ in single quotes" in env
+    assert "ASCII letters and digits for APP_API_KEY" in env
