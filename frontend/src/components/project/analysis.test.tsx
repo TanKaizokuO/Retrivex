@@ -169,6 +169,26 @@ describe("the analysis panel", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("follows the analysis a 409 names", async () => {
+    server.refuse["POST /projects/p1/analyze"] = () =>
+      json(
+        {
+          error: {
+            code: "ALREADY_EXISTS",
+            message: "An analysis is already running",
+            request_id: "r1",
+            details: { id: "job-9" },
+          },
+        },
+        409,
+      );
+    const { run, actor } = await open();
+    await actor.click(run);
+    await screen.findByRole("progressbar", { name: "Analysis" });
+    expect(FakeEventSource.latest.url).toBe("/api/v1/jobs/job-9/events");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("shows the wait of a 429 and does not try again", async () => {
     server.refuse["POST /projects/p1/ai-analyze"] = () => {
       const response = failure(429, "RATE_LIMITED", "Too many model calls");

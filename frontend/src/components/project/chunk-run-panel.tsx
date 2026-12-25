@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 
 import { JobProgress } from "@/components/job-progress";
 import { LookupFailed } from "@/components/project/lookup-failed";
+import { Refusal } from "@/components/project/refusal";
 import { useProjectJob } from "@/components/project/use-project-job";
 import { useRefreshProjects } from "@/components/projects/use-project-actions";
 import { ProviderBadge } from "@/components/provider-badge";
@@ -548,19 +549,7 @@ function ChunkForm({
 
       {run.unknown ? <LookupFailed onRetry={run.lookAgain} /> : null}
 
-      {refused ? (
-        <div role="alert" className="rounded-md bg-danger-soft p-3 text-danger">
-          <p className="wrap-anywhere">{refused.message}</p>
-          {refused.retryAfter !== null ? (
-            <p>Try again in {refused.retryAfter} seconds.</p>
-          ) : null}
-          {refused.requestId ? (
-            <p className="font-mono text-xs break-all">
-              Request ID: {refused.requestId}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      {refused ? <Refusal error={refused} /> : null}
 
       {run.job ? (
         <div className="flex min-w-0 flex-col gap-1">

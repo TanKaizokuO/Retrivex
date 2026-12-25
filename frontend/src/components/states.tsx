@@ -5,6 +5,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toApiError } from "@/lib/api/errors";
+import { retryHelps, waitNote } from "@/lib/refusal";
 import { cn } from "@/lib/utils";
 
 /*
@@ -76,12 +77,13 @@ export function ErrorState({
       )}
     >
       <p className="font-medium break-words text-danger">{failure.message}</p>
+      {waitNote(failure) && <p className="text-danger">{waitNote(failure)}</p>}
       {failure.requestId && (
         <p className="font-mono text-xs break-all text-fg">
           Request ID: {failure.requestId}
         </p>
       )}
-      {onRetry && (
+      {onRetry && retryHelps(failure) && (
         <Button size="sm" onClick={onRetry}>
           Retry
         </Button>

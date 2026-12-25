@@ -486,13 +486,9 @@ function Stage({
       );
     }
     if (current?.status === "error") {
-      const failure = toApiError(current.error);
       return (
         <>
           <ErrorState error={current.error} onRetry={runPreview} />
-          {failure.retryAfter !== null ? (
-            <p>Try again in {failure.retryAfter} seconds.</p>
-          ) : null}
         </>
       );
     }

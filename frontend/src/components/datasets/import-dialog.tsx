@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { unresolvedMessage } from "@/components/datasets/source-badge";
+import { Refusal } from "@/components/project/refusal";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select } from "@/components/ui/field";
@@ -144,14 +145,7 @@ function ImportForm({
           ))}
         </Select>
       </Field>
-      {upload.isError && (
-        <p
-          role="alert"
-          className="rounded-sm bg-danger-soft p-2 break-words text-danger"
-        >
-          {toApiError(upload.error).message}
-        </p>
-      )}
+      {upload.isError && <Refusal error={toApiError(upload.error)} />}
       <div className="flex flex-wrap justify-end gap-2">
         <Button onClick={onCancel}>Cancel</Button>
         <Button

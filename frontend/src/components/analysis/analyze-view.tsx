@@ -20,6 +20,7 @@ import { toApiError, type ApiError } from "@/lib/api/errors";
 import type { CorpusAnalysis, IngestIssue } from "@/lib/api/types";
 import { BUILDER_READY } from "@/lib/features";
 import { graphFromChoices } from "@/lib/pipeline-graph";
+import { retryHelps } from "@/lib/refusal";
 import { saveAsProject, type SaveOutcome } from "@/lib/save-as-project";
 import { redirectIfSignedOut } from "@/lib/session";
 import type { UploadSelection } from "@/lib/upload-selection";
@@ -407,14 +408,16 @@ export function AnalyzeView() {
               <p role="status">The analysis was cancelled.</p>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button
-                onClick={() => {
-                  analysis.again();
-                  region.current?.focus();
-                }}
-              >
-                Analyse again
-              </Button>
+              {!analysis.error || retryHelps(analysis.error) ? (
+                <Button
+                  onClick={() => {
+                    analysis.again();
+                    region.current?.focus();
+                  }}
+                >
+                  Analyse again
+                </Button>
+              ) : null}
               <Button variant="ghost" onClick={dismiss}>
                 Dismiss
               </Button>
@@ -470,6 +473,7 @@ export function AnalyzeView() {
         <AnalysisReport
           analysis={report}
           continuing={next.continuing}
+          uploadError={next.error}
           onDismiss={dismiss}
           onCloseAutoFocus={(event) => {
             event.preventDefault();

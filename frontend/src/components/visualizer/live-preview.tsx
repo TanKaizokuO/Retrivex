@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Textarea } from "@/components/ui/field";
 import { TextChunkView } from "@/components/visualizer/text-chunk-view";
-import { $api, api, toApiError } from "@/lib/api/client";
+import { $api, api } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import type { Vocabulary } from "@/lib/api/types";
 import {
@@ -165,11 +165,6 @@ function Preview({
         ) : current?.status === "error" ? (
           <>
             <ErrorState error={current.error} onRetry={() => send(0)} />
-            {toApiError(current.error).retryAfter !== null ? (
-              <p className="text-13">
-                Try again in {toApiError(current.error).retryAfter} seconds.
-              </p>
-            ) : null}
           </>
         ) : result ? (
           <p
