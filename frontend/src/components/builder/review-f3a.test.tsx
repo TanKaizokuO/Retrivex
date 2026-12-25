@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Builder } from "@/components/builder/builder";
+import { ConfigPanel } from "@/components/builder/config/panel";
 import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
 import { ExportDialog } from "@/components/builder/export-dialog";
 import { HealthBadge } from "@/components/builder/health-badge";
@@ -74,6 +75,8 @@ function makeServer() {
     patches: [] as Record<string, unknown>[],
     runs: [] as Record<string, unknown>[],
     warnings: [] as object[],
+    checks: 0,
+    documents: [] as { id: string; status: string }[],
     record: record(),
     /** Answers to PATCH wait for this. */
     held: null as Promise<void> | null,
@@ -131,7 +134,18 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (request: Request) => {
     const { pathname } = new URL(request.url);
     const method = request.method;
+    if (pathname === "/api/v1/projects/j/documents") {
+      return json({
+        items: server.documents.map((document) => ({
+          ...document,
+          original_filename: "new.txt",
+          is_processed: document.status === "ready",
+        })),
+        total: server.documents.length,
+      });
+    }
     if (pathname.endsWith("/validate")) {
+      server.checks += 1;
       return json({
         errors: [],
         warnings: server.warnings,
@@ -532,5 +546,112 @@ describe("the export dialog", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(nodeElement("chunker-1")),
     );
+  });
+});
+
+describe("documents added on the Source node (4)", () => {
+  const sent: FakeXhr[] = [];
+  class FakeXhr {
+    upload = {};
+    status = 201;
+    responseText = JSON.stringify({ id: "d1" });
+    onload?: () => void;
+    open() {}
+    setRequestHeader() {}
+    getResponseHeader() {
+      return null;
+    }
+    abort() {}
+    send() {
+      sent.push(this);
+    }
+  }
+
+  function source(mode: "project" | "documents") {
+    const store = createBuilderStore(server.pipeline);
+    store.getState().updateConfig("source-1", { mode, document_ids: [] });
+    const env: BuilderEnv = { store, rules, vocabulary, openGuide: () => {} };
+    renderWithClient(
+      <BuilderContext value={env}>
+        <HealthBadge />
+        <ConfigPanel
+          nodeId="source-1"
+          type="source"
+          config={{ mode, document_ids: [] }}
+          onChange={() => {}}
+          vocabulary={vocabulary}
+        />
+      </BuilderContext>,
+    );
+  }
+
+  async function upload() {
+    await waitFor(() => expect(server.checks).toBe(1));
+    fireEvent.change(screen.getByLabelText("Text"), {
+      target: { value: "words" },
+    });
+    press("Add as a text file");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    server.documents = [{ id: "d1", status: "pending" }];
+    act(() => sent[0].onload!());
+  }
+
+  beforeEach(() => {
+    sent.length = 0;
+    vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  });
+
+  it.each(["project", "documents"] as const)(
+    "are checked when stored and again when ready (%s)",
+    async (mode) => {
+      source(mode);
+      await upload();
+      await waitFor(() => expect(server.checks).toBe(2));
+      server.documents = [{ id: "d1", status: "ready" }];
+      await waitFor(() => expect(server.checks).toBe(3), { timeout: 4000 });
+    },
+    10_000,
+  );
+
+  it("are listed as pending only until they are ready", async () => {
+    server.documents = [{ id: "d1", status: "pending" }];
+    source("documents");
+    expect(await screen.findByText("(pending)")).toBeTruthy();
+    server.documents = [{ id: "d1", status: "ready" }];
+    await waitFor(() => expect(screen.queryByText("(pending)")).toBeNull(), {
+      timeout: 4000,
+    });
+  }, 10_000);
+});
+
+describe("without a language model (12)", () => {
+  it("does not name a model on the generator", async () => {
+    await builder();
+    expect(nodeElement("generator-1")).toHaveTextContent(
+      "Offline stub model, temp=",
+    );
+  });
+
+  it("calls the stub that wrote an answer by the same name", async () => {
+    server.record = record({
+      output: {
+        status: "completed",
+        notes: [],
+        answers: [
+          {
+            node_id: "generator-1",
+            status: "ok",
+            text: "An answer",
+            provider: "fake",
+            citations: [],
+            notes: [],
+          },
+        ],
+      },
+    });
+    parts();
+    run();
+    const answer = await screen.findByRole("region", { name: "Answer" });
+    expect(within(answer).getByText("Offline stub model")).toBeTruthy();
   });
 });

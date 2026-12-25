@@ -4,7 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useStore } from "zustand";
 
 import { useBuilder } from "@/components/builder/context";
-import { nodeTitles } from "@/components/builder/node-info";
+import { nodeTitles, STUB_MODEL } from "@/components/builder/node-info";
 import { Facts } from "@/components/project/facts";
 import { ProviderBadge } from "@/components/provider-badge";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -158,7 +158,9 @@ function Result({ run }: { run: Run }) {
                 {answer.status === "partial" ? "Partial" : "Not written"}
               </Badge>
             )}
-            {answer.provider && <ProviderBadge provider={answer.provider} />}
+            {answer.provider && (
+              <ProviderBadge provider={answer.provider} stub={STUB_MODEL} />
+            )}
           </h3>
           {answer.text ? (
             <p

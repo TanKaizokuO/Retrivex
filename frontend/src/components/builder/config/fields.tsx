@@ -68,10 +68,15 @@ export function NumberField({
   const [draft, setDraft] = useState<{
     text: string;
     over: number | null;
+    /** The browser cannot read what was typed, and reports it as empty. */
+    unread?: boolean;
   } | null>(null);
-  const live = draft && Object.is(draft.over, value) ? draft.text : null;
+  const current = draft && Object.is(draft.over, value) ? draft : null;
+  const live = current?.text ?? null;
   const text = live ?? (value === null ? "" : String(value));
 
+  const kind = integer ? "a whole number" : "a number";
+  const wrong = { error: `Use ${kind} from ${min} to ${max}` };
   const read = (raw: string): { value: number | null } | { error: string } => {
     if (raw.trim() === "" && optional !== undefined) return { value: null };
     const parsed = toNumber(raw);
@@ -81,11 +86,17 @@ export function NumberField({
       parsed > max ||
       (integer && !Number.isInteger(parsed))
     ) {
-      const kind = integer ? "a whole number" : "a number";
-      return { error: `Use ${kind} from ${min} to ${max}` };
+      return wrong;
     }
     const error = problem?.(parsed);
     return error ? { error } : { value: parsed };
+  };
+
+  /** "8e" reads as an empty value: without this it would be taken for Auto. */
+  const unreadable = (input: HTMLInputElement) => {
+    if (!input.validity?.badInput) return false;
+    setDraft({ text: input.value, over: value, unread: true });
+    return true;
   };
 
   const type = (raw: string) => {
@@ -98,7 +109,7 @@ export function NumberField({
     if (!Object.is(result.value, value)) onCommit(result.value);
   };
 
-  const shown = live === null ? null : read(live);
+  const shown = current ? (current.unread ? wrong : read(current.text)) : null;
   // Refused for another field's sake, and that field has changed since: it can be taken now.
   const allowed =
     shown && "value" in shown && !Object.is(shown.value, value)
@@ -134,7 +145,11 @@ export function NumberField({
           step={step}
           placeholder={optional}
           value={text}
-          onChange={(event) => type(event.target.value)}
+          onChange={(event) => {
+            if (!unreadable(event.target)) type(event.target.value);
+          }}
+          // Typed into an empty field, such text changes no value and so raises no change.
+          onBlur={(event) => unreadable(event.target)}
           className="w-20"
         />
       </div>
