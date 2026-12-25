@@ -2147,3 +2147,4 @@ and the package caches of this machine were warm.
 Not verified: the workflow has never run; `make db-up` and `make demo` (another builder had Docker); the steps for the
 recording were written from the code, not walked in a browser; no screenshot or GIF exists; `gitleaks` was not run.
 The figures of the write-up that are not in generated blocks were copied from the named files; no test checks them.
+The orchestrator compared them with those files on 2026-12-25 and added the cross-encoder figures with the hash.

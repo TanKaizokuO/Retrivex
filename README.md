@@ -129,8 +129,8 @@ placeholder answers. Every result names the provider that made it.
 Real providers are turned on through environment variables, for example `OPENAI_API_KEY`,
 `COHERE_API_KEY`, `RETRIVEX_LLM_BASE_URL` and `RETRIVEX_DEFAULT_EMBEDDING_MODEL`. They can cost
 money. An `OPENAI_API_KEY` that is already set in your shell counts: outside the demo it turns the
-hosted language model on, unless `RETRIVEX_LLM_PROVIDER=fake`. The hosted providers were tested with mocked HTTP only and never run against the real
-services. Local sentence-transformer models and cross-encoders need the `local` extra
+hosted language model on, unless `RETRIVEX_LLM_PROVIDER=fake`. The hosted providers were tested with
+mocked HTTP only and never run against the real services. Local sentence-transformer models and cross-encoders need the `local` extra
 (`cd backend && uv sync --extra local`), which downloads model weights when they are first used.
 
 ## Stack

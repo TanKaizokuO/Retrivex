@@ -85,10 +85,19 @@ With bge, BM25 reranking lowered the score for every retriever. With the hash it
 three of the four.
 
 One cross-encoder, `bge-reranker-base`, was tried on the default chunks with hybrid search. Its
-change in MRR@10 by group, in-sample with bge, was +0.202 (code), -0.013 (policy), +0.009 (support)
-and -0.032 (technical). The median time per query was between 0.7 and 1.7 seconds in one run
-(`bench/results/r4_evidence.json`). One model and one clear gain, in a group of 15 questions, are
-too little to say whether cross-encoders pay off.
+change in MRR@10 by group, in-sample:
+
+| embedder | code | policy | support | technical |
+|---|---|---|---|---|
+| bge | +0.202 | -0.013 | +0.009 | -0.032 |
+| hash | +0.325 | +0.184 | +0.138 | +0.088 |
+
+Caveats: in-sample; one reranker; groups of 15 to 25 agent-written questions; in-memory search; the
+hash is not a semantic model.
+
+The median time per query was between 0.7 and 1.7 seconds in one run
+(`bench/results/r4_evidence.json`). With bge there is one clear gain, in the group of 15 questions.
+That is too little to say whether a cross-encoder pays off with a semantic embedder.
 
 ### Chunk size
 
