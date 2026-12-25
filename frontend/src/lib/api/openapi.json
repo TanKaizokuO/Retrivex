@@ -5005,6 +5005,20 @@
             ],
             "title": "Ingestion"
           },
+          "ingestion_breakdown": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingestion Breakdown"
+          },
           "monthly_queries": {
             "anyOf": [
               {
@@ -5033,6 +5047,20 @@
               }
             ],
             "title": "Per Query"
+          },
+          "per_query_breakdown": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Query Breakdown"
           },
           "prices_as_of": {
             "title": "Prices As Of",
@@ -5077,7 +5105,9 @@
           "doc_char_count",
           "prices_as_of",
           "prices_verified",
-          "notes"
+          "notes",
+          "per_query_breakdown",
+          "ingestion_breakdown"
         ],
         "title": "EstimatedCostOut",
         "type": "object"

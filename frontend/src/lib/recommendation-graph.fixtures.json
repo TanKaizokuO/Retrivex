@@ -1,0 +1,1032 @@
+{
+  "general, small, accuracy, factoid": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "hybrid",
+            "label": "Hybrid",
+            "params": {
+              "strategy": "hybrid"
+            },
+            "executes_as": "hybrid",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "reranking": {
+          "primary": {
+            "id": "flashrank",
+            "label": "FlashRank",
+            "params": {
+              "method": "flashrank"
+            },
+            "executes_as": "flashrank",
+            "fallback_from": "cross_encoder"
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "hybrid",
+        "augmentation": null
+      },
+      "reranking": {
+        "method": "flashrank",
+        "parameters": {}
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "general, small, accuracy, multi-hop": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "multi_query",
+            "label": "Multi-query",
+            "params": {
+              "strategy": "multi_query"
+            },
+            "executes_as": "multi_query",
+            "fallback_from": "sub_query"
+          },
+          "augmentations": []
+        },
+        "reranking": {
+          "primary": {
+            "id": "flashrank",
+            "label": "FlashRank",
+            "params": {
+              "method": "flashrank"
+            },
+            "executes_as": "flashrank",
+            "fallback_from": "cross_encoder"
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "multi_query",
+        "augmentation": null
+      },
+      "reranking": {
+        "method": "flashrank",
+        "parameters": {}
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "general, small, speed, factoid": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "semantic",
+            "label": "Semantic",
+            "params": {
+              "strategy": "semantic"
+            },
+            "executes_as": "semantic",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "reranking": {
+          "primary": {
+            "id": "flashrank",
+            "label": "FlashRank",
+            "params": {
+              "method": "flashrank"
+            },
+            "executes_as": "flashrank",
+            "fallback_from": null
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "semantic",
+        "augmentation": null
+      },
+      "reranking": {
+        "method": "flashrank",
+        "parameters": {}
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "general, large, accuracy, factoid": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "hybrid",
+            "label": "Hybrid",
+            "params": {
+              "strategy": "hybrid"
+            },
+            "executes_as": "hybrid",
+            "fallback_from": "document_summary"
+          },
+          "augmentations": [
+            {
+              "id": "contextual_retrieval",
+              "label": "Contextual retrieval",
+              "params": {
+                "method": "contextual"
+              },
+              "executes_as": "chunking:contextual",
+              "fallback_from": null
+            }
+          ]
+        },
+        "reranking": {
+          "primary": {
+            "id": "cascade",
+            "label": "Cascade",
+            "params": {
+              "method": "cascade",
+              "parameters": {
+                "stages": [
+                  {
+                    "method": "flashrank",
+                    "keep": 20
+                  },
+                  {
+                    "method": "llm_pointwise",
+                    "keep": 5
+                  }
+                ]
+              }
+            },
+            "executes_as": "cascade",
+            "fallback_from": null
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "hybrid",
+        "augmentation": null
+      },
+      "reranking": {
+        "method": "cascade",
+        "parameters": {
+          "stages": [
+            {
+              "method": "flashrank",
+              "keep": 20
+            },
+            {
+              "method": "llm_pointwise",
+              "keep": 5
+            }
+          ]
+        }
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "general, large, accuracy, factoid, with metadata": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "metadata_filter",
+            "label": "Metadata filter",
+            "params": {
+              "strategy": "metadata_filter"
+            },
+            "executes_as": "metadata_filter",
+            "fallback_from": null
+          },
+          "augmentations": [
+            {
+              "id": "contextual_retrieval",
+              "label": "Contextual retrieval",
+              "params": {
+                "method": "contextual"
+              },
+              "executes_as": "chunking:contextual",
+              "fallback_from": null
+            }
+          ]
+        },
+        "reranking": {
+          "primary": {
+            "id": "cascade",
+            "label": "Cascade",
+            "params": {
+              "method": "cascade",
+              "parameters": {
+                "stages": [
+                  {
+                    "method": "flashrank",
+                    "keep": 20
+                  },
+                  {
+                    "method": "llm_pointwise",
+                    "keep": 5
+                  }
+                ]
+              }
+            },
+            "executes_as": "cascade",
+            "fallback_from": null
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "metadata_filter",
+        "augmentation": null
+      },
+      "reranking": {
+        "method": "cascade",
+        "parameters": {
+          "stages": [
+            {
+              "method": "flashrank",
+              "keep": 20
+            },
+            {
+              "method": "llm_pointwise",
+              "keep": 5
+            }
+          ]
+        }
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "general, large, accuracy, multi-hop": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "multi_query",
+            "label": "Multi-query",
+            "params": {
+              "strategy": "multi_query"
+            },
+            "executes_as": "multi_query",
+            "fallback_from": "sub_query"
+          },
+          "augmentations": [
+            {
+              "id": "contextual_retrieval",
+              "label": "Contextual retrieval",
+              "params": {
+                "method": "contextual"
+              },
+              "executes_as": "chunking:contextual",
+              "fallback_from": null
+            }
+          ]
+        },
+        "reranking": {
+          "primary": {
+            "id": "cascade",
+            "label": "Cascade",
+            "params": {
+              "method": "cascade",
+              "parameters": {
+                "stages": [
+                  {
+                    "method": "flashrank",
+                    "keep": 20
+                  },
+                  {
+                    "method": "llm_pointwise",
+                    "keep": 5
+                  }
+                ]
+              }
+            },
+            "executes_as": "cascade",
+            "fallback_from": null
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "multi_query",
+        "augmentation": null
+      },
+      "reranking": {
+        "method": "cascade",
+        "parameters": {
+          "stages": [
+            {
+              "method": "flashrank",
+              "keep": 20
+            },
+            {
+              "method": "llm_pointwise",
+              "keep": 5
+            }
+          ]
+        }
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "a rewrite is added": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "hybrid",
+            "label": "Hybrid",
+            "params": {
+              "strategy": "hybrid"
+            },
+            "executes_as": "hybrid",
+            "fallback_from": null
+          },
+          "augmentations": [
+            {
+              "id": "contextual_retrieval",
+              "label": "contextual_retrieval",
+              "params": {},
+              "executes_as": null,
+              "fallback_from": null
+            },
+            {
+              "id": "hyde",
+              "label": "hyde",
+              "params": {},
+              "executes_as": null,
+              "fallback_from": null
+            },
+            {
+              "id": "multi_query",
+              "label": "multi_query",
+              "params": {},
+              "executes_as": null,
+              "fallback_from": null
+            }
+          ]
+        },
+        "reranking": {
+          "primary": {
+            "id": "flashrank",
+            "label": "FlashRank",
+            "params": {
+              "method": "flashrank"
+            },
+            "executes_as": "flashrank",
+            "fallback_from": "cross_encoder"
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "hybrid",
+        "augmentation": "hyde"
+      },
+      "reranking": {
+        "method": "flashrank",
+        "parameters": {}
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "the rewrite with another name": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "hybrid",
+            "label": "Hybrid",
+            "params": {
+              "strategy": "hybrid"
+            },
+            "executes_as": "hybrid",
+            "fallback_from": null
+          },
+          "augmentations": [
+            {
+              "id": "query_expansion",
+              "label": "query_expansion",
+              "params": {},
+              "executes_as": null,
+              "fallback_from": null
+            }
+          ]
+        },
+        "reranking": {
+          "primary": {
+            "id": "flashrank",
+            "label": "FlashRank",
+            "params": {
+              "method": "flashrank"
+            },
+            "executes_as": "flashrank",
+            "fallback_from": "cross_encoder"
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "hybrid",
+        "augmentation": "expansion"
+      },
+      "reranking": {
+        "method": "flashrank",
+        "parameters": {}
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "the strategy rewrites": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "hybrid",
+            "label": "Hybrid",
+            "params": {
+              "strategy": "hyde"
+            },
+            "executes_as": "hybrid",
+            "fallback_from": null
+          },
+          "augmentations": [
+            {
+              "id": "multi_query",
+              "label": "multi_query",
+              "params": {},
+              "executes_as": null,
+              "fallback_from": null
+            }
+          ]
+        },
+        "reranking": {
+          "primary": {
+            "id": "flashrank",
+            "label": "FlashRank",
+            "params": {
+              "method": "flashrank"
+            },
+            "executes_as": "flashrank",
+            "fallback_from": "cross_encoder"
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "hyde",
+        "augmentation": null
+      },
+      "reranking": {
+        "method": "flashrank",
+        "parameters": {}
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "no reranker": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "hybrid",
+            "label": "Hybrid",
+            "params": {
+              "strategy": "hybrid"
+            },
+            "executes_as": "hybrid",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "reranking": {
+          "primary": {
+            "id": "flashrank",
+            "label": "FlashRank",
+            "params": {
+              "method": "none"
+            },
+            "executes_as": "flashrank",
+            "fallback_from": "cross_encoder"
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "hybrid",
+        "augmentation": null
+      },
+      "reranking": null,
+      "embedding_model": "retrivex-hash-384"
+    }
+  },
+  "reranker parameters": {
+    "recommendation": {
+      "status": "ok",
+      "stages": {
+        "chunking": {
+          "primary": {
+            "id": "recursive",
+            "label": "Recursive",
+            "params": {
+              "method": "recursive",
+              "chunk_size": 512,
+              "overlap": 50
+            },
+            "executes_as": "recursive",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "retrieval": {
+          "primary": {
+            "id": "hybrid",
+            "label": "Hybrid",
+            "params": {
+              "strategy": "hybrid"
+            },
+            "executes_as": "hybrid",
+            "fallback_from": null
+          },
+          "augmentations": []
+        },
+        "reranking": {
+          "primary": {
+            "id": "flashrank",
+            "label": "FlashRank",
+            "params": {
+              "method": "cascade",
+              "parameters": {
+                "first_stage": 20
+              }
+            },
+            "executes_as": "flashrank",
+            "fallback_from": "cross_encoder"
+          },
+          "augmentations": [
+            {
+              "id": "lost_in_middle",
+              "label": "Lost in the middle",
+              "params": {},
+              "executes_as": "lost_in_middle",
+              "fallback_from": null
+            }
+          ]
+        },
+        "embedding": {
+          "primary": {
+            "id": "retrivex-hash-384",
+            "label": "Retrivex hashed bag-of-words (384)",
+            "params": {
+              "model": "retrivex-hash-384"
+            },
+            "executes_as": "retrivex-hash-384",
+            "fallback_from": "text-embedding-3-large"
+          },
+          "augmentations": []
+        }
+      }
+    },
+    "choices": {
+      "chunking": {
+        "method": "recursive",
+        "chunk_size": 512,
+        "overlap": 50
+      },
+      "retrieval": {
+        "strategy": "hybrid",
+        "augmentation": null
+      },
+      "reranking": {
+        "method": "cascade",
+        "parameters": {
+          "first_stage": 20
+        }
+      },
+      "embedding_model": "retrivex-hash-384"
+    }
+  }
+}

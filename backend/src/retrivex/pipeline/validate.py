@@ -650,6 +650,8 @@ def _estimate(
         "prices_as_of": PRICES_AS_OF,
         "prices_verified": PRICES_VERIFIED,
         "notes": [],
+        "per_query_breakdown": None,
+        "ingestion_breakdown": None,
     }
     if graph is None:
         return out
@@ -679,6 +681,11 @@ def _estimate(
             per_query=cost.query.per_query_cost,
             monthly_queries=cost.monthly_query_cost,
             total=cost.estimated_cost,
+            per_query_breakdown=dict(cost.query.breakdown),
+            ingestion_breakdown={
+                "embedding": cost.ingestion.embedding_cost,
+                "contextual_chunking": cost.ingestion.contextual_chunking_cost,
+            },
         )
     return out
 

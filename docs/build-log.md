@@ -1883,3 +1883,35 @@ Follow-ups:
 - Retry while the server is still storing the cancelled upload could store a file twice.
 - With a 409 for a second analysis (P38a), the rules run should follow the running job as the AI run does.
 - `components/builder` and `app/pipelines` were not on this base, so they were not checked; `app/analyze` was, with nothing to report.
+
+## P36 — UI: wizard, recommendation loader, question tester, code export, cost — DONE
+
+Features: F-UI-35, F-UI-52, F-UI-53, F-UI-55, F-UI-57.
+
+- **Wizard** (four steps, summary, Apply; Merge or Replace on a filled canvas, each one undo entry, the name included) and the **recommendation loader** for a project's stored analysis. A technique that cannot run or cannot be shown on the canvas is listed as "Not applied".
+- **Question tester** below the canvas: sample questions, answer with its passages, judge, score range, stage trace, "Run again", and the project retrieval check.
+- **Code export:** file list, viewer, copy, ZIP; the server's refusal with "Show the node".
+- **Cost chip and popover** from the health check's own request, with queries per month.
+- Two gaps from P35's review: a Retry after an unanswered upload keeps the project's own files ticked on the Source node; a graph changed between a run's check and its start is checked again.
+
+Deviations and decisions:
+- `POST /recommend` returns no `choices`, so `lib/recommendation-graph.ts` mirrors the server's `choices_from`; `test_recommendation_graph_fixtures.py` holds the shared fixtures to the server. The contextual-retrieval augmentation is not applied to the chunker and is listed instead.
+- The cost popover does not call `/cost/estimate-*`: the query estimate charges a flat amount for any reranker, offline ones too, and the ingestion estimate takes no chunking method. Backend addition: the validation's `estimated_cost` gains `per_query_breakdown` and `ingestion_breakdown` (contract regenerated).
+- **Changed test assertion:** `test_pipeline_validate.py` `test_cost_is_the_estimate_of_the_flat_graph` compares the whole estimate, so it now lists the two new fields.
+- The trace uses the existing `TraceTable`; no `trace-timeline.tsx`.
+- The tester sends only each node's primary technique and no system prompt (said on screen). "These answers use the previous chunks" comes from the server's `replaces_project_chunks` warning.
+- `lib/api/job-results.ts` gains `ValidationRunResult`; `lib/api/types.ts` gains two types. No other frozen file changed.
+
+Acceptance: `make check`, `pnpm build`, integration `test_pipelines_crud`, `test_export`, `test_pipeline_runs`, `test_pipeline_graph_fixtures` (55 passed). Vitest covers the request body's type and that Apply makes 7 nodes.
+
+By hand, production build, offline stub model, headless Chrome, 1280 and 360 px, light and dark: wizard to graph, saved and run; loader on an empty and a filled canvas (Merge, one undo, Escape); tester before any chunks and after, answer, judge, trace, retrieval check; export viewed, ZIP downloaded (70 entries, as many as listed), "Save and export", a refusal with "Show the node"; cost at 1,000 and 20,000 queries a month; API stopped, then Retry; wizard, Apply and a question by keyboard. Found and fixed there: a run that ended before the page saw it running left the project data stale; the export's file list hid the viewer and buttons; sample questions did not wrap at 360 px; focus was lost after a sample question; the builder's height did not allow for two toolbar rows.
+
+Not verified: a screen reader; browsers other than Chrome; a real model; a real clipboard (the write was stubbed); running the downloaded app; by hand, "Replace", a save conflict during export, a partial answer and the daily cap; the two P35 gaps (component tests only).
+
+Follow-ups:
+- `POST /recommend` could return `choices`, which removes the mirrored mapping.
+- `/cost/estimate-query` should not charge for offline rerankers.
+- The chip reads "$0.00 per query" for an all-offline pipeline while the wizard shows the recommender's estimate for a priced model.
+- Other places still say "Stub LLM" where the tester says "Offline stub model".
+- `Button` keeps one line whatever class is passed (`cn` does not merge); long labels need an inner span.
+- "Show the node" selects the node, but focus returns to "Export code".
