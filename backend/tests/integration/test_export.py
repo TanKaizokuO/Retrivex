@@ -14,18 +14,25 @@ import subprocess
 import sys
 import uuid
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import text as sql
+from tests.evalkit import make_project, make_worker
 
 from retrivex.config import Settings
 from retrivex.main import create_app
 from retrivex.pipeline.build import linear_graph
+from retrivex.pipeline.nodes import preview
 from retrivex.presets import service as preset_service
 from retrivex.presets.graph import to_graph
+from retrivex.retrieval.base import RetrievalFilters
+from retrivex.retrieval.memory_backend import MemoryChunk, MemorySearchBackend
+from retrivex.services import query_service
 
 API = "/api/v1/pipelines"
 ROOT = Path(__file__).resolve().parents[3]
@@ -42,8 +49,20 @@ RUN_APP = (
 
 
 @pytest.fixture
-def app(database_url: str) -> FastAPI:
-    return create_app(Settings(database_url=database_url, environment="test", llm_provider="fake"))
+def settings(database_url: str, tmp_path: Path) -> Settings:
+    return Settings(
+        database_url=database_url,
+        environment="test",
+        llm_provider="fake",
+        upload_dir=str(tmp_path / "uploads"),
+        job_backoff_base_seconds=0,
+        rate_limit_per_minute=10_000,
+    )
+
+
+@pytest.fixture
+def app(settings: Settings) -> FastAPI:
+    return create_app(settings)
 
 
 def preset(key: str) -> dict[str, Any]:
@@ -221,6 +240,187 @@ async def test_exported_http_api(client: httpx.AsyncClient, signup, tmp_path: Pa
     assert "thirty five" in answer["answer"]
     assert answer["sources"][0]["document"] == ingested["name"]
     assert "secret-key" not in run.stderr
+
+
+# -- the exported answer against the server's ----------------------------------------------------
+
+PARITY = {
+    "hybrid-bm25": linear(reranker={"primary": "bm25"}),
+    "semantic": linear(retriever={"primary": "semantic"}),
+    "mmr": linear(retriever={"primary": "mmr"}),
+    "ensemble": linear(retriever={"primary": "ensemble"}),
+    "multi_query": linear(retriever={"primary": "multi_query"}),
+    "nested-reranker": linear(
+        reranker={
+            "primary": "lost_in_middle",
+            "parameters": {
+                "pre_reranker": {"method": "contextual", "parameters": {"base": "bm25"}}
+            },
+        }
+    ),
+}
+PARITY_QUESTIONS = (
+    QUESTION,
+    "Which port does the Acme Vector Store server listen on by default?",
+    "What does the retry decorator do when all attempts fail?",
+)
+
+# Ingests the folder named first (if any) and answers the questions that follow.
+ASK = """
+import asyncio, json, sys
+sys.modules["retrivex"] = None
+sys.path.insert(0, ".")
+from pathlib import Path
+import app
+
+
+async def main():
+    if sys.argv[1]:
+        report = await app.ingest_files(app.find_files(Path(sys.argv[1]))[0])
+        assert not report["failed"] and not report["skipped"], report
+    print(json.dumps([await app.answer(question) for question in sys.argv[2:]]))
+
+
+asyncio.run(main())
+"""
+
+
+class StoredInMemory:
+    """The server's search over its stored chunks, done by the memory backend instead of
+    PostgreSQL. Equal scores are ordered by the ids the exported app would give the chunks, so
+    that the two can be compared; the server's own ids are random."""
+
+    def __init__(self, session: Any, project_id: uuid.UUID, model_id: str, dim: int) -> None:
+        self.session, self.project_id, self.model_id = session, project_id, model_id
+        self.memory: MemorySearchBackend | None = None
+        self.theirs: dict[uuid.UUID, uuid.UUID] = {}  # id in the export -> id on the server
+
+    async def load(self) -> MemorySearchBackend:
+        if self.memory is None:
+            rows = await self.session.execute(
+                sql(
+                    "SELECT c.id, c.document_id, c.chunk_index, c.text, c.start_char, c.end_char, "
+                    "c.embed_text, c.metadata AS meta, d.file_type, d.original_filename AS name, "
+                    "d.extracted_text AS body, e.embedding::text AS vector FROM chunks c "
+                    "JOIN documents d ON d.id = c.document_id "
+                    "JOIN chunk_embeddings e ON e.chunk_id = c.id AND e.model_id = :model "
+                    "WHERE c.project_id = :project"
+                ),
+                {"model": self.model_id, "project": self.project_id},
+            )
+            chunks, texts = [], {}
+            for row in rows:
+                document = uuid.uuid5(uuid.NAMESPACE_URL, row.name)
+                chunk = uuid.uuid5(document, str(row.chunk_index))
+                self.theirs |= {document: row.document_id, chunk: row.id}
+                texts[document] = row.body
+                chunks.append(
+                    MemoryChunk(
+                        chunk_id=chunk,
+                        project_id=self.project_id,
+                        document_id=document,
+                        chunk_index=row.chunk_index,
+                        text=row.text,
+                        start_char=row.start_char,
+                        end_char=row.end_char,
+                        vector=json.loads(row.vector),
+                        embed_text=row.embed_text,
+                        metadata=row.meta,
+                        file_type=row.file_type,
+                    )
+                )
+            self.memory = MemorySearchBackend(chunks, self.project_id, documents=texts)
+        return self.memory
+
+    def server_side(self, found: list[Any]) -> list[Any]:
+        return [
+            c.with_(
+                chunk_id=self.theirs[c.chunk_id],
+                document_id=self.theirs[c.document_id],
+                position=(c.chunk_id, 0),
+            )
+            for c in found
+        ]
+
+    def export_side(self, filters: RetrievalFilters | None) -> RetrievalFilters | None:
+        """A run filters by the server's document ids."""
+        if filters is None or filters.document_ids is None:
+            return filters
+        ours = {server: export for export, server in self.theirs.items()}
+        return replace(filters, document_ids=tuple(ours[i] for i in filters.document_ids))
+
+    async def vector_search(
+        self,
+        vector: Any,
+        k: int,
+        filters: RetrievalFilters | None = None,
+        **kwargs: Any,
+    ) -> list[Any]:
+        memory = await self.load()
+        found = await memory.vector_search(vector, k, self.export_side(filters), **kwargs)
+        return self.server_side(found)
+
+    async def keyword_search(
+        self, query: str, k: int, filters: RetrievalFilters | None = None
+    ) -> list[Any]:
+        memory = await self.load()
+        return self.server_side(await memory.keyword_search(query, k, self.export_side(filters)))
+
+
+async def test_exported_app_answers_as_the_server_does(
+    client: httpx.AsyncClient,
+    signup,  # type: ignore[no-untyped-def]
+    app: FastAPI,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same graph, files and questions: the same passages and the same answer text."""
+    monkeypatch.setattr(query_service, "PgSearchBackend", StoredInMemory)
+    headers = await signup()
+    worker = make_worker(app, settings)
+    project_id = await make_project(client, headers, worker, chunk=False)
+    documents = tmp_path / "documents"
+    documents.mkdir()
+    for path in CORPUS.iterdir():
+        if path.name != "manifest.json":
+            shutil.copy(path, documents / path.name)
+
+    to_ingest = str(documents)  # once: the graphs share chunker and embedder, so also the index
+    for name, graph in PARITY.items():
+        resp = await client.post(
+            API, json={"name": name, "project_id": project_id, **graph}, headers=headers
+        )
+        assert resp.status_code == 201, resp.text
+        url = f"{API}/{resp.json()['id']}"
+        exported = await client.post(f"{url}/export", headers=headers)
+        write(exported.json()["files"], tmp_path / name)
+        run = python(
+            tmp_path / name,
+            "-c",
+            ASK,
+            to_ingest,
+            *PARITY_QUESTIONS,
+            RAG_INDEX_DIR=str(tmp_path / "index"),
+        )
+        assert run.returncode == 0, run.stderr[-3000:]
+        to_ingest = ""
+        answers = json.loads(run.stdout.splitlines()[-1])
+
+        for question, answer in zip(PARITY_QUESTIONS, answers, strict=True):
+            started = await client.post(f"{url}/runs", json={"query": question}, headers=headers)
+            assert started.status_code == 202, started.text
+            await worker.run_until_idle()
+            done = await client.get(f"{url}/runs/{started.json()['run_id']}", headers=headers)
+            record = done.json()
+            assert record["status"] == "completed", record["error"]
+            states = {state["type"]: state for state in record["node_states"].values()}
+            last = states.get("reranker") or states["retriever"]
+            served = [(r["filename"], r["preview"]) for r in last["output"]["results"]]
+            sources = [(s["document"], preview(s["text"])) for s in answer["sources"]]
+            assert sources and sources == served[: len(sources)], (name, question)
+            assert len(sources) == min(len(served), 5), (name, question)
+            assert answer["answer"] == record["output"]["answers"][0]["text"], (name, question)
 
 
 # -- the routes ----------------------------------------------------------------------------------
