@@ -1675,6 +1675,29 @@ Follow-ups:
 - `GET /projects/{id}/sample-queries` exists and is not offered in the query form.
 - The analyze route starts a second job while one runs (no 409). The page disables its buttons; another tab can still do it.
 
+## P31 — landing page, analyze page, analysis report, save as project — DONE
+
+Features: F-UI-04, F-UI-23 (and the loading, error and empty states of these pages). Phase plan `P31.md`. No backend, schema, contract or dependency change, and no frozen file touched.
+
+- **`/`** works signed out without a redirect and shows neither set of actions until the account is known. "Measured results" takes every figure from `/bench/summary` and `/bench/report`, with its source; no number is written in the source.
+- **`/analyze`:** files, a folder or a ZIP. One file that is not an archive goes to `/analyze` and opens the report; anything else goes to `/analyze/corpus` and shows the card. Cancel aborts the request.
+- **Report:** "Continue to the visualizer" uploads the file once and opens `/visualizer` with the settings and `autorun=1`.
+- **Save as project:** creates "Analysis - <date>", uploads once. A project that received no file is deleted again; a partly saved one stays, with the files listed. A save goes on if the page is left.
+- **Fix (P33 follow-up):** a hidden project or dataset page took the open page's id from `useParams`, so it was rebuilt and lost what had been picked. `lib/use-own-param.ts` keeps the id it was mounted with. `/guide` showed no fault: it reads its tab from the URL, and the nav link has none.
+- **For P34:** "Build pipeline" on the corpus card and the landing page's "Build" row follow `BUILDER_READY`; when it is true the row links to `/pipelines`, so that route must exist.
+
+Acceptance: `make check` green (2112 backend unit, 2 deselected; 542 frontend tests in 49 files); `pnpm build`. By hand on the production build (web 3131, API 8131, database `rtx_p37_1`, stub model) in headless Chrome, 1280 and 360 px, light and dark: `/` signed out and in, with the committed results, with an empty results directory and with the API stopped; "Analyse a file" with a file over the limit, an empty one and a sample, then on to the visualizer; `/analyze` with one file, several, a folder, a ZIP, a ZIP with broken members, an empty file and a file over the limit; cancel during a slowed upload; save with full success (double click: one project), partial failure and a blocked upload (project removed); the page by keyboard; the hidden-page case before and after the fix. Found by hand and fixed: the focus was lost after Dismiss.
+
+Deviations and decisions:
+- **No 600/80 fallbacks.** A refused recommendation says why and offers no Continue; nothing is made up.
+- **The regret sentence quotes rules revision 3** (the plan's rule: a real embedder, newest revision): in-sample 0.029 against the default's 0.044, not the plan's 0.115 against 0.044, which is revision 2. A lower in-sample figure is never worded as better: the sentence starts by saying it does not show that the recommender beats the default, and adds that held-out documents did not show it. `regretSentence` takes a third argument for that.
+- The one request has one state for all its files (Pending, Uploading, Analysing); Done and Error per file come with the answer.
+- With a corpus, "Build pipeline" saves first and does not go on by itself if some files were not saved.
+- A batch of one file that is not an archive counts as one file.
+- A report is closed when its page is left (the dialog's own rule); the corpus card is kept. A request still running is dropped, and the page then says it was cancelled, with "Analyse again".
+
+Not verified: "Build pipeline" against a real builder (hidden until P34; unit tests cover it both ways); a ZIP or folder near the limits; a server 413 on these pages (the zone refuses first); an analysis that takes minutes; a real model; a screen reader; Firefox and Safari; a real touch device; drag and drop on `/analyze` (the zone's own tests cover it).
+
 ## Review A11 fixes — code export — DONE
 
 The 11 findings of the code export review, all accepted, each with a test that failed on the old code first. Changes are in `export/templates/` plus one constant in `generator.py` (`uses_keywords`); no product module, vendored code, route, schema, contract or dependency changed.

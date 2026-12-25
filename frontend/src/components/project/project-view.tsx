@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   Activity,
   useEffect,
@@ -32,6 +32,7 @@ import { ErrorState, NotFoundState } from "@/components/states";
 import { Skeleton } from "@/components/ui/skeleton";
 import { $api, toApiError } from "@/lib/api/client";
 import type { ProjectDetail } from "@/lib/api/types";
+import { useOwnParam } from "@/lib/use-own-param";
 
 export function ProjectSkeleton() {
   return (
@@ -170,7 +171,7 @@ export function Project({ id }: { id: string }) {
 }
 
 export function ProjectView() {
-  const { id } = useParams<{ id: string }>();
+  const id = useOwnParam("id");
   // Another project starts with nothing of the last one.
   return <Project key={id} id={id} />;
 }
