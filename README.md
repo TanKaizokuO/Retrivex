@@ -96,10 +96,12 @@ the sample documents answer it; the answer text comes from the offline stand-in 
 
 ## How it works
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/flow-dark.svg">
   <img src="docs/media/flow-light.svg" alt="Documents are chunked, embedded, searched, optionally reranked and answered with citations. An analysis of the documents suggests the settings, and a benchmark measures them with questions whose passages are known." width="100%">
 </picture>
+</p>
 
 | Part | Built with |
 |---|---|
