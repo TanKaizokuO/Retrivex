@@ -63,8 +63,9 @@ const SLOTS: BuilderSlots = {
 };
 
 // With a run shown, the columns give up the footer's height so it stays on screen.
-const HEIGHT = "lg:h-[calc(100dvh-10rem)] lg:min-h-112";
-const HEIGHT_WITH_RUN = "lg:h-[calc(100dvh-24rem)] lg:min-h-112";
+// Under the page's header: a toolbar of up to two rows and the closed tester.
+const HEIGHT = "lg:h-[calc(100dvh-12.5rem)] lg:min-h-112";
+const HEIGHT_WITH_RUN = "lg:h-[calc(100dvh-26.5rem)] lg:min-h-112";
 
 /**
  * Keys of the builder: delete, undo and redo. They never act while a field has focus, and only for

@@ -60,15 +60,18 @@ export function usePipelineRun() {
   const jobId = run && isRunning(run.status) ? run.job_id : null;
   const refetch = useEffectEvent(() => void record.refetch());
   const job = useJobEvents(jobId, {
-    onDone: () => {
-      void record.refetch();
-      // A run may have stored chunks of the project.
-      void client.invalidateQueries({
-        predicate: (query) =>
-          /^\/api\/v1\/(projects|documents)/.test(String(query.queryKey[1])),
-      });
-    },
+    onDone: () => void record.refetch(),
   });
+  // A run may have stored chunks of the project. Read off the record, not the job: a short run
+  // can be over before its job is ever followed.
+  const ended = run && !isRunning(run.status) ? run.id : null;
+  useEffect(() => {
+    if (!ended) return;
+    void client.invalidateQueries({
+      predicate: (query) =>
+        /^\/api\/v1\/(projects|documents)/.test(String(query.queryKey[1])),
+    });
+  }, [client, ended]);
   const { progress, message } = job;
   useEffect(() => {
     if (jobId) refetch();

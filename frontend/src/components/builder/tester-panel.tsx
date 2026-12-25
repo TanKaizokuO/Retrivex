@@ -205,11 +205,14 @@ function Samples({
         <li key={query} className="max-w-full">
           <Button
             size="sm"
-            className="h-auto max-w-full py-1 text-left whitespace-normal wrap-anywhere"
+            className="h-auto max-w-full py-1 text-left"
             disabled={disabled}
             onClick={() => onAsk(query)}
           >
-            {query}
+            {/* The button's own class keeps one line; the question's text may wrap. */}
+            <span className="min-w-0 whitespace-normal wrap-anywhere">
+              {query}
+            </span>
           </Button>
         </li>
       ))}
@@ -271,6 +274,8 @@ function Tester({ projectId }: { projectId: string }) {
     const query = text.trim();
     if (!query || blocked) return;
     setQuestion(query);
+    // A sample, "Run again" and "Retry" go away or are disabled while the answer is on its way.
+    input.current?.focus();
     request.run(keyOf(query), async (signal) => {
       const { data } = await api.POST(
         "/api/v1/projects/{project_id}/pipeline-test",

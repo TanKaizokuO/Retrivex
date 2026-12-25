@@ -116,7 +116,11 @@ function Files({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <ul aria-label="Files" className="flex flex-wrap gap-1">
+      {/* An export holds dozens of files: the list scrolls so the text stays in view. */}
+      <ul
+        aria-label="Files"
+        className="flex max-h-28 flex-wrap content-start gap-1 overflow-y-auto p-0.5"
+      >
         {paths.map((entry) => (
           <li key={entry} className="max-w-full">
             <button
@@ -135,13 +139,6 @@ function Files({ onClose }: { onClose: () => void }) {
           </li>
         ))}
       </ul>
-      <pre
-        tabIndex={0}
-        aria-label={`Contents of ${path}`}
-        className="max-h-[40dvh] min-w-0 overflow-auto rounded-sm bg-sunken p-2 font-mono text-xs"
-      >
-        {text}
-      </pre>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => void copy()}>
           Copy this file
@@ -163,6 +160,13 @@ function Files({ onClose }: { onClose: () => void }) {
           Not downloaded. {toApiError(zip.error).message}
         </p>
       )}
+      <pre
+        tabIndex={0}
+        aria-label={`Contents of ${path}`}
+        className="max-h-[40dvh] min-w-0 overflow-auto rounded-sm bg-sunken p-2 font-mono text-xs"
+      >
+        {text}
+      </pre>
     </div>
   );
 }

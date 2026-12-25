@@ -12,6 +12,7 @@ import { BuilderContext, type BuilderEnv } from "@/components/builder/context";
 import { CostPopover } from "@/components/builder/cost-popover";
 import { ExportDialog } from "@/components/builder/export-dialog";
 import { HealthBadge } from "@/components/builder/health-badge";
+import { RunFooter } from "@/components/builder/run-footer";
 import { RecommendationLoader } from "@/components/builder/recommendation-loader";
 import { createBuilderStore } from "@/components/builder/store";
 import { TesterPanel } from "@/components/builder/tester-panel";
@@ -93,6 +94,16 @@ beforeEach(() => {
       sent.push(await request.json());
       return tested();
     }
+    if (pathname.endsWith("/runs/r1")) {
+      return json({
+        id: "r1",
+        status: "completed",
+        query: "Q",
+        node_states: {},
+        output: null,
+      });
+    }
+    if (pathname.endsWith("/runs")) return json({ items: [], total: 0 });
     if (pathname.endsWith("/export")) return exported();
     if (pathname.endsWith("/validate")) {
       const body = await request.json();
@@ -131,6 +142,7 @@ function open(graph?: PipelineGraph) {
       <HealthBadge />
       <CostPopover />
       <ExportDialog />
+      <RunFooter />
     </BuilderContext>,
   );
   return store;
@@ -306,6 +318,11 @@ describe("the question tester", () => {
     });
   });
 
+  it("keeps the focus when the sample just pressed is disabled", async () => {
+    await ask();
+    expect(screen.getByLabelText("Test question")).toHaveFocus();
+  });
+
   it("shows a failed answer's error and no judge scores", async () => {
     const good = testAnswer();
     tested = () =>
@@ -340,6 +357,18 @@ describe("the question tester", () => {
       json({ error: { code: "RATE_LIMITED", message: "Daily cap" } }, 429);
     await ask();
     expect(await screen.findByRole("alert")).toHaveTextContent("Daily cap");
+  });
+
+  it("reads the project again after a run that was never seen running", async () => {
+    stored = detail();
+    const store = open(buildLinearGraph({}));
+    press("Test a question");
+    await screen.findByText(/no chunks yet/);
+    stored = detail({ total_chunks: 4 });
+    act(() => store.getState().follow("r1"));
+    await waitFor(() =>
+      expect(screen.queryByText(/no chunks yet/)).toBeNull(),
+    );
   });
 
   it("does not ask a project with no chunks", async () => {

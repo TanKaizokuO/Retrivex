@@ -2,7 +2,7 @@
 
 import { Coins } from "lucide-react";
 import { Popover } from "radix-ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useStore } from "zustand";
 
 import { NumberField } from "@/components/builder/config/fields";
@@ -45,6 +45,7 @@ export function CostPopover() {
   );
   const [open, setOpen] = useState(false);
   useCloseOnHide(open, () => setOpen(false));
+  const content = useRef<HTMLDivElement>(null);
 
   const cost = report?.estimated_cost;
   const chip = cost ? costChip(cost, report.warnings) : null;
@@ -64,6 +65,7 @@ export function CostPopover() {
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          ref={content}
           align="start"
           sideOffset={4}
           collisionPadding={8}
@@ -74,7 +76,11 @@ export function CostPopover() {
             failure ? (
               <ErrorState
                 error={failure}
-                onRetry={() => store.getState().checkAgain()}
+                onRetry={() => {
+                  // The button goes away with the error.
+                  content.current?.focus();
+                  store.getState().checkAgain();
+                }}
               />
             ) : (
               <LoadingState label="Estimating the cost" />
