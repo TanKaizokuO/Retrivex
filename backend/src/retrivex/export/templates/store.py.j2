@@ -1,30 +1,42 @@
 """The index: one file holding the vectors and, as UTF-8 JSON, the documents and chunks.
 
 It is read with `allow_pickle=False`, so loading it cannot run code, and replaced in one step, so
-a reader never sees half of it.
+a reader never sees half of it. `lock` keeps two ingests from writing over each other.
 """
 
 import json
 import os
 import tempfile
-import zipfile
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from pydantic import BaseModel, ConfigDict
+
+try:
+    import fcntl
+except ImportError:  # Windows: ingests are not locked against each other (see the README)
+    fcntl = None
 
 
 class StoreError(Exception):
-    """The index cannot be used; the message says what to do."""
+    """The index cannot be used now; the message says why and holds no path."""
 
 
 class StoreMissing(StoreError):
     pass
 
 
-class StoreOutdated(StoreError):
+class StoreBusy(StoreError):
     pass
+
+
+class StoreUnusable(StoreError):
+    """Damaged, or built with other settings: to be deleted. Nothing replaces it by itself."""
 
 
 def index_path() -> Path:
@@ -51,6 +63,8 @@ class Index:
     ) -> None:
         keep = [i for i, c in enumerate(self.chunks) if c["document_id"] != document_id]
         added = np.asarray(vectors, dtype=np.float32).reshape(len(chunks), self.vectors.shape[1])
+        if not np.isfinite(added).all():
+            raise ValueError("the embedding model returned a value that is not a number")
         self.vectors = np.vstack([self.vectors[keep], added])
         self.chunks = [self.chunks[i] for i in keep]
         self.chunks += [{**chunk, "document_id": document_id} for chunk in chunks]
@@ -71,19 +85,90 @@ def save(index: Index) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
+@contextmanager
+def lock() -> Iterator[None]:
+    """Held by an ingest from reading the index to saving it, so no second one loses its work."""
+    folder = index_path().parent
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "index.lock").open("a") as handle:  # closing it releases the lock
+        if fcntl is not None:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise StoreBusy("another ingest is running: try again when it has ended") from None
+        yield
+
+
+def missing() -> StoreMissing:
+    return StoreMissing("nothing has been ingested yet: run `python app.py ingest <path>`")
+
+
+def stamp() -> tuple[str, int, int, int]:
+    """Changes whenever the index file does."""
+    path = index_path()
+    try:
+        found = path.stat()
+    except FileNotFoundError:
+        raise missing() from None
+    return str(path), found.st_mtime_ns, found.st_size, found.st_ino
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+class _Document(_Record):
+    name: str
+    file_type: str
+    text: str
+    created_at: str
+
+
+class _Chunk(_Record):
+    chunk_index: int
+    text: str
+    embed_text: str | None
+    start_char: int
+    end_char: int
+    metadata: dict[str, Any]
+    document_id: str
+
+
+class _Records(_Record):
+    key: str
+    documents: dict[str, _Document]
+    chunks: list[_Chunk]
+
+
+def _check(records: Any, vectors: np.ndarray, dim: int) -> None:
+    """Raise unless this is what `save` writes."""
+    found = _Records.model_validate(records)
+    for document_id in found.documents:
+        uuid.UUID(document_id)
+    if any(chunk.document_id not in found.documents for chunk in found.chunks):
+        raise ValueError("a chunk has no document")
+    if vectors.dtype != np.float32 or vectors.shape != (len(found.chunks), dim):
+        raise ValueError("the vectors do not fit the chunks")
+    if not np.isfinite(vectors).all():
+        raise ValueError("a vector is not finite")
+
+
 def load(key: str, dim: int) -> Index:
     path = index_path()
     if not path.exists():
-        raise StoreMissing("nothing has been ingested yet: run `python app.py ingest <path>`")
+        raise missing()
     try:
         with np.load(path, allow_pickle=False) as data:
             vectors = data["vectors"]
             records = json.loads(data["records"].tobytes().decode("utf-8"))
-        index = Index(records["key"], records["documents"], records["chunks"], vectors)
-    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
-        raise StoreError(f"the index cannot be read: delete {path} and ingest again") from exc
-    if index.key != key or vectors.ndim != 2 or vectors.shape != (len(index.chunks), dim):
-        raise StoreOutdated(
-            "the index was built with other chunking or embedding settings: run ingest again"
+        built_with = records["key"]
+        if built_with == key:
+            _check(records, vectors, dim)
+    except Exception as exc:  # damage surfaces as almost any type
+        raise StoreUnusable("the index cannot be read: delete index.npz and ingest again") from exc
+    if built_with != key:
+        raise StoreUnusable(
+            "the index was built with other chunking or embedding settings: "
+            "delete index.npz and ingest again"
         )
-    return index
+    return Index(key, records["documents"], records["chunks"], vectors)

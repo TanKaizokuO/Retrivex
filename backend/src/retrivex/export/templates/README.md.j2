@@ -3,6 +3,11 @@
 A small question answering app over your own documents. It runs one pipeline, described in
 `pipeline.json`: chunking, embedding, retrieval{% if has_reranker %}, reranking{% endif %} and answering. The code is in
 `ragcore/`.
+{% if uses_keywords %}
+
+Keyword ranking uses BM25 here and PostgreSQL full-text ranking in Retrivex, so passages and
+scores can differ.
+{% endif %}
 
 Without any key the answers are **extractive and offline**: sentences picked from your documents,
 no language model. The output says so (`Provider: fake`).
@@ -30,6 +35,9 @@ The app reads environment variables; `.env.example` lists them. To use a `.env` 
 cp .env.example .env    # then edit it
 set -a; . ./.env; set +a
 ```
+
+The shell here and Docker Compose below both read `.env`: put values with `$` in single quotes, so
+that they stay as written, and use ASCII letters and digits for `APP_API_KEY`.
 {% if needs_hosted %}
 
 The embedding model is hosted: set {% if needs_cohere %}`COHERE_API_KEY` (and `OPENAI_API_KEY` if pipeline.json
@@ -46,9 +54,21 @@ python app.py ingest documents
 python app.py query "What are these documents about?"
 ```
 
-Ingesting a file of the same name again replaces it. Hidden files, symbolic links, ZIP files,
-unknown types and files over 50 MB are skipped. After changing the chunker or the embedder in
-`pipeline.json`, delete `.rag_index/` and ingest again.
+A document's name is its path below the folder you give (its file name for a single file or an
+upload). Ingesting the same name again replaces that document. To update a file from a subfolder,
+ingest the folder again: given on its own, it is added under its bare file name, beside the old
+one. Of two files with one name in a request, only the first is taken. Nothing else is removed: a file deleted from your folder stays
+in the index. To remove a document, delete the index (`.rag_index/`) and ingest again.
+
+Hidden files, symbolic links, ZIP files, unknown types and files over 50 MB are skipped. A file
+that cannot be read is listed as failed and the others are kept; `ingest` then still exits with 0
+when at least one file was ingested.
+
+One ingest runs at a time: a second one, from the command line or over HTTP, is refused with
+"another ingest is running". On Windows there is no such lock, so do not run two at once.
+
+After changing the chunker or the embedder in `pipeline.json`, the old index cannot be used:
+`ingest` and `query` refuse it until you delete `.rag_index/` and ingest again.
 
 ## HTTP API
 
@@ -69,6 +89,10 @@ curl -H "X-API-Key: $APP_API_KEY" -H "Content-Type: application/json" \
 `POST /ingest` is off until `APP_API_KEY` is set, and takes at most 20 MB. `POST /query` takes
 `question` (up to 2000 characters) and optionally `top_k` (1-50).
 
+Without `APP_API_KEY` the server answers only requests addressed to localhost, 127.0.0.1 or [::1]
+(any port), so that a web page cannot reach it under a name of its own. To use another host name,
+set the key; `/query` then needs it too.
+
 Before putting this on a network, set `APP_API_KEY` and put it behind HTTPS. There is no rate
 limit, and files are parsed inside the server process.
 
@@ -85,3 +109,5 @@ the HTTP API:
 ```sh
 docker compose run --rm -v ./documents:/documents:ro app python app.py ingest /documents
 ```
+
+To delete the index in that volume: `docker compose run --rm app rm /data/index.npz`.

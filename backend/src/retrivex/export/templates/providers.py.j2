@@ -3,6 +3,7 @@
 Each is built once. Nothing falls back to another model: a missing key is an error.
 """
 
+import asyncio
 import json
 import os
 from functools import lru_cache
@@ -52,6 +53,18 @@ RERANK_ERRORS: tuple[type[Exception], ...] = ()
 {% endif %}
 
 
+class OfflineEmbedder(HashEmbedder):
+    """The hashed-word embedder, pausing now and then. It is pure CPU work that would otherwise
+    keep every other thread, so the server, waiting until the last text is done."""
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), 256):
+            vectors += await super().embed_documents(texts[start : start + 256])
+            await asyncio.sleep(0.001)
+        return vectors
+
+
 def env(name: str) -> str | None:
     """The variable's value; None when unset or blank."""
     return os.environ.get(name, "").strip() or None
@@ -76,7 +89,7 @@ def get_embedder(model_id: str | None = None) -> Embedder:
     spec = find_spec(model_id or CONFIG["embedder"]["model"])
     if spec is not None:
         if spec.provider == "retrivex":  # offline, hashed words: no model, no key
-            return HashEmbedder(spec.id, spec.dimensions)
+            return OfflineEmbedder(spec.id, spec.dimensions)
 {% if needs_hosted %}
         if spec.provider == "openai":
             return OpenAIEmbedder(spec, api_key=require("OPENAI_API_KEY", spec.id))
@@ -108,6 +121,7 @@ def get_llm() -> LLM:
 
 def build_reranker(spec: dict[str, Any]) -> Reranker:
     method, model, params = spec["method"], spec["model"], spec["parameters"]
+    chat_model = None if env("LLM_MODEL") else model  # LLM_MODEL wins for every model call
     if method in ("bm25", "flashrank"):
         return BM25Reranker(name=method, k1=params["k1"], b=params["b"])
     if method == "rrf":
@@ -115,11 +129,13 @@ def build_reranker(spec: dict[str, Any]) -> Reranker:
     if method in ("cross_encoder", "bge"):
         return CrossEncoderReranker(model, name=method)
     if method == "llm_pointwise":
-        return LLMPointwiseReranker(get_llm(), model=model, concurrency=params["concurrency"])
+        return LLMPointwiseReranker(
+            get_llm(), model=chat_model, concurrency=params["concurrency"]
+        )
     if method == "llm_listwise":
         return LLMListwiseReranker(
             get_llm(),
-            model=model,
+            model=chat_model,
             window_size=params["window_size"],
             step_size=params["step_size"],
         )

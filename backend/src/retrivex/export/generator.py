@@ -365,6 +365,17 @@ def needs_of(config: ExportConfig) -> Needs:
     )
 
 
+def uses_keywords(retriever: RetrieverSettings) -> bool:
+    """Whether passages are ranked by keywords: by BM25 in the app, by PostgreSQL on the server."""
+    method = "hybrid" if retriever.method in AUGMENTED_STRATEGIES else retriever.method
+    names: tuple[str, ...] = (method,)
+    if method == "ensemble":
+        children = tuple(retriever.children or ())
+        names = resolve_children(RetrievalRequest(query="", children=children))
+    weighted = retriever.alpha < 1  # at 1 the hybrid ones search vectors only
+    return any(n == "keyword" or (weighted and n in ("hybrid", "metadata_filter")) for n in names)
+
+
 def requirements(needs: Needs) -> list[str]:
     """Pinned to what this server runs, so the app gets the versions the code was tested with."""
     lines = [f"{name}=={metadata.version(name)}" for name in PINNED]
@@ -397,6 +408,7 @@ def generate(config: ExportConfig) -> dict[str, str]:
         "needs_local": needs.local_embedder,
         "needs_torch": needs.torch,
         "has_reranker": needs.reranker,
+        "uses_keywords": uses_keywords(config.retriever),
         "requirements": requirements(needs),
     }
     environment = _environment()
