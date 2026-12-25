@@ -8,8 +8,10 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import Text, cast, func, literal_column, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.sql import ColumnElement
 
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
 from retrivex.db.models.job import JOB_STATUSES, TERMINAL_STATUSES, Job
@@ -23,6 +25,7 @@ router = APIRouter(prefix="/jobs", tags=["jobs"], dependencies=[Depends(current_
 
 EVENT_POLL_SECONDS = 0.5
 KEEPALIVE_SECONDS = 15.0
+LISTED_VALUE_BYTES = 1024  # of one payload value in the job list, as JSON text
 
 
 class _ListParams:
@@ -45,11 +48,31 @@ class _ListParams:
         self.status = status
 
 
+def _small_payload() -> ColumnElement[Any]:
+    """The payload's scalar values of at most `LISTED_VALUE_BYTES` (`project_id` is one)."""
+    entry = func.jsonb_each(Job.payload).table_valued("key", "value").alias("entry")
+    kept = func.jsonb_object_agg(entry.c.key, entry.c.value, type_=JSONB)
+    empty: ColumnElement[Any] = literal_column("'{}'::jsonb")
+    return (
+        select(func.coalesce(kept, empty, type_=JSONB))
+        .select_from(entry)
+        .where(
+            func.jsonb_typeof(entry.c.value).not_in(("object", "array")),
+            func.octet_length(cast(entry.c.value, Text)) <= LISTED_VALUE_BYTES,
+        )
+        .correlate(Job)
+        .scalar_subquery()
+    )
+
+
 @router.get("", response_model=Page[JobOut])
 async def list_jobs(
     user: CurrentUser, session: DbSession, params: Annotated[_ListParams, Depends()]
 ) -> Page[JobOut]:
-    """The caller's jobs, newest first, optionally filtered by `kind` and `status`."""
+    """The caller's jobs, newest first, optionally filtered by `kind` and `status`.
+
+    Large values are left out here: `result` is null and `payload` keeps only its small scalar
+    values. `GET /jobs/{job_id}` has both in full."""
     conditions = [Job.owner_id == user.id, Job.kind != USAGE_KIND]
     if params.kind is not None:
         conditions.append(Job.kind == params.kind)
@@ -58,15 +81,20 @@ async def list_jobs(
     total = (
         await session.execute(select(func.count()).select_from(Job).where(*conditions))
     ).scalar_one()
+    columns = [c for c in Job.__table__.c if c.name not in ("payload", "result")]
     rows = (
         await session.execute(
-            select(Job)
+            select(
+                *columns,
+                _small_payload().label("payload"),
+                literal_column("NULL::jsonb").label("result"),
+            )
             .where(*conditions)
             .order_by(Job.created_at.desc(), Job.id)
             .limit(params.per_page)
             .offset((params.page - 1) * params.per_page)
         )
-    ).scalars()
+    ).all()
     return Page[JobOut](
         items=[JobOut.model_validate(j) for j in rows],
         total=total,

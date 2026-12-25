@@ -7907,6 +7907,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -9122,6 +9123,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -12665,7 +12667,7 @@
         "type": "object"
       },
       "RunAnswerOut": {
-        "description": "The answer of one generator node. `skipped`: nothing was retrieved.",
+        "description": "The answer of one generator node. `skipped`: nothing was retrieved. `partial`: a node\nupstream of it fell back (`notes` says which and how), so it did not come from the pipeline\nas configured.",
         "properties": {
           "citations": {
             "items": {
@@ -12689,6 +12691,13 @@
             "title": "Node Id",
             "type": "string"
           },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
           "provider": {
             "anyOf": [
               {
@@ -12703,6 +12712,7 @@
           "status": {
             "enum": [
               "ok",
+              "partial",
               "skipped"
             ],
             "title": "Status",
@@ -12903,7 +12913,7 @@
         "type": "object"
       },
       "RunResultOut": {
-        "description": "`total_cost_usd` is null when any part of it is unknown. It includes what earlier attempts\nof a resumed run spent, so it can exceed the sum over the nodes.",
+        "description": "`total_cost_usd` is null when any part of it is unknown. It includes what earlier attempts\nof a resumed run spent, so it can exceed the sum over the nodes. `status` is `partial` when\na node fell back, and `notes` lists how.",
         "properties": {
           "answers": {
             "items": {
@@ -12911,6 +12921,22 @@
             },
             "title": "Answers",
             "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "status": {
+            "default": "ok",
+            "enum": [
+              "ok",
+              "partial"
+            ],
+            "title": "Status",
+            "type": "string"
           },
           "total_cost_usd": {
             "anyOf": [
@@ -18056,7 +18082,7 @@
     },
     "/api/v1/jobs": {
       "get": {
-        "description": "The caller's jobs, newest first, optionally filtered by `kind` and `status`.",
+        "description": "The caller's jobs, newest first, optionally filtered by `kind` and `status`.\n\nLarge values are left out here: `result` is null and `payload` keeps only its small scalar\nvalues. `GET /jobs/{job_id}` has both in full.",
         "operationId": "list_jobs_api_v1_jobs_get",
         "parameters": [
           {

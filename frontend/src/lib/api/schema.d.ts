@@ -827,6 +827,9 @@ export interface paths {
         /**
          * List Jobs
          * @description The caller's jobs, newest first, optionally filtered by `kind` and `status`.
+         *
+         *     Large values are left out here: `result` is null and `payload` keeps only its small scalar
+         *     values. `GET /jobs/{job_id}` has both in full.
          */
         get: operations["list_jobs_api_v1_jobs_get"];
         put?: never;
@@ -6406,7 +6409,9 @@ export interface components {
         };
         /**
          * RunAnswerOut
-         * @description The answer of one generator node. `skipped`: nothing was retrieved.
+         * @description The answer of one generator node. `skipped`: nothing was retrieved. `partial`: a node
+         *     upstream of it fell back (`notes` says which and how), so it did not come from the pipeline
+         *     as configured.
          */
         RunAnswerOut: {
             /** Citations */
@@ -6415,13 +6420,15 @@ export interface components {
             model: string | null;
             /** Node Id */
             node_id: string;
+            /** Notes */
+            notes?: string[];
             /** Provider */
             provider: string | null;
             /**
              * Status
              * @enum {string}
              */
-            status: "ok" | "skipped";
+            status: "ok" | "partial" | "skipped";
             /** Text */
             text: string;
         };
@@ -6484,11 +6491,20 @@ export interface components {
         /**
          * RunResultOut
          * @description `total_cost_usd` is null when any part of it is unknown. It includes what earlier attempts
-         *     of a resumed run spent, so it can exceed the sum over the nodes.
+         *     of a resumed run spent, so it can exceed the sum over the nodes. `status` is `partial` when
+         *     a node fell back, and `notes` lists how.
          */
         RunResultOut: {
             /** Answers */
             answers: components["schemas"]["RunAnswerOut"][];
+            /** Notes */
+            notes?: string[];
+            /**
+             * Status
+             * @default ok
+             * @enum {string}
+             */
+            status: "ok" | "partial";
             /** Total Cost Usd */
             total_cost_usd: number | null;
         };

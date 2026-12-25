@@ -22,7 +22,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, literal, select, update
+from sqlalchemy import func, literal, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
@@ -623,38 +623,72 @@ class DbRunStore:
         )
 
 
+def _fallback_notes(node_id: str, state: Mapping[str, Any]) -> list[str]:
+    """What a completed node says it did less well than configured. A generator speaks for
+    itself in its answer."""
+    output = state.get("output") or {}
+    status = output.get("status")
+    if state["type"] == "generator" or state["status"] != "completed":
+        return []
+    if status not in ("partial", "degraded"):
+        return []
+    return [f"{node_id}: {note}" for note in output.get("notes") or [f"it reports {status}"]]
+
+
 def run_output(
     states: Mapping[str, Mapping[str, Any]],
+    parent: Mapping[str, str],
     order: Sequence[str] | None = None,
     earlier_cost: float | None = 0.0,
 ) -> dict[str, Any]:
     """`pipeline_runs.output` from stored node states: the answers, in `order`, and the total
-    cost with `earlier_cost`, which is None as soon as one part of it is unknown."""
+    cost with `earlier_cost`, which is None as soon as one part of it is unknown. An answer is
+    `partial` when a node upstream of it (`parent`: node id -> its input) fell back, and the run
+    is when any node did."""
+    order = order if order is not None else sorted(states)
+    fallbacks = {i: _fallback_notes(i, states[i]) for i in order}
     answers = []
-    for node_id in order if order is not None else sorted(states):
+    for node_id in order:
         state = states[node_id]
         if state["type"] != "generator" or state["status"] != "completed":
             continue
         out = state["output"]
+        upstream, above = set(), parent.get(node_id)
+        while above is not None and above not in upstream:
+            upstream.add(above)
+            above = parent.get(above)
+        notes = [note for i in order if i in upstream for note in fallbacks[i]]
         answers.append(
             {
                 "node_id": node_id,
                 **{k: out[k] for k in ("status", "text", "citations", "provider", "model")},
+                "notes": notes,
             }
         )
-    return {"answers": answers, "total_cost_usd": _add_costs(earlier_cost, states.values())}
+        if notes and out["status"] == "ok":
+            answers[-1]["status"] = "partial"
+    every = [note for i in order for note in fallbacks[i]]
+    return {
+        "answers": answers,
+        "status": "partial" if every else "ok",
+        "notes": every,
+        "total_cost_usd": _add_costs(earlier_cost, states.values()),
+    }
 
 
 async def _finish(
     ctx: JobContext, run: PipelineRun, status: str, error: str | None, output: dict[str, Any] | None
 ) -> None:
+    values: dict[str, Any] = {"status": status, "error": error, "output": output}
+    if status == "completed":
+        values["checkpoints"] = {}  # they hold chunk text, and only a resume reads them
     async with ctx.sessionmaker() as session:
         if not await queue.lock_lease(session, ctx.job_id, ctx.lease):
             raise JobCancelledError(str(ctx.job_id))
         await session.execute(
             update(PipelineRun)
             .where(PipelineRun.id == run.id)
-            .values(status=status, error=error, output=output, completed_at=_now())
+            .values(**values, completed_at=_now())
         )
         if run.mode == "full":
             await session.execute(_set_pipeline_status(run, status))
@@ -735,8 +769,9 @@ async def run_pipeline(ctx: JobContext) -> dict[str, Any] | None:
     order = [n.id for n in graph.nodes if n.id in states]
     error = _failure(states, order)
     status = "failed" if error else "completed"
+    parent = {e.target: e.source for e in graph.edges}
     output = run_output(
-        {i: s.as_dict() for i, s in states.items()}, order, earlier_cost=_earlier_cost(run)
+        {i: s.as_dict() for i, s in states.items()}, parent, order, earlier_cost=_earlier_cost(run)
     )
     await _finish(ctx, run, status, error, output)
     if error is not None:
@@ -830,11 +865,44 @@ async def _settle_run(
     run.node_states = states
     run.status = status
     run.error = "Cancelled" if reason == "cancelled" else INTERRUPTED
-    run.output = run_output(states, earlier_cost=_earlier_cost(run))
+    version = await session.get_one(PipelineVersion, run.pipeline_version_id)
+    parent = {e["target"]: e["source"] for e in version.config["edges"]}
+    run.output = run_output(states, parent, earlier_cost=_earlier_cost(run))
     run.completed_at = _now()
     if run.mode == "full":
         await session.execute(_set_pipeline_status(run, "failed"))
     session.add(_log(run, f"Pipeline run {status}", level="warning", reason=reason))
+
+
+# -- a deleted project ----------------------------------------------------------------------------
+
+# Its runs stay, without the text of its documents: no checkpoint, no node output (they hold
+# previews) and no answer or citation.
+_FORGET_RUNS = text("""
+    UPDATE pipeline_runs SET
+        checkpoints = '{}'::jsonb,
+        node_states = coalesce(
+            (SELECT jsonb_object_agg(s.key, s.value || '{"output": null}'::jsonb)
+             FROM jsonb_each(node_states) AS s),
+            '{}'::jsonb),
+        output = CASE WHEN jsonb_typeof(output -> 'answers') = 'array' THEN jsonb_set(
+            output, '{answers}', coalesce(
+                (SELECT jsonb_agg(a.value || '{"text": "", "citations": []}'::jsonb ORDER BY a.n)
+                 FROM jsonb_array_elements(output -> 'answers') WITH ORDINALITY AS a(value, n)),
+                '[]'::jsonb))
+            ELSE output END
+    WHERE project_id = :project
+""")
+_FORGET_RESULTS = text(
+    "UPDATE jobs SET result = NULL WHERE kind = :kind AND payload ->> 'project_id' = :project"
+)
+
+
+async def forget_project_text(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """Remove document text from the pipeline runs and `pipeline.execute` results of a project
+    that is being deleted. Call after its jobs are cancelled; does not commit."""
+    await session.execute(_FORGET_RUNS, {"project": project_id})
+    await session.execute(_FORGET_RESULTS, {"kind": EXECUTE_KIND, "project": str(project_id)})
 
 
 # -- reading runs ---------------------------------------------------------------------------------

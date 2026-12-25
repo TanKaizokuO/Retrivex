@@ -1445,6 +1445,40 @@ Follow-ups:
 - Bump `version` in a preset file whenever its content changes, or existing databases keep the old row.
 - There is no way to return an edited builtin to the file's content, or to create or delete user presets.
 
+## A10 — fixes: pipelines and presets (review A10) — DONE
+
+All nine findings. Migration `0011`; no new dependency.
+
+- **Graph sizes (1).** Compact JSON as JSONB prints it: 8 KB for `filters.metadata` and for `parameters`, 256 KB for a graph (nodes, edges, settings), 2,000 characters for `description`, checked in `pipeline/limits.py` before anything else walks the value, on every route that takes a graph or a part of one. Unstorable values are looked for once, at the top level, and never on output. A graph already stored above the limits can be read, renamed, replaced and deleted; saving or running it as it is gives a 422 naming the field and the limit. All ten builtin presets pass.
+- **Findings reports (2).** At most `MAX_LISTED_ERRORS` findings plus one `findings_left_out`; `parse_graph` runs in the worker thread. Pydantic still builds every error first; the size caps bound that.
+- **Embedding model (3).** A pipeline run and a chunk run store the new model only when every chunk of the project has a vector of it; the chunking config is still stored when the chunks change. `/query` answers `degraded` with a count when it used vectors and some chunks (of the listed documents, if the query lists any) have none of its model.
+- **Listed documents (4).** In `documents` mode the chunker node also gives the listed documents' chunks vectors of the project's model when that is not the run's (output `project_model`); the call estimate and `replaces_project_chunks` say so. An unusable project model fails the node before any chunk is replaced.
+- **Listings (5).** `node_count` comes from `jsonb_array_length`; pipeline and version lists load no graph. `GET /jobs` returns `result: null` and only the scalar `payload` values of at most 1 KB (`project_id` among them); `GET /jobs/{id}` is unchanged.
+- **Stored text (6).** A completed run drops its checkpoints (only a resume reads them). Deleting a project empties the checkpoints, node outputs, answer texts and citations of its runs, and the `result` of its `pipeline.execute` jobs. 0011 does the same for existing rows.
+- **Fallbacks (7).** Each answer has `notes` and is `partial` when a node upstream fell back; the run output has `status` and `notes`. The run's `status` column stays `completed`. Outputs stored before this read as `ok`.
+- **Dates (8).** `date_after` / `date_before` take ISO dates and date-times only; a bare day as `date_before` covers that day; a date-time with a zone is compared in UTC. Both search backends share `retrieval.base.date_bound`. A graph stored earlier with a free-text date can still be read; saving or running it is refused.
+- **Indexes (9).** `pipeline_version_id` of `pipeline_runs` and `execution_logs`.
+
+Why the model switch is safe (3). The project row changes only after the last vector, under the job's lease and a lock on the row. A crash, cancel, provider failure or daily cap before that leaves the old model; a retry or resume embeds only what is missing and then switches. When the chunking and the model change together and the run stops, the re-chunked documents have no vector of the old model: the old model is kept all the same, keyword search still finds them, and `/query` says `degraded`. Only the chunker's own embedder switches, only in `project` mode. A project indexed for the first time whose run stops halfway keeps the model it had, so vector search finds nothing until the run is repeated, and says why.
+
+Acceptance: `make check` green (2032 backend unit, 325 frontend tests); `pnpm build`. The pipeline, preset, chunk, query, job, project, evaluation, budget and migration integration files over three databases: 484 tests, one of which asserted the old checkpoint behaviour and passed after the change below. The new tests of each finding failed on the old code first (`test_graph_limits.py` unit and integration, `test_index_safety.py`, a date case in `retrieval_contract.py`, an estimate in `test_pipeline_calls.py`).
+
+Before and after, the reviewer's reproductions on this machine (request time / longest event-loop stall):
+- 3.9 MB of `[{}]` in a filter, `POST /pipelines`: 201 in 12.5 s / 7.0 s, peak memory 619 MB; now 422 in 0.14 s / 0.07 s.
+- One node with 700,000 unknown keys, validate: 200 in 7.3 s / 5.0 s, 83.2 MB answer, 1,646 MB; now 422 in 0.50 s / 0.47 s, under 400 MB for the whole script.
+- `GET /jobs`, 10 jobs of 7 MB: 70.0 MB; now under 0.1 MB. `GET /pipelines`, 10 stored graphs of 7.6 MB: 2.1 s; now 0.09 s.
+
+Changed expectations in existing tests: in `test_a_run_reports_every_node_and_leaks_no_checkpoint` the stored checkpoints of the completed run are now `{}`; its checkpoint checks run on a copy read before the run ends.
+
+Not verified: no real provider (paid calls of the new embedding step only as an estimate); no browser; migration 0011 only on test databases; `make test-int` as a whole not run.
+
+Follow-ups:
+- UI (P34 to P36): show answer `partial` and `notes`; a `null` job `result` in the list; the new 422s. During a chunk run that changes the model, `GET /chunk-status` without `embedding_model` reports the old model: pass the new one.
+- `/pipeline/execute` results have no run-level `notes`; a fallback shows on the node output.
+- Other job results that may quote documents (self-test, AI analysis, evaluations) are not cleared when a project is deleted.
+- Dates stored in chunk metadata are still compared as text; a zone in them is not converted.
+- The `file_type` and metadata filters are not applied to the count behind the `degraded` note.
+
 ## P27 — code export — DONE
 
 Features: F-EXP-01, F-EXP-02, F-EXP-03, F-EXP-04, F-EXP-05. No migration, no new dependency (jinja2 was already
@@ -1663,3 +1697,39 @@ Deviations and decisions:
 - A report is closed when its page is left (the dialog's own rule); the corpus card is kept. A request still running is dropped, and the page then says it was cancelled, with "Analyse again".
 
 Not verified: "Build pipeline" against a real builder (hidden until P34; unit tests cover it both ways); a ZIP or folder near the limits; a server 413 on these pages (the zone refuses first); an analysis that takes minutes; a real model; a screen reader; Firefox and Safari; a real touch device; drag and drop on `/analyze` (the zone's own tests cover it).
+
+## Review A11 fixes — code export — DONE
+
+The 11 findings of the code export review, all accepted, each with a test that failed on the old code first. Changes are in `export/templates/` plus one constant in `generator.py` (`uses_keywords`); no product module, vendored code, route, schema, contract or dependency changed.
+
+1. **One bad file** fails alone, named with its error type only (id and `index.replace` included; non-UTF-8 names are escaped). What was done is saved when a later file or an interrupt ends the run. A partly failed ingest still exits 0 (README says so).
+2. **Without `APP_API_KEY`** only `/health` answers a `Host` that is not `localhost`, `127.0.0.1` or `[::1]` (403). With a key there is no host check.
+3. **One ingest at a time:** `flock` on `index.lock` from load to save, CLI and server; the second fails at once (HTTP 409).
+4. **The index is loaded once** per file version (mtime, size, inode) and load, search and save run in a thread. The memory backend is read-only after it is built, so queries share it.
+5. **Key and host are checked before the body is read;** `/query` takes 64 KB; validation errors do not repeat the input.
+6. **README** says keyword ranking is BM25 here and PostgreSQL full text in Retrivex, only for retrievers that use keywords (D18 unchanged).
+7. **A name twice** in one request: the first is taken, the rest are listed as skipped.
+8. **An index of other settings** is refused by `ingest` too; nothing is replaced by itself. No existing test pinned the replacement.
+9. **`LLM_MODEL`** wins for the reranker's model calls too.
+10. **A damaged index** gives the "delete and ingest again" message; record shapes and vector dtype, shape and finiteness are checked; HTTP texts carry no path.
+11. **`$` in `.env`:** single quotes keep it in both the shell and Compose (checked); said in `.env.example` and the README.
+
+Also: an integration test that the exported app and the server's code on the memory backend give the same answer text and passages (six graphs, three questions, sample corpus).
+
+Deviations and decisions:
+- The server's side of the parity test replaces `PgSearchBackend` with the memory backend over the stored chunks, ordering equal scores by the export's chunk ids (the server's ids are random).
+- **Changed test:** `tests/integration/test_export.py` now calls the exported app as `http://localhost`; its old host `app` is refused without a key.
+- **With a key every path needs it** except `/health` and the API docs, so unknown paths answer 401. The check reads the path as the router does: a first version compared it literally, and `/query%0A` or a `--root-path` prefix passed without the key.
+- **Without `fcntl` (Windows)** the app runs without the lock; the README says to run one ingest at a time.
+- **The offline embedder pauses between batches** (`OfflineEmbedder` in `providers.py`): in a thread it still kept `/health` waiting through a whole large upload.
+- A provider that is unavailable still ends the run (every later file would fail the same way); what was done is saved. Messages of the app's own extraction errors are still shown.
+
+Measured with a 62 MB index (16 cores, other work running), before → after: one query 1.0 s → 0.07-0.16 s; five at once 1.0-5.8 s → 0.2-0.65 s, worst `/health` 5.8 s → 0.4 s; during a 5 MB upload, worst `/health` 1.4-2.4 s → 0.1 s. The first query after a change to the index still pays the load (1-2.5 s).
+
+Acceptance: `make check`, `pnpm build`, `tests/integration/test_export.py`. By hand: "General Purpose QA" and a hybrid BM25 pipeline exported through the ZIP route and run with `retrivex` blocked (folder with a damaged PDF; queries; serve with and without a key; foreign `Host`; two ingests at once; Ctrl+C keeping the done files); `docker compose config`.
+
+Not verified: an image build or a running container; macOS and Windows; a real model.
+
+Follow-ups:
+- The PDF library's own warnings ("Invalid MediaBox") still reach stderr during ingest.
+- Reading the index's JSON holds the interpreter lock, so a much larger index would again delay other requests while it loads.
