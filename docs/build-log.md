@@ -1883,3 +1883,62 @@ Follow-ups:
 - Retry while the server is still storing the cancelled upload could store a file twice.
 - With a 409 for a second analysis (P38a), the rules run should follow the running job as the AI run does.
 - `components/builder` and `app/pipelines` were not on this base, so they were not checked; `app/analyze` was, with nothing to report.
+
+## Review B4 fixes — backend hardening — DONE
+
+Features: X-AUTH-01, X-JOB-01, X-BEN-01, F-DOC-04, F-DOC-05, F-DOC-08, F-ANL-01, F-CHK-01.
+
+The eight findings of the review of P38a.
+
+1. **Connections:** suggest profile, recommend and explain, rerank, the three evaluate routes, similar chunks, pipeline
+   test, chunk judge, `run_query` (query, evaluation runs, pipeline nodes) and the document download close or commit
+   their session before they wait for a slot, a model or a slow client. Chunking preview, the analyze routes, the job
+   event stream and register/login already did.
+2. **Quota lock:** datasets have their own lock. An upload writes its files with no lock and no connection, then admits
+   them in one short transaction; a batch far over the limit stops writing early. A lock wait is at most 5 s (429
+   `busy` with `Retry-After`).
+3. **Compute pool:** one child per user; a request waits `RETRIVEX_COMPUTE_WAIT_SECONDS` (30), then 429 `busy`; a job
+   waits as long as it must. `/analyze*` uploads take an upload slot. Analysis, profile and recommend work for a client
+   that has gone is cancelled and its child killed.
+4. **Extracted text** is checked against the storage limit under the quota lock; over it the document fails with a
+   message and stores no text.
+5. **Slow uploads:** the body limit is 3600 s, as the web server's. The proxy's "interrupted" message names time.
+6. **Synthesis:** queued and running syntheses count towards the dataset limit, and the job checks before its calls.
+7. A failed cancel check is logged and made again.
+8. **Chunk answers** send each metadata string once, under a 256 MB limit of their own; chunks are unchanged.
+
+Deviations and decisions:
+- **Lock order**, written in `services/quota.py`: quota lock, job lease, document rows, project row. That is what the
+  code does; the fix plan named the project row second. Deleting a project is the exception.
+- Jobs wait 60 s for a quota lock, requests 5 s: a job's text is extracted or its questions are paid for by then.
+- New text counts by its UTF-8 length before it is stored, which is at least what PostgreSQL will use.
+- One user's analyses can now make their own profile, or their own request during their own chunk job, answer 429.
+- A client that has gone is logged as status 499.
+- **Changed tests:** `test_body_limit` used `/api/v1/analyze` as the upload that takes no slot (now
+  `/api/v1/datasets/import`); the fake child in `test_compute` answers in the new chunk format.
+- No migration, no new dependency, no contract change. New reasons only: `busy`, and `too_many_uploads` on `/analyze*`.
+  Frozen file `src/server/api-proxy.ts` changed in its own commit.
+
+Tests were run on the old code first and failed, except: an unexpected upload error leaving nothing, the three rounds of
+upload, reprocess, analysis and deletion at once, reprocessing not counting the old text, and the proxy passing on a
+408 (all held before). The turn tests failed there only because the functions did not exist.
+
+Measured with one user sending four 32 MB corpus analyses, a ZIP of 1,000 files, 20 datasets and 30 profiles, another
+user's `/auth/me` every 0.25 s (16 cores, other work running), before → after: median 15.5 s → 10 ms, worst 30.3 s →
+125 ms, 25 answers of 500 → none. After the fix the same order gives the ZIP `too_many_uploads` and the profiles
+`busy`, because the analyses hold that user's upload slots and child; with the ZIP sent first it is stored and the
+worst `/auth/me` is 58 ms. Chunk answer for 5M characters under six levels of long headings: 111 → 24 MB; the largest
+ordinary one found, 38 MB.
+
+Acceptance: `make check` (2,235 backend unit, 656 frontend), `pnpm build`, `gitleaks` clean; the integration files
+touched by the change, not the whole suite. By hand on the running API: the load above, and an analysis abandoned after
+8 s left no child process.
+
+Not verified: the whole integration suite; the new messages in a browser; a real model; more than one API process.
+
+Follow-ups:
+- Requests still wait for an extraction slot without a limit, and one user can hold several of those.
+- A job waiting for its owner's turn holds a worker slot.
+- Deleting a project locks its row and then its documents, so it can deadlock with work on those documents.
+- A refusal sent before a large body is read can reach a client that is still sending as a connection reset.
+- Frontend: show `busy` and `too_many_uploads` on the analyze page.
