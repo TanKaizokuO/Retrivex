@@ -236,6 +236,25 @@ describe("request headers", () => {
     expect(seen[1]!.headers.cookie).toBe("retrivex_session=same");
   });
 
+  it("keeps the `__Host-` session whatever a sibling plants under the plain name", async () => {
+    await call("/api/v1/auth/me", {
+      headers: {
+        cookie:
+          "retrivex_session=attacker; __Host-retrivex_session=victim; retrivex_session=other",
+      },
+    });
+    await call("/api/v1/auth/me", {
+      headers: {
+        cookie: "retrivex_session=attacker; __Host-retrivex_session=victim",
+      },
+    });
+    expect(seen[0]!.headers.cookie).toBe("__Host-retrivex_session=victim");
+    // Both go on: the API reads only the name that matches its own cookie setting.
+    expect(seen[1]!.headers.cookie).toBe(
+      "__Host-retrivex_session=victim; retrivex_session=attacker",
+    );
+  });
+
   it("sends no X-Forwarded-For by default", async () => {
     await call("/api/v1/projects", {
       headers: { "x-forwarded-for": "203.0.113.7" },
