@@ -1,11 +1,10 @@
 // covers: F-UI-35, F-UI-53
 import { describe, expect, it } from "vitest";
 
-import type { Recommendation, Vocabulary } from "@/lib/api/types";
+import type { RecommendationAnswer, Vocabulary } from "@/lib/api/types";
 import { connectionProblem } from "@/lib/connection-rules";
 import cases from "@/lib/recommendation-graph.fixtures.json";
 import {
-  choicesFrom,
   recommendationName,
   recommendationToGraph,
 } from "@/lib/recommendation-graph";
@@ -13,16 +12,31 @@ import { rec, recommendVocabulary } from "@/test/fixtures/recommendation";
 import rules from "@/test/fixtures/pipeline-rules.json";
 
 const origin = { kind: "wizard" } as const;
-const of = (r: Recommendation, vocabulary: Vocabulary = recommendVocabulary()) =>
+const of = (r: RecommendationAnswer, vocabulary: Vocabulary = recommendVocabulary()) =>
   recommendationToGraph(r, vocabulary, { origin });
 const config = (graph: ReturnType<typeof of>["graph"], type: string) =>
   graph.nodes.find((n) => n.type === type)!.config as Record<string, unknown>;
 
-describe("choicesFrom", () => {
-  it.each(Object.entries(cases))("picks what the server picks: %s", (_, c) => {
-    expect(
-      choicesFrom(c.recommendation as unknown as Recommendation),
-    ).toEqual(c.choices);
+describe("the server's choices", () => {
+  // `tests/unit/test_recommendation_graph_fixtures.py` holds the fixtures to the server's rule.
+  it.each(Object.entries(cases))("are what the graph runs: %s", (_, c) => {
+    const answered = { ...c.recommendation, choices: c.choices };
+    const { graph } = of(answered as unknown as RecommendationAnswer);
+    const retriever = config(graph, "retriever");
+    // A technique this vocabulary does not list is left to the node's default.
+    if (retriever.primary !== undefined) {
+      expect(retriever.primary).toBe(c.choices.retrieval.strategy);
+    }
+    expect(graph.nodes.some((n) => n.type === "reranker")).toBe(
+      c.choices.reranking !== null &&
+        c.choices.reranking.method === "flashrank",
+    );
+  });
+
+  it("are not derived again from the stages", () => {
+    const answered = rec();
+    answered.choices.retrieval.strategy = "semantic";
+    expect(config(of(answered).graph, "retriever").primary).toBe("semantic");
   });
 });
 

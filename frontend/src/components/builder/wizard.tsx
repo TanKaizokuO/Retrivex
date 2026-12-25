@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { api, toApiError } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
-import type { Recommendation } from "@/lib/api/types";
+import type { RecommendationAnswer } from "@/lib/api/types";
 import {
   recommendationName,
   recommendationToGraph,
@@ -90,7 +90,7 @@ function Questions({ onClose }: { onClose: () => void }) {
   const { vocabulary } = useBuilder();
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Answers>({});
-  const request = useLatestRequest<Recommendation>();
+  const request = useLatestRequest<RecommendationAnswer>();
   const body = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
   const recommendation =

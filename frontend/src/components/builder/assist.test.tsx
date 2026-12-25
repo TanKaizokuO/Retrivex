@@ -218,7 +218,7 @@ describe("loading the project's recommendation", () => {
     stored = detail({
       analysis_result: {
         recommendation: rec(),
-        choices: null,
+        choices: rec().choices,
       } as unknown as NonNullable<typeof stored.analysis_result>,
     });
   });

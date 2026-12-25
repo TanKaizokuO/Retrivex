@@ -33,6 +33,8 @@ export type FileAnalysis = Schemas["FileAnalysis"];
 export type CorpusFile = Schemas["CorpusFile"];
 export type CorpusAnalysis = Schemas["CorpusAnalysis"];
 export type Recommendation = Schemas["RecommendationOut"];
+/** What the recommend routes answer: the recommendation and its picks as a pipeline uses them. */
+export type RecommendationAnswer = Schemas["RecommendationAnswerOut"];
 export type RecommendationBrief = Schemas["RecommendationBrief"];
 export type RecommendationFailed = Schemas["RecommendationFailed"];
 export type RecommendedConfig = Schemas["RecommendedConfig"];

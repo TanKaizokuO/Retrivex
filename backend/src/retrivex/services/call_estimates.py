@@ -113,7 +113,7 @@ def query_calls(settings: Settings, llm: LLM | None, project: Project, params: Q
             params.rerank.method,
             params.rerank.model,
             params.rerank.parameters,
-            params.top_k,
+            min(params.top_k, params.rerank.candidates or params.top_k),
         )
     return calls
 

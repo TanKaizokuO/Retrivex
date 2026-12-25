@@ -103,12 +103,14 @@ class PipelineRetrieval(_Section):
 
 class PipelineRerank(_Section):
     """The reranker (methods and parameters as `POST /rerank`). No `method` means no reranking.
-    `top_k` (also `returnK` / `topN`) is the number of chunks kept."""
+    `top_k` (also `returnK` / `topN`) is the number of chunks kept; `candidates` is how many of the
+    first retrieved ones are ranked (all of them when left out)."""
 
     method: str | None = Field(default=None, min_length=1, max_length=40)
     model: str | None = Field(default=None, min_length=1, max_length=200)
     parameters: dict[str, Any] = Field(default_factory=dict)
     top_k: int = Field(default=5, ge=1, le=100)
+    candidates: int | None = Field(default=None, ge=1, le=MAX_TOP_K)
 
     @model_validator(mode="before")
     @classmethod
