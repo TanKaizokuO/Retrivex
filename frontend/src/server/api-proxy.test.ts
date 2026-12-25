@@ -427,6 +427,34 @@ describe("request bodies", () => {
     expect((await errorOf(response)).message).toBe("too big");
   });
 
+  it("passes on the API's 408 for an upload that is still being sent", async () => {
+    handler = (request, response) => {
+      // The API gives up on the body and closes, with most of it not yet read.
+      request.once("data", () => {
+        response.writeHead(408, {
+          "content-type": "application/json",
+          connection: "close",
+        });
+        response.end(
+          '{"error":{"code":"BAD_REQUEST","message":"The request body took too long to arrive"}}',
+        );
+      });
+    };
+    const response = await call("/api/v1/documents", {
+      method: "POST",
+      headers: SAME_ORIGIN,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(65536)); // and then nothing more
+        },
+      }),
+    });
+    expect(response.status).toBe(408);
+    expect((await errorOf(response)).message).toBe(
+      "The request body took too long to arrive",
+    );
+  });
+
   /** Drops an upload once it starts; answers the session question with `status`. */
   const dropUploads = (status: number) => {
     const asked: http.IncomingHttpHeaders[] = [];
@@ -453,6 +481,11 @@ describe("request bodies", () => {
       },
       body: chunked(big),
     });
+
+  it("names time as a possible reason for an interrupted upload", () => {
+    expect(UPLOAD_INTERRUPTED).toMatch(/too long/);
+    expect(REQUEST_INTERRUPTED).not.toMatch(/file|upload/i);
+  });
 
   it("says an upload was interrupted when the API drops the connection", async () => {
     dropUploads(200);
