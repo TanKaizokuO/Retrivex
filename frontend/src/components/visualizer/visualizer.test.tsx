@@ -485,6 +485,40 @@ describe("a long document", () => {
   });
 });
 
+describe("a project that is already being chunked", () => {
+  it("is followed instead, without an error", async () => {
+    server.documents[DOC] = documentDetail("word ".repeat(40_001));
+    const answer = server.fetch;
+    server.fetch = async (request) =>
+      new URL(request.url).pathname.endsWith("/projects/p1/chunk")
+        ? json(
+            {
+              error: {
+                code: "CONFLICT",
+                message: "Chunking is already running",
+                request_id: "req-1",
+                details: { id: "job-9" },
+              },
+            },
+            409,
+          )
+        : answer(request);
+    const actor = open();
+    await screen.findByText(/A preview takes at most/);
+    await actor.click(await runButton());
+    await actor.click(
+      screen.getByRole("button", { name: "Chunk the project" }),
+    );
+    expect(
+      await screen.findByText("Chunking is already running."),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("progressbar", { name: "Running job" }),
+    ).toBeVisible();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+});
+
 describe("Build pipeline", () => {
   it("is not there before the builder is", async () => {
     open();
