@@ -58,6 +58,7 @@ describe("the error block", () => {
   it.each([
     [FULL, false],
     [refusal(422, "analysis_limit", "The text is too long to analyse"), false],
+    [refusal(422, "extraction_limit", "More than 1 MB of text"), false],
     [refusal(408, "request_timeout", "The request body took too long"), true],
     [refusal(429, "busy", "The server is busy", 10), true],
   ])("offers Retry only where it can help: %s", (error, helps) => {

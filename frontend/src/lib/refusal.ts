@@ -7,6 +7,7 @@ import type { ApiError } from "@/lib/api/errors";
  */
 const LASTING = new Set([
   "analysis_limit",
+  "extraction_limit",
   "too_much_text",
   "quota_exceeded",
   "dataset_limit",

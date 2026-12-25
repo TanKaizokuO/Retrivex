@@ -415,7 +415,9 @@ function Tester({ projectId }: { projectId: string }) {
         <>
           {!request.key.startsWith(prefix) && (
             <p role="status" className="text-13 text-warn">
-              The pipeline changed since this answer.
+              {request.key.startsWith(`${from}\n`)
+                ? "The pipeline changed since this answer."
+                : "This answer is from another path."}
             </p>
           )}
           {request.data.path && (

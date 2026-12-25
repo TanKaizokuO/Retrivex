@@ -196,7 +196,7 @@ describe("a canvas with two retrievers", () => {
     // The answer is about the other path now, and still says so.
     expect(screen.getByTestId("tested-path")).toHaveTextContent("Retriever 2");
     expect(
-      screen.getByText("The pipeline changed since this answer."),
+      screen.getByText("This answer is from another path."),
     ).toBeInTheDocument();
   });
 
