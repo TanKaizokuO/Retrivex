@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from retrivex.clip import MAX_LISTED_ERRORS
 from retrivex.config import Settings
 from retrivex.cost.estimate import Volume
 from retrivex.db.models.pipeline import Pipeline
@@ -277,19 +278,21 @@ async def _check_configuration(
 
     report = await anyio.to_thread.run_sync(check)
     types = {node.id: node.type for node in graph.nodes}
+    refused = [(i.node_id, i) for i in report.errors if i.code in _REFUSED and i.node_id]
+    if not refused:
+        return
     errors = [
         {
-            "loc": ["body", field_name, types[issue.node_id], *(issue.field or "").split(".")],
+            "loc": ["body", field_name, types[node_id], *(issue.field or "").split(".")],
             "msg": issue.message,
             "type": issue.code,
         }
-        for issue in report.errors
-        if issue.code in _REFUSED and issue.node_id is not None
+        for node_id, issue in refused[:MAX_LISTED_ERRORS]
     ]
-    if errors:
-        raise AppError(
-            ErrorCode.VALIDATION_ERROR, "Request validation failed", details={"errors": errors}
-        )
+    details: dict[str, Any] = {"errors": errors}
+    if len(refused) > MAX_LISTED_ERRORS:
+        details["omitted"] = len(refused) - MAX_LISTED_ERRORS
+    raise AppError(ErrorCode.VALIDATION_ERROR, "Request validation failed", details=details)
 
 
 async def update(

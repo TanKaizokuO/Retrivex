@@ -18,6 +18,8 @@ from retrivex.generation.answer import (
     MAX_CONTEXT_CHUNKS,
 )
 from retrivex.generation.prompts import ANSWER_PASSAGE_MAX_CHARS
+from retrivex.pipeline.limits import free_form
+from retrivex.pipeline.schema import too_large
 from retrivex.retrieval.base import (
     DEFAULT_ALPHA,
     DEFAULT_FETCH_K,
@@ -95,6 +97,7 @@ class PipelineRetrieval(_Section):
         data = snake_keys(data)
         if isinstance(data, dict) and isinstance(data.get("filters"), dict):
             data = {**data, "filters": snake_keys(data["filters"])}
+            too_large(free_form(data["filters"].get("metadata"), "filters.metadata"))
         return data
 
 
@@ -110,7 +113,10 @@ class PipelineRerank(_Section):
     @model_validator(mode="before")
     @classmethod
     def _normalise_keys(cls, data: Any) -> Any:
-        return snake_keys(data, _RERANK_COUNT_ALIASES)
+        data = snake_keys(data, _RERANK_COUNT_ALIASES)
+        if isinstance(data, dict):
+            too_large(free_form(data.get("parameters"), "parameters"))
+        return data
 
 
 class PipelineGeneration(_Section):

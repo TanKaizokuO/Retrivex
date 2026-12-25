@@ -18,10 +18,12 @@ from typing import Any
 import numpy as np
 
 from retrivex.retrieval.base import (
+    DAY_LENGTH,
     RetrievalFilters,
     RetrievedChunk,
     VectorShapeError,
     check_finite,
+    date_bound,
     is_zero_vector,
 )
 from retrivex.retrieval.tokens import STOPWORDS, words
@@ -97,10 +99,13 @@ def matches(chunk: MemoryChunk, filters: RetrievalFilters | None) -> bool:
         date = _effective_date(chunk)
         if date is None:
             return False
-        if filters.date_after is not None and date < filters.date_after:
+        if filters.date_after is not None and date < date_bound(filters.date_after):
             return False
-        if filters.date_before is not None and date > filters.date_before:
-            return False
+        if filters.date_before is not None:
+            before = date_bound(filters.date_before)
+            # a day covers every time on it
+            if (date[:DAY_LENGTH] if len(before) == DAY_LENGTH else date) > before:
+                return False
     return True
 
 

@@ -13,9 +13,12 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import tempfile
+import threading
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -23,10 +26,12 @@ from typing import Annotated, Any
 import anyio
 import typer
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Security
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.datastructures import UploadFile
+from starlette.datastructures import Headers, UploadFile
 
 import providers
 import store
@@ -37,7 +42,7 @@ from ragcore.errors import AppError
 from ragcore.generation.answer import generate_answer
 from ragcore.ingest.extraction import ExtractionError, extract_file
 from ragcore.ingest.validation import detect_file_type, sanitize_filename
-from ragcore.providers.errors import ProviderError
+from ragcore.providers.errors import ProviderError, ProviderUnavailable
 from ragcore.retrieval import registry
 from ragcore.retrieval.augment import AUGMENTED_STRATEGIES, Augmenter, run_augmented
 from ragcore.retrieval.base import EmbedFailure, RetrievalError, RetrievalFilters, RetrievalRequest
@@ -47,6 +52,11 @@ CONFIG = providers.CONFIG
 MAX_FILE_BYTES = 50 * 1024 * 1024  # ingest from disk
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # POST /ingest
 MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 64 * 1024  # the file and its multipart framing
+MAX_QUERY_BODY_BYTES = 64 * 1024  # a question is far shorter
+# Served without the key; every other path needs it when one is set.
+OPEN_PATHS = ("/health", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json")
+# The host names answered while APP_API_KEY is unset, with any port.
+LOOPBACK_HOST = re.compile(r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?", re.IGNORECASE)
 MAX_QUESTION_CHARS = 2000
 MAX_TOP_K = 50
 PROJECT_ID = uuid.uuid5(uuid.NAMESPACE_URL, "local-index")
@@ -78,6 +88,11 @@ def index_key() -> str:
 
 def load_index() -> store.Index:
     return store.load(index_key(), CONFIG["embedder"]["dim"])
+
+
+def readable(name: str) -> str:
+    """`name` as text that can be stored and printed: bytes that are not UTF-8 show as \\xNN."""
+    return name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
 # --- ingest -------------------------------------------------------------------------------------
@@ -136,41 +151,56 @@ async def process(name: str, path: Path) -> tuple[dict[str, Any], list[dict[str,
     return document, records, vectors, failures
 
 
+def failure(exc: Exception) -> str:
+    """Why a file failed. Another library's message may quote the document: its type only."""
+    if isinstance(exc, ProviderError):
+        return f"provider error: {exc.reason}"
+    return str(exc) if isinstance(exc, SkipFile | ExtractionError) else type(exc).__name__
+
+
 async def ingest_files(files: Sequence[tuple[str, Path]]) -> dict[str, Any]:
-    """Add `(name, path)` files to the index; a file of the same name replaces the earlier one."""
+    """Add `(name, path)` files to the index; a file of the same name replaces the earlier one.
+
+    One file's failure is reported and the others go on. An index that cannot be used stops the
+    run before any file is read: it is never replaced by itself.
+    """
     report: dict[str, Any] = {"ingested": [], "skipped": [], "failed": [], "notes": []}
-    dim = CONFIG["embedder"]["dim"]
-    try:
-        index = load_index()
-    except store.StoreMissing:
-        index = store.Index.empty(index_key(), dim)
-    except store.StoreOutdated:
-        index = store.Index.empty(index_key(), dim)
-        report["notes"].append(
-            "the old index was built with other settings: it is replaced, so ingest its files again"
-        )
-    for name, path in files:
+    with store.lock():
         try:
-            document, records, vectors, failures = await process(name, path)
-        except SkipFile as exc:
-            report["skipped"].append({"name": name, "reason": str(exc)})
-            continue
-        except ProviderError as exc:
-            report["failed"].append({"name": name, "reason": f"provider error: {exc.reason}"})
-            continue
-        except (ExtractionError, ChunkingError, OSError, ValueError, KeyError, RuntimeError) as exc:
-            reason = str(exc) if isinstance(exc, ExtractionError) else type(exc).__name__
-            report["failed"].append({"name": name, "reason": reason})
-            continue
-        index.replace(str(uuid.uuid5(uuid.NAMESPACE_URL, name)), document, records, vectors)
-        report["ingested"].append({"name": name, "chunks": len(records)})
-        if failures:
-            report["notes"].append(
-                f"{name}: the model wrote no context for {failures} chunks; "
-                "a plain one was used instead"
-            )
-    if report["ingested"]:
-        store.save(index)
+            index = load_index()
+        except store.StoreMissing:
+            index = store.Index.empty(index_key(), CONFIG["embedder"]["dim"])
+        taken: set[str] = set()
+        try:
+            for name, path in files:
+                shown = readable(name)
+                if name in taken:
+                    reason = "another file of this request has the same name"
+                    report["skipped"].append({"name": shown, "reason": reason})
+                    continue
+                taken.add(name)
+                try:
+                    raw = name.encode("utf-8", "surrogateescape")  # as the file system has it
+                    document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, raw))
+                    document, records, vectors, failures = await process(shown, path)
+                    index.replace(document_id, document, records, vectors)
+                except SkipFile as exc:
+                    report["skipped"].append({"name": shown, "reason": failure(exc)})
+                    continue
+                except ProviderUnavailable:
+                    raise  # a key or an extra is missing: no file could be read
+                except Exception as exc:
+                    report["failed"].append({"name": shown, "reason": failure(exc)})
+                    continue
+                report["ingested"].append({"name": shown, "chunks": len(records)})
+                if failures:
+                    report["notes"].append(
+                        f"{shown}: the model wrote no context for {failures} chunks; "
+                        "a plain one was used instead"
+                    )
+        finally:  # also when the run is cut short: what was read, and maybe paid for, is kept
+            if report["ingested"]:
+                store.save(index)
     return report
 
 
@@ -187,7 +217,7 @@ def find_files(root: Path) -> tuple[list[tuple[str, Path]], list[tuple[str, str]
             name = (here / child).relative_to(root).as_posix() + "/"
             if child.startswith("."):
                 skipped.append((name, "hidden"))
-            elif (here / child).is_symlink():
+            elif os.path.islink(here / child):
                 skipped.append((name, "a symbolic link"))
             else:
                 entered.append(child)
@@ -197,19 +227,61 @@ def find_files(root: Path) -> tuple[list[tuple[str, Path]], list[tuple[str, str]
             name = path.relative_to(root).as_posix()
             if child.startswith("."):
                 skipped.append((name, "hidden"))
-            elif path.is_symlink():
+            elif os.path.islink(path):
                 skipped.append((name, "a symbolic link"))
-            elif path.is_file():
+            elif os.path.isfile(path):  # `os.path`: a file that cannot be looked at does not raise
                 files.append((name, path))
+            elif not os.access(here, os.X_OK):
+                skipped.append((name, "cannot be read"))
     return sorted(files), sorted(skipped)
 
 
 # --- query --------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Loaded:
+    """The index ready to search. Searching only reads it, so questions can share it."""
+
+    stamp: tuple[str, int, int, int]
+    backend: MemorySearchBackend
+    names: dict[uuid.UUID, str]
+
+
+_loaded: Loaded | None = None
+_loading = threading.Lock()
+
+
+def loaded_index() -> Loaded:
+    """Read and indexed again only when the file has changed."""
+    global _loaded
+    with _loading:
+        stamp = store.stamp()
+        if _loaded is None or _loaded.stamp != stamp:
+            _loaded = None  # freed before the next one is built
+            index = load_index()
+            chunks = [
+                MemoryChunk(
+                    chunk_id=uuid.uuid5(uuid.UUID(c["document_id"]), str(c["chunk_index"])),
+                    project_id=PROJECT_ID,
+                    document_id=uuid.UUID(c["document_id"]),
+                    vector=vector,
+                    file_type=index.documents[c["document_id"]]["file_type"],
+                    created_at=index.documents[c["document_id"]]["created_at"],
+                    **{k: v for k, v in c.items() if k != "document_id"},
+                )
+                for c, vector in zip(index.chunks, index.vectors, strict=True)
+            ]
+            texts = {uuid.UUID(key): value["text"] for key, value in index.documents.items()}
+            names = {uuid.UUID(key): value["name"] for key, value in index.documents.items()}
+            backend = MemorySearchBackend(chunks, PROJECT_ID, documents=texts)
+            _loaded = Loaded(stamp, backend, names)
+        return _loaded
+
+
 async def answer(question: str, top_k: int | None = None) -> dict[str, Any]:
     """Answer from the index. `top_k` overrides how many passages the answer is written from."""
-    index = load_index()
+    loaded = loaded_index()
     retriever = CONFIG["retriever"]
     generator = CONFIG["generator"]
     reranking = CONFIG["reranker"]
@@ -258,20 +330,7 @@ async def answer(question: str, top_k: int | None = None) -> dict[str, Any]:
         embed=embed,
         augmenter=augmenter,
     )
-    chunks = [
-        MemoryChunk(
-            chunk_id=uuid.uuid5(uuid.UUID(c["document_id"]), str(c["chunk_index"])),
-            project_id=PROJECT_ID,
-            document_id=uuid.UUID(c["document_id"]),
-            vector=vector,
-            file_type=index.documents[c["document_id"]]["file_type"],
-            created_at=index.documents[c["document_id"]]["created_at"],
-            **{k: v for k, v in c.items() if k != "document_id"},
-        )
-        for c, vector in zip(index.chunks, index.vectors, strict=True)
-    ]
-    texts = {uuid.UUID(key): value["text"] for key, value in index.documents.items()}
-    backend = MemorySearchBackend(chunks, PROJECT_ID, documents=texts)
+    backend = loaded.backend
 
     notes: list[str] = []
     if augmenter is not None:
@@ -310,7 +369,7 @@ async def answer(question: str, top_k: int | None = None) -> dict[str, Any]:
     sources = [
         {
             "n": number,
-            "document": index.documents[str(chunk.document_id)]["name"],
+            "document": loaded.names[chunk.document_id],
             "chunk_id": str(chunk.chunk_id),
             "score": round(chunk.score, 4),
             "text": chunk.text,
@@ -330,29 +389,75 @@ async def answer(question: str, top_k: int | None = None) -> dict[str, Any]:
 # --- HTTP ---------------------------------------------------------------------------------------
 
 
-class LimitBody:
-    """Stops reading a request body past `MAX_BODY_BYTES`."""
+def api_key() -> str | None:
+    return os.environ.get("APP_API_KEY", "").strip() or None
+
+
+def route_path(scope: Any) -> str:
+    """The path as the routes see it: without a proxy's root path, and without the newline that
+    a route's pattern lets through at the end."""
+    path, root = scope["path"], scope.get("root_path", "")
+    if path.startswith(f"{root}/"):
+        path = path[len(root) :]
+    return path.rstrip("\n")
+
+
+def refusal(path: str, headers: Headers) -> tuple[int, str] | None:
+    """Why a request is not served, judged by its path and headers alone."""
+    if path == "/health":
+        return None
+    expected = api_key()
+    if expected is None:
+        # Without this a web page whose own host name points at this machine could read the answers.
+        hosts = headers.getlist("host")
+        if len(hosts) != 1 or not LOOPBACK_HOST.fullmatch(hosts[0]):
+            return 403, "set APP_API_KEY to use another host name"
+        if path == "/ingest":
+            return 503, "ingestion over HTTP is off: set APP_API_KEY to turn it on"
+    elif path not in OPEN_PATHS:
+        given = headers.get("x-api-key", "").encode("latin-1")  # the bytes as they were sent
+        if not hmac.compare_digest(given, expected.encode("utf-8", "surrogateescape")):
+            return 401, "a valid X-API-Key header is required"
+    return None
+
+
+class Guard:
+    """Refuses a request before any of its body is read, and stops reading a body too large."""
 
     def __init__(self, app: Any) -> None:
         self.app = app
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers, path = Headers(scope=scope), route_path(scope)
+        limit = MAX_QUERY_BODY_BYTES if path == "/query" else MAX_BODY_BYTES
+        refused = refusal(path, headers)
+        length = headers.get("content-length", "")
+        if refused is None and length.isdecimal() and int(length) > limit:
+            refused = 413, "the request body is too large"
+        if refused is not None:
+            status, detail = refused
+            await JSONResponse({"detail": detail}, status)(scope, receive, send)
+            return
         total = 0
 
         async def limited() -> Any:
             nonlocal total
             message = await receive()
             total += len(message.get("body", b""))
-            if total > MAX_BODY_BYTES:
+            if total > limit:
                 raise HTTPException(413, "the request body is too large")
             return message
 
-        await self.app(scope, limited if scope["type"] == "http" else receive, send)
+        await self.app(scope, limited, send)
 
 
 api = FastAPI(title="RAG pipeline")
-api.add_middleware(LimitBody)
-ingest_lock = asyncio.Lock()
+api.add_middleware(Guard)
+# `Guard` checks the key; this only tells /docs which header to send.
+KEY_HEADER = [Security(APIKeyHeader(name="X-API-Key", auto_error=False))]
 
 
 class Question(BaseModel):
@@ -362,13 +467,15 @@ class Question(BaseModel):
     top_k: int | None = Field(default=None, ge=1, le=MAX_TOP_K)
 
 
-def api_key() -> str | None:
-    return os.environ.get("APP_API_KEY", "").strip() or None
-
-
-def check_key(given: str | None, expected: str) -> None:
-    if given is None or not hmac.compare_digest(given.encode(), expected.encode()):
-        raise HTTPException(401, "a valid X-API-Key header is required")
+@api.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """What is wrong and where, without repeating what was sent."""
+    known = ("body", *Question.model_fields)
+    detail = [
+        {"loc": [p for p in e["loc"] if p in known], "msg": e["msg"], "type": e["type"]}
+        for e in exc.errors()[:10]
+    ]
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 @api.exception_handler(AppError)
@@ -400,14 +507,13 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@api.post("/query")
-async def query_route(
-    body: Question, x_api_key: Annotated[str | None, Header()] = None
-) -> dict[str, Any]:
-    expected = api_key()
-    if expected is not None:
-        check_key(x_api_key, expected)
-    return await answer(body.question, body.top_k)
+# Questions and ingests run on an event loop of their own in a worker thread: reading the index,
+# chunking and searching are CPU work that would otherwise stop the server answering.
+
+
+@api.post("/query", dependencies=KEY_HEADER)
+async def query_route(body: Question) -> dict[str, Any]:
+    return await asyncio.to_thread(asyncio.run, answer(body.question, body.top_k))
 
 
 async def save_uploads(
@@ -433,22 +539,15 @@ async def save_uploads(
     return files, skipped
 
 
-@api.post("/ingest")
-async def ingest_route(
-    request: Request, x_api_key: Annotated[str | None, Header()] = None
-) -> JSONResponse:
-    expected = api_key()
-    if expected is None:
-        raise HTTPException(503, "ingestion over HTTP is off: set APP_API_KEY to turn it on")
-    check_key(x_api_key, expected)  # before the body is read
+@api.post("/ingest", dependencies=KEY_HEADER)
+async def ingest_route(request: Request) -> JSONResponse:
     async with request.form() as form:
         uploads = [value for _, value in form.multi_items() if isinstance(value, UploadFile)]
         if not uploads:
             raise HTTPException(422, "send the files as multipart/form-data")
         with tempfile.TemporaryDirectory() as folder:
             files, skipped = await save_uploads(uploads, Path(folder))
-            async with ingest_lock:
-                report = await ingest_files(files)
+            report = await asyncio.to_thread(asyncio.run, ingest_files(files))
     report["skipped"].extend(skipped)
     return JSONResponse(report, status_code=200 if report["ingested"] else 422)
 
@@ -463,18 +562,25 @@ def fail(message: str) -> None:
     raise typer.Exit(1)
 
 
+def message_of(exc: Exception) -> str:
+    """The error for the person at the terminal, who may be told where the index is."""
+    if isinstance(exc, store.StoreUnusable):
+        return f"{exc} (it is in {readable(str(store.index_path().parent))})"
+    return str(exc)
+
+
 @cli.command()
 def ingest(path: Annotated[Path, typer.Argument(help="A file or a folder.")]) -> None:
     """Read documents into the index."""
     if not path.exists():
-        fail(f"no such file or folder: {path}")
+        fail(f"no such file or folder: {readable(str(path))}")
     files, left_out = find_files(path)
     for name, reason in left_out:
-        typer.echo(f"skipped {name}: {reason}")
+        typer.echo(f"skipped {readable(name)}: {reason}")
     try:
         report = asyncio.run(ingest_files(files))
     except EXPECTED_ERRORS as exc:
-        fail(str(exc))
+        fail(message_of(exc))
     for entry in report["ingested"]:
         typer.echo(f"ingested {entry['name']} ({entry['chunks']} chunks)")
     for entry in report["skipped"]:
@@ -485,7 +591,7 @@ def ingest(path: Annotated[Path, typer.Argument(help="A file or a folder.")]) ->
         typer.echo(f"note: {note}")
     if not report["ingested"]:
         fail("nothing was ingested")
-    typer.echo(f"index: {store.index_path()}")
+    typer.echo(f"index: {readable(str(store.index_path()))}")
 
 
 @cli.command()
@@ -499,7 +605,7 @@ def query(
     try:
         result = asyncio.run(answer(question, top_k))
     except EXPECTED_ERRORS as exc:
-        fail(str(exc))
+        fail(message_of(exc))
     typer.echo(result["answer"] or "No passage matched, so there is no answer.")
     if result["sources"]:
         typer.echo("\nSources:")
@@ -517,7 +623,10 @@ def query(
 def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Serve the HTTP API."""
     if api_key() is None:
-        typer.echo("APP_API_KEY is not set: /ingest is off and /query needs no key.")
+        typer.echo(
+            "APP_API_KEY is not set: /ingest is off, /query needs no key, and only requests to "
+            "localhost, 127.0.0.1 or [::1] are answered. Set it to use another host name."
+        )
     uvicorn.run(api, host=host, port=port)
 
 

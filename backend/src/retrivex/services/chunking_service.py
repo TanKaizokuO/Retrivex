@@ -207,7 +207,8 @@ async def enqueue_chunk_run(
     embedding_model: str | None,
     force: bool,
 ) -> uuid.UUID:
-    """Validate, remember the settings on the project and queue `project.chunk`.
+    """Validate, remember the chunking config on the project and queue `project.chunk`; the
+    job stores the embedding model once every chunk has a vector of it.
 
     The project row stays locked until the commit, so two requests cannot both pass the check for
     an active job.
@@ -235,7 +236,6 @@ async def enqueue_chunk_run(
     project.corpus_config = {
         **project.corpus_config,
         "chunking": resolved.model_dump(mode="json"),
-        "embedding_model": model_id,
     }
     job = await queue.enqueue(
         session,
@@ -254,6 +254,23 @@ async def enqueue_chunk_run(
 
 
 # -- the job ---------------------------------------------------------------------------------------
+
+
+async def adopt_embedding_model(ctx: JobContext, project_id: uuid.UUID, model_id: str) -> int:
+    """Make `model_id` the project's embedding model once every chunk of the project has a vector
+    of it: `/query` searches with the project's model, so an earlier switch would leave it with
+    nothing to find. Returns how many chunks have none; when there are any, nothing is stored."""
+    async with ctx.sessionmaker() as session:
+        if not await queue.lock_lease(session, ctx.job_id, ctx.lease):
+            raise JobCancelledError(str(ctx.job_id))
+        project = await session.get(Project, project_id, with_for_update={"key_share": True})
+        if project is None:
+            return 0
+        missing = await embedding_service.count_missing(session, project_id, model_id)
+        if not missing:
+            project.corpus_config = {**project.corpus_config, "embedding_model": model_id}
+            await session.commit()
+    return missing
 
 
 async def _chunk_document(
@@ -473,6 +490,7 @@ async def run_project_chunking(ctx: JobContext) -> dict[str, Any] | None:
         total_chunks = await embedding_service.count_chunks(session, project_id)
         embedded = await embedding_service.count_embedded(session, project_id, embedder.model_id)
     truncated = await embedding_service.count_truncated(ctx.sessionmaker, project_id, embedder)
+    await adopt_embedding_model(ctx, project_id, embedder.model_id)
     status = "completed" if report.failed == 0 and chunked.context_failures == 0 else "partial"
     result: dict[str, Any] = {
         "project_id": str(project_id),

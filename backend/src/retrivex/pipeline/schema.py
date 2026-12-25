@@ -15,9 +15,18 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import Sequence
+from contextvars import ContextVar
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
 from retrivex.chunking.base import (
@@ -36,6 +45,7 @@ from retrivex.generation.answer import (
     MAX_CONTEXT_CHUNKS,
 )
 from retrivex.generation.prompts import ANSWER_PASSAGE_MAX_CHARS
+from retrivex.pipeline.limits import Oversize
 from retrivex.retrieval.base import (
     DEFAULT_ALPHA,
     DEFAULT_FETCH_K,
@@ -48,6 +58,7 @@ from retrivex.retrieval.base import (
     MAX_VARIANTS,
     MAX_WINDOW,
     RRF_K,
+    date_bound,
 )
 
 MAX_NODES = 30
@@ -65,6 +76,7 @@ NODE_ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,64}$"
 
 INVALID = "invalid_config"
 UNSTORABLE = "unstorable"
+TOO_LARGE = "too_large"
 DUPLICATE_NODE_ID = "duplicate_node_id"
 UNKNOWN_EDGE_ENDPOINT = "unknown_edge_endpoint"
 
@@ -84,12 +96,12 @@ def _invalid(field: str, message: str) -> PydanticCustomError:
 
 def _unstorable_path(data: Any) -> tuple[str, ...] | None:
     """Where the first value that cannot be stored is (a string or number JSONB refuses, or
-    nesting past `MAX_DEPTH`), or None. Not recursive: the input may be nested as deeply as the
-    JSON parser allows."""
-    stack: list[tuple[tuple[str, ...], Any]] = [((), data)]
+    nesting past `MAX_DEPTH`), or None; only the first two parts of the path. Not recursive: the
+    input may be nested as deeply as the JSON parser allows."""
+    stack: list[tuple[Any, tuple[str, ...], int]] = [(data, (), 0)]
     while stack:
-        path, item = stack.pop()
-        if len(path) > MAX_DEPTH:
+        item, path, depth = stack.pop()
+        if depth > MAX_DEPTH:
             return path
         if isinstance(item, str):
             if _UNSTORABLE_TEXT.search(item):
@@ -101,29 +113,74 @@ def _unstorable_path(data: Any) -> tuple[str, ...] | None:
             for key, value in item.items():
                 if isinstance(key, str) and _UNSTORABLE_TEXT.search(key):
                     return path
-                stack.append(((*path, str(key)), value))
+                below = (*path, str(key)) if depth < 2 else path
+                stack.append((value, below, depth + 1))
         elif isinstance(item, list | tuple):
-            stack.extend(((*path, str(i)), value) for i, value in enumerate(item))
+            for index, value in enumerate(item):
+                below = (*path, str(index)) if depth < 2 else path
+                stack.append((value, below, depth + 1))
     return None
 
 
+# Set while a value that was already scanned, or that needs no scan, is being validated: the
+# models inside it then do not walk their part of it again.
+_CHECKED: ContextVar[bool] = ContextVar("retrivex_graph_checked", default=False)
+# Set while stored data is read for a response: rules newer than the data are not applied to it.
+_STORED: ContextVar[bool] = ContextVar("retrivex_graph_stored", default=False)
+
+
+def too_large(found: Oversize | None) -> None:
+    """A pydantic error for `found`, which names the field and the limit."""
+    if found is not None:
+        raise PydanticCustomError(
+            TOO_LARGE, found.message, {"field": found.field, "limit": found.limit}
+        )
+
+
 class StrictModel(BaseModel):
-    """No unknown fields, and nothing the database cannot store."""
+    """No unknown fields, and nothing the database cannot store. The outermost model of a value
+    checks all of it once."""
 
     model_config = ConfigDict(extra="forbid")
 
-    @model_validator(mode="before")
     @classmethod
-    def _storable(cls, data: Any) -> Any:
+    def check_size(cls, data: Any) -> None:
+        """The size caps of a request body, before anything walks it."""
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _storable(cls, data: Any, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        if _CHECKED.get():
+            return handler(data)
+        cls.check_size(data)
         path = _unstorable_path(data)
         if path is not None:
             raise PydanticCustomError(
                 UNSTORABLE,
                 "NUL characters, lone surrogates, non-finite numbers and very deep nesting "
                 "cannot be stored",
-                {"field": ".".join(path[:2])},
+                {"field": ".".join(path)},
             )
-        return data
+        token = _CHECKED.set(True)
+        try:
+            return handler(data)
+        finally:
+            _CHECKED.reset(token)
+
+
+class StoredModel(BaseModel):
+    """A response made from stored data. It was checked when it was written, and a graph above
+    today's limits, or with a date from before dates had to be ISO, stays readable."""
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _trusted(cls, data: Any, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        checked, stored = _CHECKED.set(True), _STORED.set(True)
+        try:
+            return handler(data)
+        finally:
+            _STORED.reset(stored)
+            _CHECKED.reset(checked)
 
 
 # --- node configs ------------------------------------------------------------------------------
@@ -231,6 +288,13 @@ class FiltersConfig(StrictModel):
     date_after: str | None = Field(default=None, min_length=4, max_length=40)
     date_before: str | None = Field(default=None, min_length=4, max_length=40)
     min_chunk_size: int | None = Field(default=None, ge=0, le=100_000)
+
+    @field_validator("date_after", "date_before")
+    @classmethod
+    def _iso_dates(cls, value: str | None) -> str | None:
+        if value is not None and not _STORED.get():
+            date_bound(value)
+        return value
 
 
 class RetrieverConfig(_TechniqueConfig):

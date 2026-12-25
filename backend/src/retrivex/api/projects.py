@@ -30,7 +30,7 @@ from retrivex.schemas.projects import (
     ProjectUpdate,
     TemplateChunkingOut,
 )
-from retrivex.services import project_jobs, validate
+from retrivex.services import pipeline_service, project_jobs, validate
 from retrivex.services.project_templates import TEMPLATES, chunking_for, corpus_config_for
 
 router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[Depends(current_user)])
@@ -215,6 +215,7 @@ async def delete_project(
             )
         ).scalars()
     )
+    await pipeline_service.forget_project_text(session, project.id)
     await session.delete(project)
     await session.commit()
     settings: Settings = request.app.state.settings
