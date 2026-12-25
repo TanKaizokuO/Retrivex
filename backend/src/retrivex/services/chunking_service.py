@@ -439,7 +439,7 @@ async def ensure_chunks(
             contextual = merge_contextual(contextual, stats)
         failures = sum("context_error" in chunk.metadata for chunk in chunks)
         stored_digest = incomplete_hash(digest) if failures else digest
-        rows = chunk_rows(document, chunks, config, stored_digest)
+        rows = await anyio.to_thread.run_sync(chunk_rows, document, chunks, config, stored_digest)
         if not await _replace_chunks(ctx, document, rows):
             entry.update(chunks=0, status=STATUS_CHUNKING_FAILED, error=CHANGED_MESSAGE)
             files.append(entry)
