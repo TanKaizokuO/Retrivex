@@ -2,7 +2,7 @@
 
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from retrivex.chunking.base import check_overlap
 from retrivex.cost.estimate import (
@@ -14,6 +14,7 @@ from retrivex.cost.estimate import (
     DEFAULT_TOP_K,
 )
 from retrivex.cost.pricing import PRICES_AS_OF, PRICES_VERIFIED
+from retrivex.cost.rerank import RerankSpec, UnknownTechniqueError, rerank_cost
 
 AugmentationName = Literal["hyde", "multi_query", "expansion"]
 ModelName = Field(min_length=1, max_length=200)
@@ -48,9 +49,26 @@ class QueryRequest(_Request):
     embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL, min_length=1, max_length=200)
     llm_model: str = Field(default=DEFAULT_LLM_MODEL, min_length=1, max_length=200)
     rerank: bool = False
+    # The reranker's method: it is priced as that method (an offline one costs nothing), and
+    # implies `rerank`. Without it `rerank` means an unnamed one at the flat rate.
+    reranker: str | None = Field(default=None, min_length=1, max_length=40)
     augmentation: list[AugmentationName] = Field(default_factory=list, max_length=3)
     generate: bool = True
     queries_per_month: int | None = Field(default=None, ge=1, le=1_000_000_000)
+
+    @field_validator("reranker")
+    @classmethod
+    def _priceable(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                rerank_cost(
+                    RerankSpec(method=value),
+                    utility_model=DEFAULT_LLM_MODEL,
+                    embedding_model=DEFAULT_EMBEDDING_MODEL,
+                )
+            except UnknownTechniqueError as exc:
+                raise ValueError(str(exc)) from None
+        return value
 
 
 class CompareConfig(_Request):

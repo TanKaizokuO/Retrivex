@@ -259,6 +259,13 @@ class RecommendationOut(BaseModel):
     file_count: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class RecommendationAnswerOut(RecommendationOut):
+    """What `POST /recommend` answers: the recommendation, with the picks as a pipeline can use
+    them (`choices`, which an analysis returns beside its recommendation)."""
+
+    choices: PipelineChoices
+
+
 class SuggestionOut(BaseModel):
     doc_type: str
     chunking_method: str

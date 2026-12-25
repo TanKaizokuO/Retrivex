@@ -71,11 +71,16 @@ describe("testConfigFrom", () => {
     );
     expect(config.retrieval).toEqual({
       method: "semantic",
-      top_k: 30,
+      top_k: 50,
       embedding_model: "m",
       filters: { document_ids: ["d1"] },
     });
-    expect(config.rerank).toEqual({ method: "bm25", top_k: 3 });
+    // As deep as a run; the reranker reads its first 30.
+    expect(config.rerank).toEqual({
+      method: "bm25",
+      top_k: 3,
+      candidates: 30,
+    });
     expect(notes[0]).toMatch("no Generator node");
   });
 });

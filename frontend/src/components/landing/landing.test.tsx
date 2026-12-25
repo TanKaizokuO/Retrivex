@@ -1,6 +1,6 @@
 // covers: F-UI-04
 // covers: F-UI-05
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -199,6 +199,70 @@ describe("landing page", () => {
         }),
       );
       expect(button).not.toHaveAttribute("aria-busy", "true");
+    });
+
+    it("keeps a refusal on the page, with no retry at a limit", async () => {
+      const { actor, input } = await pick();
+      await actor.upload(input, new File(["x"], "a.txt"));
+      await waitFor(() => expect(FakeXhr.all).toHaveLength(1));
+      await act(async () =>
+        FakeXhr.all[0].answer(422, {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "The text is too long to analyse",
+            details: { reason: "analysis_limit" },
+          },
+        }),
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "The text is too long to analyse",
+      );
+      expect(
+        screen.queryByRole("button", { name: "Analyse again" }),
+      ).toBeNull();
+    });
+
+    it("says that an analysis was cancelled", async () => {
+      const { actor, input } = await pick();
+      await actor.upload(input, new File(["x"], "a.txt"));
+      await waitFor(() => expect(FakeXhr.all).toHaveLength(1));
+      act(() => FakeXhr.all[0].progress(100));
+      expect(
+        screen.getByText(/This can take several minutes/),
+      ).toBeInTheDocument();
+      await actor.click(
+        screen.getByRole("button", { name: "Cancel analysis" }),
+      );
+      expect(
+        screen.getByText("The analysis was cancelled."),
+      ).toBeInTheDocument();
+      await actor.click(screen.getByRole("button", { name: "Analyse again" }));
+      await waitFor(() => expect(FakeXhr.all).toHaveLength(2));
+    });
+
+    it("says in the report why the file was not uploaded", async () => {
+      const { actor, input } = await pick();
+      await actor.upload(input, new File(["x"], "a.txt"));
+      await waitFor(() => expect(FakeXhr.all).toHaveLength(1));
+      await act(async () => FakeXhr.all[0].answer(200, fileAnalysis()));
+      await actor.click(
+        await screen.findByRole("button", {
+          name: "Continue to the visualizer",
+        }),
+      );
+      await waitFor(() => expect(FakeXhr.all).toHaveLength(2));
+      await act(async () =>
+        FakeXhr.all[1].answer(413, {
+          error: {
+            code: "BAD_REQUEST",
+            message: "Your limit of 5 documents is reached",
+            details: { reason: "quota_exceeded" },
+          },
+        }),
+      );
+      expect(
+        within(screen.getByRole("dialog")).getByRole("alert"),
+      ).toHaveTextContent("Your limit of 5 documents is reached");
     });
   });
 });

@@ -76,10 +76,16 @@ def config_hash(config: ChunkConfig, text: str, context_key: str | None = None) 
     The chunking config, the extracted text and, for strategies that use a model, which model
     (`context_key`), so changing any of them re-chunks and an identical re-run is skipped.
     """
+    text_digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return config_hash_of(config, text_digest, context_key)
+
+
+def config_hash_of(config: ChunkConfig, text_digest: str, context_key: str | None = None) -> str:
+    """`config_hash` from the sha256 of the text's UTF-8, which the database can compute."""
     payload = json.dumps(
         {
             "config": config.model_dump(mode="json"),
-            "text": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "text": text_digest,
             "context": context_key,
         },
         sort_keys=True,
@@ -139,11 +145,16 @@ def merge_contextual(total: dict[str, Any] | None, stats: dict[str, Any]) -> dic
 
 def context_key(config: ChunkConfig, embedder: Embedder, llm: LLM | None) -> str | None:
     """The model identity that shapes a document's chunks (semantic embedder, contextual LLM)."""
+    return model_context_key(config, embedder.model_id, llm)
+
+
+def model_context_key(config: ChunkConfig, embedding_model: str, llm: LLM | None) -> str | None:
+    """`context_key` for a caller that has no embedder built."""
     spec = get_spec(config.method)
     base = get_spec(config.base_method) if config.method == "contextual" else None
     parts: list[str] = []
     if spec.needs_embedder or (base is not None and base.needs_embedder):
-        parts.append(f"embedder={embedder.model_id}")
+        parts.append(f"embedder={embedding_model}")
     if spec.needs_llm and llm is not None:
         parts.append(f"llm={llm.provider}:{llm.default_model}")
     return ";".join(parts) or None

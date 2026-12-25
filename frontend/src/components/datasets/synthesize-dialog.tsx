@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 
+import { Refusal } from "@/components/project/refusal";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select } from "@/components/ui/field";
@@ -95,14 +96,7 @@ function SynthesizeForm({
           onChange={(event) => setName(event.target.value)}
         />
       </Field>
-      {start.isError && (
-        <p
-          role="alert"
-          className="rounded-sm bg-danger-soft p-2 break-words text-danger"
-        >
-          {toApiError(start.error).message}
-        </p>
-      )}
+      {start.isError && <Refusal error={toApiError(start.error)} />}
       <div className="flex flex-wrap justify-end gap-2">
         <Button onClick={onCancel}>Cancel</Button>
         <Button

@@ -1,9 +1,11 @@
 "use client";
 
 import { Facts, labelOf, spaced } from "@/components/project/facts";
+import { Refusal } from "@/components/project/refusal";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { $api } from "@/lib/api/client";
+import type { ApiError } from "@/lib/api/errors";
 import type { FileAnalysis } from "@/lib/api/types";
 import { VISUALIZER_READY } from "@/lib/features";
 import { formatPercent } from "@/lib/format";
@@ -37,12 +39,15 @@ export function AnalysisReport({
   onContinue,
   onDismiss,
   continuing,
+  uploadError,
   onCloseAutoFocus,
 }: {
   analysis: FileAnalysis;
   onContinue: () => void;
   onDismiss: () => void;
   continuing: boolean;
+  /** Why "Continue to the visualizer" did not get the file uploaded. */
+  uploadError: ApiError | null;
   /** For a caller whose opening control is gone by the time the dialog closes. */
   onCloseAutoFocus?: (event: Event) => void;
 }) {
@@ -78,6 +83,11 @@ export function AnalysisReport({
       }
       footer={
         <>
+          {uploadError ? (
+            <div className="w-full min-w-0">
+              <Refusal error={uploadError} />
+            </div>
+          ) : null}
           <Button onClick={onDismiss}>Dismiss</Button>
           {canContinue ? (
             <Button variant="primary" loading={continuing} onClick={onContinue}>

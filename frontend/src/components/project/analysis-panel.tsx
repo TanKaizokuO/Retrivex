@@ -203,7 +203,14 @@ function Controls({
         await refresh();
       }
     } catch (error) {
-      setRefused(toApiError(error));
+      const failure = toApiError(error);
+      const running = failure.details.id;
+      // Already running (another tab): follow that job instead.
+      if (failure.status === 409 && typeof running === "string") {
+        rules.attach(running, failure.message);
+      } else {
+        setRefused(failure);
+      }
     }
   };
 

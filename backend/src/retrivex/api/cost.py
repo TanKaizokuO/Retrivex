@@ -11,6 +11,7 @@ from retrivex.auth.deps import current_user
 from retrivex.config import Settings
 from retrivex.cost import estimate
 from retrivex.cost.pricing import PRICES_AS_OF, PRICES_VERIFIED, pricing_catalogue
+from retrivex.cost.rerank import RerankSpec
 from retrivex.schemas.cost import (
     CompareOut,
     CompareRequest,
@@ -67,7 +68,7 @@ async def estimate_query(body: QueryRequest, request: Request) -> QueryOut:
             body.top_k,
             body.avg_chunk_tokens,
             body.embedding_model,
-            body.rerank,
+            RerankSpec(method=body.reranker) if body.reranker else body.rerank,
             body.augmentation,
             body.llm_model,
             body.queries_per_month,

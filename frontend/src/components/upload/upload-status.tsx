@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import type { UploadState } from "@/components/upload/use-upload";
 import type { IngestIssue } from "@/lib/api/types";
+import { retryHelps, waitNote } from "@/lib/refusal";
 import { outcomeUnknown } from "@/lib/upload-retry";
 
 const SHOWN = 50;
@@ -92,6 +93,7 @@ export function UploadStatus({
           <p className="font-medium wrap-anywhere text-danger">
             {state.error.message}
           </p>
+          {waitNote(state.error) ? <p>{waitNote(state.error)}</p> : null}
           {outcomeUnknown(state.error) ? (
             <p>
               The files may already be stored: see the file list. Retry sends
@@ -108,7 +110,8 @@ export function UploadStatus({
         </>
       )}
       <div className="flex gap-2">
-        {state.phase !== "done" ? (
+        {state.phase === "cancelled" ||
+        (state.phase === "error" && retryHelps(state.error)) ? (
           <Button size="sm" onClick={onRetry}>
             Retry
           </Button>

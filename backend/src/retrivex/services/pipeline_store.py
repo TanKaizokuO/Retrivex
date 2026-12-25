@@ -16,9 +16,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.auth.deps import owned_or_404
-from retrivex.chunking.base import ChunkConfig
 from retrivex.config import Settings
 from retrivex.cost.estimate import Volume
+from retrivex.db.models.chunk import Chunk
 from retrivex.db.models.document import Document
 from retrivex.db.models.job import TERMINAL_STATUSES, Job
 from retrivex.db.models.pipeline import Pipeline, PipelineRun, PipelineVersion
@@ -37,6 +37,8 @@ from retrivex.pipeline.schema import (
 )
 from retrivex.pipeline.validate import ValidationReport, parse_graph, validate_graph
 from retrivex.providers.embeddings import catalogue
+from retrivex.providers.errors import ProviderUnavailable
+from retrivex.providers.llm.base import LLM, get_llm
 from retrivex.recommend import vocabulary
 from retrivex.services import chunking_service
 
@@ -257,10 +259,10 @@ async def validate(
     if project is None:
         missing("project_required", "choose a project: a pipeline runs on its documents")
     elif graph is not None:
-        doc_char_count = await _check_documents(
+        doc_char_count, selected = await _check_documents(
             session, user, project, graph, unread, facts, for_run
         )
-        _check_chunks(project, settings, graph, unread, facts)
+        await _check_chunks(session, project, settings, graph, unread, selected, facts)
 
     queries = (graph.settings if graph else PipelineSettings()).queries_per_month
 
@@ -287,9 +289,10 @@ async def _check_documents(
     unread: set[str | None],
     facts: ValidationReport,
     for_run: bool,
-) -> int:
-    """Check what the source nodes select; returns the characters of its ready documents (every
-    ready document of the project for a graph that has no source yet)."""
+) -> tuple[int, list[uuid.UUID]]:
+    """Check what the source nodes select; returns the characters of its ready documents and the
+    ids of those with text (every ready document of the project for a graph that has no source
+    yet)."""
     rows = (
         await session.execute(
             select(
@@ -320,40 +323,87 @@ async def _check_documents(
                 missing("no_ready_documents", "this document is not ready", node.id, where)
 
     if not sources or sources[0].config.mode == "project":
-        return sum(ready.values())
-    return sum(ready.get(i, 0) for i in set(sources[0].config.document_ids))
+        chosen = set(ready)
+    else:
+        chosen = set(sources[0].config.document_ids) & set(ready)
+    return sum(ready[i] for i in chosen), [i for i in chosen if ready[i] > 0]
 
 
-def _check_chunks(
+async def _check_chunks(
+    session: AsyncSession,
     project: Project,
     settings: Settings,
     graph: PipelineGraph,
     unread: set[str | None],
+    selected: list[uuid.UUID],
     facts: ValidationReport,
 ) -> None:
-    """Warn when running would replace chunks made with another chunking config."""
-    stored = project.corpus_config.get("chunking")
-    if not stored:
+    """Warn about what a run would do to the stored chunks of the `selected` documents: which it
+    would chunk again (their rows carry another `config_hash`) and which have no chunks yet. The
+    rows are the truth, not the settings last asked for: a chunker run that failed leaves those
+    behind, and a run on chosen documents writes rows the settings do not describe. A project
+    without any chunk has nothing to say here: nothing is searched and nothing is replaced."""
+    chunkers = [n for n in graph.nodes if isinstance(n, ChunkerNode) and n.id not in unread]
+    if not chunkers or not selected:
         return
-    try:
-        current: ChunkConfig | None = ChunkConfig.model_validate(stored)
-    except ValidationError:  # saved under older rules, so certainly not the same
-        current = None
-    for node in graph.nodes:
-        if not isinstance(node, ChunkerNode) or node.id in unread:
+    chunked = await session.scalar(select(Chunk.id).where(Chunk.project_id == project.id).limit(1))
+    if chunked is None:
+        return
+    # One row per chunked document. The text is hashed where it is: none of it is loaded.
+    digest = func.encode(func.sha256(func.convert_to(Document.extracted_text, "UTF8")), "hex")
+    rows = (
+        await session.execute(
+            select(
+                Document.id,
+                func.count(func.distinct(Chunk.config_hash)),
+                func.min(Chunk.config_hash),
+                digest,
+            )
+            .join(Chunk, Chunk.document_id == Document.id)
+            .where(Document.project_id == project.id, Document.id.in_(selected))
+            .group_by(Document.id)
+        )
+    ).all()
+    without = len(selected) - len(rows)
+    sources = [n for n in graph.nodes if isinstance(n, SourceNode)]
+    llm: LLM | None = None
+    with contextlib.suppress(ProviderUnavailable):
+        llm = get_llm(settings)
+
+    for node in chunkers:
+        config = node.config.to_chunk_config()
+        embedders = [n for n in children_of(graph, node.id) if isinstance(n, EmbedderNode)]
+        own = [
+            catalogue.canonical(n.config.model or settings.default_embedding_model)
+            for n in embedders
+        ]
+        key = chunking_service.model_context_key(
+            config, own[0] if own else catalogue.canonical(settings.default_embedding_model), llm
+        )
+        replaced = sum(
+            hashes != 1 or stored != chunking_service.config_hash_of(config, text_digest, key)
+            for _, hashes, stored, text_digest in rows
+        )
+        if not replaced:
             continue
-        if node.config.to_chunk_config() != current:
-            message = "the project is chunked with other settings: a run replaces its chunks"
-            if any(isinstance(n, SourceNode) and n.config.mode == "documents" for n in graph.nodes):
-                model = chunking_service.resolve_embedding_model(project, None, settings)
-                own = {
-                    catalogue.canonical(n.config.model or settings.default_embedding_model)
-                    for n in children_of(graph, node.id)
-                    if isinstance(n, EmbedderNode)
-                }
-                if model not in own:
-                    message += (
-                        f"; the listed documents' new chunks are also embedded with the "
-                        f"project's model {model}, so they stay in its search"
-                    )
-            facts.warning("replaces_project_chunks", message, node_id=node.id)
+        message = (
+            "1 file would be chunked again: a run replaces its chunks"
+            if replaced == 1
+            else f"{replaced} files would be chunked again: a run replaces their chunks"
+        )
+        if any(s.config.mode == "documents" for s in sources):
+            model = chunking_service.resolve_embedding_model(project, None, settings)
+            if model not in own:
+                message += (
+                    f"; the listed documents' new chunks are also embedded with the "
+                    f"project's model {model}, so they stay in its search"
+                )
+        facts.warning("replaces_project_chunks", message, node_id=node.id)
+    if without:
+        message = (
+            "1 file has no chunks yet: a run chunks it first, a test leaves it out"
+            if without == 1
+            else f"{without} files have no chunks yet: a run chunks them first, "
+            "a test leaves them out"
+        )
+        facts.warning("files_without_chunks", message, node_id=(sources or chunkers)[0].id)

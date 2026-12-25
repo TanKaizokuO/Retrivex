@@ -17,7 +17,9 @@ from tests.integration.conftest import BACKEND_DIR
 
 from retrivex.db.base import Base
 from retrivex.db.models import Document, ExecutionLog, Job, PipelineRun, PipelineVersion, Project
+from retrivex.db.models.chunk import Chunk
 from retrivex.pipeline.build import linear_graph
+from retrivex.services.chunking_service import config_hash
 
 API = "/api/v1/pipelines"
 Headers = dict[str, str]
@@ -468,16 +470,28 @@ async def test_validate_warns_when_the_projects_chunks_would_be_replaced(
 ) -> None:  # type: ignore[no-untyped-def]
     headers = await signup()
     project_id = await make_project(client, headers)
-    await add_document(app, await user_id_of(headers), project_id, "word " * 100)
-    stored = linear_graph().nodes[1].config.to_chunk_config().model_dump(mode="json")  # type: ignore[union-attr]
+    text_ = "word " * 100
+    document_id = await add_document(app, await user_id_of(headers), project_id, text_)
+    config = linear_graph().nodes[1].config.to_chunk_config()  # type: ignore[union-attr]
+    async with app.state.sessionmaker() as session:
+        session.add(
+            Chunk(
+                document_id=uuid.UUID(document_id),
+                project_id=uuid.UUID(project_id),
+                chunk_index=0,
+                text=text_,
+                start_char=0,
+                end_char=len(text_),
+                chunking_method=config.method,
+                chunk_size=config.chunk_size,
+                chunk_overlap=config.overlap,
+                config_hash=config_hash(config, text_),
+                chunk_metadata={},
+                token_count=100,
+            )
+        )
+        await session.commit()
 
-    async def store(chunking: dict[str, Any]) -> None:
-        async with app.state.sessionmaker() as session:
-            project = await session.get(Project, uuid.UUID(project_id))
-            project.corpus_config = {"chunking": chunking}
-            await session.commit()
-
-    await store(stored)
     body = {**graph(), "project_id": project_id}
     assert (await validate(client, headers, body))["health"] == "green"
 
@@ -486,8 +500,12 @@ async def test_validate_warns_when_the_projects_chunks_would_be_replaced(
     assert [(w["code"], w["node_id"]) for w in report["warnings"]] == [
         ("replaces_project_chunks", "chunker-1")
     ]
-    await store({"method": "recursive", "chunk_size": -5})  # saved under other rules
-    assert codes(await validate(client, headers, body), "warnings") == ["replaces_project_chunks"]
+    # the stored rows are compared: what the project's settings say does not matter
+    async with app.state.sessionmaker() as session:
+        project = await session.get_one(Project, uuid.UUID(project_id))
+        project.corpus_config = {"chunking": {"method": "recursive", "chunk_size": -5}}
+        await session.commit()
+    assert (await validate(client, headers, body))["health"] == "green"
 
     # a chunker whose config could not be read is not compared: the error says enough
     broken = graph()

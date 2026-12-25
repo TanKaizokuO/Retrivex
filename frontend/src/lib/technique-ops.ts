@@ -36,6 +36,14 @@ export function techniqueList(
   return { primary, rows };
 }
 
+/** The config without an added rewrite that its primary, rewriting itself, excludes. */
+export function withoutExcluded(config: Config): Config {
+  const own = AUGMENTED[config.primary as string];
+  return own && config.augmentation && config.augmentation !== own
+    ? { ...config, augmentation: null }
+    : config;
+}
+
 function write(
   config: Config,
   context: TechniqueContext,
@@ -43,16 +51,8 @@ function write(
   techniques: TechniqueRow[],
 ): Config {
   const before = techniqueList(config, context).primary;
-  const next: Config = { ...config, primary, techniques };
-  const own = AUGMENTED[primary];
-  if (
-    primary !== before &&
-    own &&
-    next.augmentation &&
-    next.augmentation !== own
-  ) {
-    next.augmentation = null;
-  }
+  const written: Config = { ...config, primary, techniques };
+  const next = primary === before ? written : withoutExcluded(written);
   if (context.reranker && primary !== before) {
     if ("model" in next) next.model = null;
     if ("parameters" in next) next.parameters = {};

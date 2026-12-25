@@ -79,6 +79,8 @@ export function RetrievalCheck({ projectId }: { projectId: string }) {
   const run = useProjectJob(projectId, KINDS);
   const start = useMutation({
     meta: { silent: true },
+    // The last check's outcome goes: what this one says, a refusal too, takes its place.
+    onMutate: () => run.dismiss(),
     mutationFn: async () => {
       const { data } = await api.POST(
         "/api/v1/projects/{project_id}/validate",
@@ -95,7 +97,7 @@ export function RetrievalCheck({ projectId }: { projectId: string }) {
       }
     },
   });
-  const refused = start.isError && !run.job && !run.finished;
+  const refused = start.isError && !run.job;
 
   return (
     <section

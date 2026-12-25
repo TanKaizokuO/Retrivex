@@ -2,8 +2,9 @@
  * The canvas as the body of `POST /projects/{id}/pipeline-test`, and a plain reading of the
  * scores that come back. Pure.
  *
- * The test searches the project's stored chunks: chunking is not part of it. Only each node's
- * primary technique is sent.
+ * One path is tested: a retriever, the embedder its edges come from, and the reranker and
+ * generator they lead to. The test searches the project's stored chunks: chunking is not part of
+ * it. Only each node's primary technique is sent.
  */
 import type { components } from "@/lib/api/schema";
 
@@ -55,40 +56,93 @@ function pick(
   );
 }
 
-/** `notes` say where the test differs from a run. null: there is no retriever to test. */
-export function testConfigFrom(
-  { nodes, edges }: TestGraph,
-  { embeddingModel }: { embeddingModel?: string },
-): { config: TestConfig; notes: string[] } | null {
-  const retriever = nodes.find((n) => n.type === "retriever");
-  if (!retriever) return null;
-  const reranker = nodes.find(
-    (n) =>
-      n.type === "reranker" &&
-      edges.some((e) => e.source === retriever.id && e.target === n.id),
+/** The retriever a test starts from when none is picked: the first one that is wired. */
+function presetRetriever({ nodes, edges }: TestGraph): TestNode | null {
+  const retrievers = nodes.filter((n) => n.type === "retriever");
+  const wired = retrievers.find((r) =>
+    edges.some((e) => e.source === r.id || e.target === r.id),
   );
-  const find = (type: string) => nodes.find((n) => n.type === type)?.config;
-  const source = find("source") ?? {};
-  const generator = find("generator");
+  return wired ?? retrievers[0] ?? null;
+}
+
+/**
+ * The nodes of one retriever's path, followed along the edges. A canvas with one retriever
+ * lends it its only embedder and generator, wired or not.
+ */
+function pathOf({ nodes, edges }: TestGraph, retriever: TestNode) {
+  const of = (type: string) => nodes.filter((n) => n.type === type);
+  const feeds = (from: TestNode, to: TestNode) =>
+    edges.some((e) => e.source === from.id && e.target === to.id);
+  const before = (node: TestNode, type: string) =>
+    of(type).find((n) => feeds(n, node));
+  const after = (node: TestNode, type: string) =>
+    of(type).find((n) => feeds(node, n));
+  const only = (type: string) =>
+    of("retriever").length === 1 && of(type).length === 1
+      ? of(type)[0]
+      : undefined;
+
+  const store = before(retriever, "vector_store");
+  const embedder =
+    before(store ?? retriever, "embedder") ?? only("embedder") ?? null;
+  const rerankers = of("reranker").filter((n) => feeds(retriever, n));
+  const answered = rerankers.find((n) => after(n, "generator"));
+  const direct = after(retriever, "generator");
+  const reranker = answered ?? (direct ? null : (rerankers[0] ?? null));
+  const generator =
+    (answered ? after(answered, "generator") : direct) ??
+    only("generator") ??
+    null;
+  return { embedder, rerankers, reranker, generator };
+}
+
+/**
+ * `notes` say where the test differs from a run; `blocked` says why it cannot be sent. null:
+ * there is no retriever to test.
+ */
+export function testConfigFrom(
+  graph: TestGraph,
+  {
+    embeddingModel,
+    retriever: picked,
+  }: { embeddingModel?: string; retriever?: string | null },
+): {
+  config: TestConfig;
+  notes: string[];
+  blocked: string | null;
+  path: { retriever: string; reranker: string | null; generator: string | null };
+} | null {
+  const retriever =
+    graph.nodes.find((n) => n.id === picked && n.type === "retriever") ??
+    presetRetriever(graph);
+  if (!retriever) return null;
+  const { embedder, rerankers, reranker, generator } = pathOf(graph, retriever);
+  const source = graph.nodes.find((n) => n.type === "source")?.config ?? {};
   const notes: string[] = [];
 
-  const depth = retriever.config.top_k as number | null | undefined;
-  const candidates =
-    (reranker?.config.top_n as number | undefined) ?? RERANK_CANDIDATES;
+  const candidatesOf = (node: TestNode) =>
+    (node.config.top_n as number | null | undefined) ?? RERANK_CANDIDATES;
+  // As a run: a retriever with no top_k retrieves what its rerankers read.
+  const depth =
+    (retriever.config.top_k as number | null | undefined) ??
+    (rerankers.length > 0
+      ? Math.max(...rerankers.map(candidatesOf))
+      : RETRIEVED);
   const filters = pick(
     (retriever.config.filters as Record<string, unknown> | null) ?? {},
     ["file_type", "metadata", "date_after", "date_before", "min_chunk_size"],
   );
-  if (source.mode === "documents") filters.document_ids = source.document_ids;
+  const chosen =
+    source.mode === "documents"
+      ? ((source.document_ids as string[] | null | undefined) ?? [])
+      : null;
+  if (chosen) filters.document_ids = chosen;
   const model =
-    (find("embedder")?.model as string | null | undefined) ?? embeddingModel;
+    (embedder?.config.model as string | null | undefined) ?? embeddingModel;
 
   const retrieval = {
     method: (retriever.config.primary as string | undefined) ?? "hybrid",
-    // A reranker reads only its first `top_n` of what the retriever returns.
-    top_k: reranker
-      ? Math.min(depth ?? candidates, candidates)
-      : (depth ?? RETRIEVED),
+    top_k: depth,
     ...pick(retriever.config, RETRIEVAL),
     ...(model && { embedding_model: model }),
     ...(Object.keys(filters).length > 0 && { filters }),
@@ -98,6 +152,8 @@ export function testConfigFrom(
         method: (reranker.config.primary as string | undefined) ?? "bm25",
         ...pick(reranker.config, ["model", "parameters"]),
         top_k: (reranker.config.top_k as number | undefined) ?? RERANK_KEPT,
+        // A reranker reads only its first `top_n` of what the retriever returns.
+        candidates: candidatesOf(reranker),
       }
     : {};
 
@@ -105,7 +161,7 @@ export function testConfigFrom(
     notes.push(
       "There is no Generator node: the answer uses the server's default settings.",
     );
-  } else if (generator.system_prompt) {
+  } else if (generator.config.system_prompt) {
     notes.push(
       "The Generator's system prompt is left out: a test cannot send it. A run uses it.",
     );
@@ -114,10 +170,19 @@ export function testConfigFrom(
     config: {
       retrieval,
       rerank,
-      generation: pick(generator ?? {}, GENERATION),
+      generation: pick(generator?.config ?? {}, GENERATION),
       judge: true,
     } as unknown as TestConfig,
     notes,
+    blocked:
+      chosen && chosen.length === 0
+        ? "Choose documents on the Source node."
+        : null,
+    path: {
+      retriever: retriever.id,
+      reranker: reranker?.id ?? null,
+      generator: generator?.id ?? null,
+    },
   };
 }
 

@@ -1,5 +1,5 @@
 /** A recommendation as `POST /recommend` answers it, and the vocabulary it is read against. */
-import type { Recommendation, Vocabulary } from "@/lib/api/types";
+import type { RecommendationAnswer, Vocabulary } from "@/lib/api/types";
 
 const PICKS = {
   chunking: {
@@ -44,7 +44,7 @@ export function rec(
     augmentations?: Partial<Record<Stage, object[]>>;
     skipped?: Partial<Record<Stage, { id: string; reason: string }[]>>;
   } = {},
-): Recommendation {
+): RecommendationAnswer {
   const stages = Object.fromEntries(
     (Object.keys(PICKS) as Stage[]).map((stage) => [
       stage,
@@ -56,8 +56,30 @@ export function rec(
       },
     ]),
   );
+  // What the server derives from the stages above (`recommend/choices.py`).
+  const picked = (stage: Stage) => ({ ...PICKS[stage], ...over[stage] });
+  const params = (stage: Stage) =>
+    picked(stage).params as Record<string, string | number>;
+  const rewrite = (
+    over.augmentations?.retrieval as { id: string }[] | undefined
+  )?.find((a) => a.id === "hyde" || a.id === "multi_query");
+  const method = params("reranking").method;
+  const choices = {
+    chunking: {
+      method: params("chunking").method,
+      chunk_size: params("chunking").chunk_size,
+      overlap: params("chunking").overlap,
+    },
+    retrieval: {
+      strategy: params("retrieval").strategy,
+      augmentation: rewrite?.id ?? null,
+    },
+    reranking: method === "none" ? null : { method, parameters: {} },
+    embedding_model: picked("embedding").id,
+  };
   return {
     status: "ok",
+    choices,
     inputs: { doc_type: "legal" },
     priority: "accuracy",
     summary: "",
@@ -70,7 +92,7 @@ export function rec(
       cost_per_query_usd: null,
     },
     measured: null,
-  } as unknown as Recommendation;
+  } as unknown as RecommendationAnswer;
 }
 
 const technique = (

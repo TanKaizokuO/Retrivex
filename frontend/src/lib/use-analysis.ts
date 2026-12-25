@@ -166,6 +166,8 @@ export function useContinueToVisualizer() {
 
   return {
     continuing: request.status === "pending",
+    /** Why the upload was refused, to be said where it was asked for. */
+    error: request.status === "error" ? toApiError(request.error) : null,
     reset: request.reset,
     proceed(file: File, chunking: PipelineChoices["chunking"]) {
       if (request.status === "pending") return;

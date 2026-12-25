@@ -8326,8 +8326,21 @@
       },
       "PipelineRerank": {
         "additionalProperties": false,
-        "description": "The reranker (methods and parameters as `POST /rerank`). No `method` means no reranking.\n`top_k` (also `returnK` / `topN`) is the number of chunks kept.",
+        "description": "The reranker (methods and parameters as `POST /rerank`). No `method` means no reranking.\n`top_k` (also `returnK` / `topN`) is the number of chunks kept; `candidates` is how many of the\nfirst retrieved ones are ranked (all of them when left out).",
         "properties": {
+          "candidates": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidates"
+          },
           "method": {
             "anyOf": [
               {
@@ -11460,6 +11473,127 @@
           "available"
         ],
         "title": "Recommendation",
+        "type": "object"
+      },
+      "RecommendationAnswerOut": {
+        "description": "What `POST /recommend` answers: the recommendation, with the picks as a pipeline can use\nthem (`choices`, which an analysis returns beside its recommendation).",
+        "properties": {
+          "alternatives": {
+            "items": {
+              "$ref": "#/components/schemas/AlternativeOut"
+            },
+            "title": "Alternatives",
+            "type": "array"
+          },
+          "budget": {
+            "title": "Budget",
+            "type": "string"
+          },
+          "choices": {
+            "$ref": "#/components/schemas/PipelineChoices"
+          },
+          "confidence": {
+            "$ref": "#/components/schemas/ConfidenceOut"
+          },
+          "corpus_size": {
+            "title": "Corpus Size",
+            "type": "string"
+          },
+          "estimates": {
+            "$ref": "#/components/schemas/EstimatesOut"
+          },
+          "file_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Count"
+          },
+          "inputs": {
+            "additionalProperties": true,
+            "title": "Inputs",
+            "type": "object"
+          },
+          "measured": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeasuredOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "enum": [
+              "profile",
+              "requirements"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "stages": {
+            "$ref": "#/components/schemas/StagesOut"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "why_not": {
+            "items": {
+              "$ref": "#/components/schemas/WhyNotOut"
+            },
+            "title": "Why Not",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "source",
+          "provider",
+          "mode",
+          "inputs",
+          "corpus_size",
+          "priority",
+          "budget",
+          "stages",
+          "confidence",
+          "summary",
+          "warnings",
+          "why_not",
+          "alternatives",
+          "estimates",
+          "choices"
+        ],
+        "title": "RecommendationAnswerOut",
         "type": "object"
       },
       "RecommendationBrief": {
@@ -15231,6 +15365,19 @@
             "default": false,
             "title": "Rerank",
             "type": "boolean"
+          },
+          "reranker": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reranker"
           },
           "top_k": {
             "default": 5,
@@ -21194,7 +21341,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecommendationOut"
+                  "$ref": "#/components/schemas/RecommendationAnswerOut"
                 }
               }
             },

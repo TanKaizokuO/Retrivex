@@ -4,9 +4,11 @@ import { useRef } from "react";
 
 import { AnalysisProgress } from "@/components/analysis/analysis-progress";
 import { AnalysisReport } from "@/components/analysis/analysis-report";
+import { Refusal } from "@/components/project/refusal";
 import { Button, LinkButton } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { $api } from "@/lib/api/client";
+import { retryHelps } from "@/lib/refusal";
 import { isSignedOut } from "@/lib/session";
 import { check } from "@/lib/upload-selection";
 import {
@@ -79,16 +81,36 @@ function QuickAnalysis() {
             percent={analysis.percent}
             startedAt={asked.startedAt}
             onCancel={() => {
-              analysis.dismiss();
+              analysis.cancel();
               button.current?.focus();
             }}
           />
+        </div>
+      ) : null}
+      {asked && (phase === "failed" || phase === "cancelled") ? (
+        <div className="flex w-full min-w-0 flex-col items-start gap-2">
+          {analysis.error ? (
+            <Refusal error={analysis.error} />
+          ) : (
+            <p role="status">The analysis was cancelled.</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {!analysis.error || retryHelps(analysis.error) ? (
+              <Button size="sm" onClick={() => analysis.again()}>
+                Analyse again
+              </Button>
+            ) : null}
+            <Button size="sm" variant="ghost" onClick={analysis.dismiss}>
+              Dismiss
+            </Button>
+          </div>
         </div>
       ) : null}
       {report && file ? (
         <AnalysisReport
           analysis={report}
           continuing={next.continuing}
+          uploadError={next.error}
           onDismiss={() => {
             next.reset();
             analysis.dismiss();

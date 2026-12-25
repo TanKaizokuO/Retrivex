@@ -81,7 +81,8 @@ class PipelineOutcome:
 
 
 def default_top_k(requested: int | None, rerank_top_k: int | None) -> int:
-    """The retrieval depth: the request's `top_k`, else 5, or enough candidates for the reranker."""
+    """The retrieval depth: the request's `top_k`, else 5, or enough candidates for the reranker
+    (`rerank_top_k` is the larger of what it keeps and what it was asked to rank)."""
     if requested is not None:
         return requested
     if rerank_top_k is None:
@@ -92,6 +93,13 @@ def default_top_k(requested: int | None, rerank_top_k: int | None) -> int:
 def retrieval_filters(filters: QueryFilters | None) -> RetrievalFilters | None:
     if filters is None:
         return None
+    if filters.document_ids is not None and not filters.document_ids:
+        # Read as "no filter", an empty choice would search every document of the project.
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            "document_ids is empty: choose documents, or leave the filter out to search all",
+            details={"reason": "no_documents"},
+        )
     return RetrievalFilters(
         document_ids=tuple(filters.document_ids) if filters.document_ids else None,
         file_type=filters.file_type,
@@ -108,14 +116,20 @@ def query_params_from_config(
     """The retrieval (and rerank) parameters for one question."""
     r = retrieval
     rerank = (
-        RerankParams(method=rr.method, model=rr.model, parameters=rr.parameters, top_k=rr.top_k)
+        RerankParams(
+            method=rr.method,
+            model=rr.model,
+            parameters=rr.parameters,
+            top_k=rr.top_k,
+            candidates=rr.candidates,
+        )
         if rr.method
         else None
     )
     return QueryParams(
         query=query,
         method=r.method,
-        top_k=default_top_k(r.top_k, rr.top_k if rerank else None),
+        top_k=default_top_k(r.top_k, max(rr.top_k, rr.candidates or 0) if rerank else None),
         alpha=r.alpha,
         mmr_lambda=r.mmr_lambda,
         fetch_k=r.fetch_k,
