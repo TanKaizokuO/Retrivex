@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { CreateProjectDialog } from "@/components/projects/create-project-dialog";
 import {
@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs } from "@/components/ui/tabs";
+import { useFocusAfterRemoval } from "@/components/use-focus-after-removal";
 import { $api } from "@/lib/api/client";
 import type { Project } from "@/lib/api/types";
 
@@ -131,11 +132,16 @@ export function ProjectsView() {
   const [creating, setCreating] = useState(false);
   const [doomed, setDoomed] = useState<Project | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const cards = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const focus = useFocusAfterRemoval(cards, title);
 
   const act = (action: ProjectAction, project: Project) => {
-    if (action === "archive") actions.archive(project);
-    else if (action === "unarchive") actions.unarchive(project);
-    else {
+    focus.remember();
+    if (action === "archive") actions.archive(project, () => focus.moveOn());
+    else if (action === "unarchive") {
+      actions.unarchive(project, () => focus.moveOn());
+    } else {
       setDoomed(project);
       setConfirming(true);
     }
@@ -151,12 +157,14 @@ export function ProjectsView() {
     <>
       <PageHeader
         title="Projects"
+        titleRef={title}
         actions={
           <Button variant="primary" onClick={() => setCreating(true)}>
             New project
           </Button>
         }
       />
+      <div ref={cards} className="min-w-0">
       <Tabs
         value={status}
         onValueChange={(value) =>
@@ -174,6 +182,7 @@ export function ProjectsView() {
           onCreate={() => setCreating(true)}
         />
       </Tabs>
+      </div>
       <CreateProjectDialog open={creating} onOpenChange={setCreating} />
       <ConfirmDialog
         open={confirming}
@@ -188,9 +197,12 @@ export function ProjectsView() {
             undone.
           </>
         }
+        onCloseAutoFocus={focus.onCloseAutoFocus}
         confirmLabel="Delete project"
         onConfirm={async () => {
-          if (doomed) await actions.remove(doomed);
+          if (!doomed) return;
+          await actions.remove(doomed);
+          focus.removed();
         }}
       />
     </>

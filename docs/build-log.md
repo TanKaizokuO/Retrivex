@@ -1675,6 +1675,59 @@ Follow-ups:
 - `GET /projects/{id}/sample-queries` exists and is not offered in the query form.
 - The analyze route starts a second job while one runs (no 409). The page disables its buttons; another tab can still do it.
 
+## P34 — pipelines list and the builder canvas — DONE
+
+Features: F-UI-33, 36, 37, 38, 39, 40, 41, 42. Phase plan `P34.md`, in two commits (P34a logic and list, P34b canvas). The only backend file is the fixture test; no contract or dependency change. No frozen file changed (two types appended to `lib/api/types.ts`).
+
+- **`/pipelines`:** name, project, status, node count, updated; New pipeline (empty graph, `useCreatePipeline`); delete with confirmation.
+- **`/pipelines/[id]`:** palette, React Flow canvas, side panel with the selected node's connections, rename, undo, redo, clear, technique lists, the guide drawer. `BUILDER_READY` is true, so "Build this pipeline" now shows.
+- **State:** one zustand store per builder (`components/builder/store.ts`), keyed by pipeline id; nothing at module level or in browser storage. `dirty` compares with the saved graph. `graph-adapter.ts` is the only file that knows both shapes.
+- **Rules:** `lib/connection-rules.ts` against `GET /pipelines/rules`; `backend/tests/unit/test_rules_fixture.py` ties the frontend fixture to the server's table.
+- **Keyboard:** React Flow gives Tab to nodes and edges, Enter or Space to select, arrows to move a selected node, Escape to deselect. Added: Enter on a palette item, connect and disconnect from the side panel, Delete or Backspace, Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z, Ctrl+Y. React Flow's own delete, selection, pan and zoom keys are off, and ours do nothing in a field.
+- **For P35:** `BuilderSlots` (`components/builder/slots.ts`): `health`, `save`, `run` (toolbar), `config` (`NodeConfigProps {nodeId, type, config, onChange(patch), vocabulary}`, in the side panel), `footer` (under the builder). Fill the `SLOTS` object in `builder.tsx`. Inside a slot, `useBuilder()` gives `{store, rules, vocabulary, openGuide}`. Store actions: `markSaved(sentGraph, response)`, `syncServer`, `setRunState`, `resetRun`, `setPreview`, `setSettings`, `updateConfig`, `setNotice`; `toGraph` builds the body to send. Filling `save` replaces the "Saving is not available yet" line.
+- **For P36:** the `wizard` slot and `footer`; `replaceGraph` and `mergeGraph(graph, rules)`, each one history entry.
+
+Acceptance: `make check` (backend unit 2113 passed, frontend 487 passed, contract unchanged; 488 with the last test) and `cd frontend && pnpm build`; after it one more component test (palette drop) was added and the builder tests, types and lint rerun. By hand on the production build (web 3034, API 8034, database `rtx_p28_1`, stub model) in headless Chrome: list, New and delete; a preset pipeline and a recommendation pipeline edited and undone to the saved graph; "Build this pipeline" from the project page; refused connections by dragging (pair, self, duplicate, from the input side, on the node body) and by clicking two handles; a stored illegal edge (banner, red edge, remove, undo), also one into a source; Back and Forward between two pipelines (edits and zoom kept, nothing carried over); the guide drawer; the technique menu by keyboard without moving the node; building by keyboard only; a missing and a malformed id; light and dark at 360 and 1280 px; reduced motion (edges still). 30 nodes and 60 edges: a drag changes only the dragged node in the DOM, adds one history entry and causes no long task; a pointer move to the next frame, driver round trip included, took 34 ms median and 68 ms at the 95th percentile (51 and 71 with the CPU slowed four times). Console: only 404 prefetches of pages not built yet and the two requests for missing ids.
+
+Deviations and decisions:
+- The button that leads here says "Build this pipeline" (P30), not "Build pipeline".
+- A legal graph cannot reach 60 edges with 30 nodes (one input per node); the limit is still enforced and was measured with a stored illegal graph.
+- The palette disables `source` and `chunker` at their maximum, and source to generator is refused: the server's rules, not the spec's.
+- The server rejects config keys it does not know, so a stored graph cannot hold one today; the adapter and every edit keep them all the same.
+- Only the starred technique runs. A node without a stored primary shows the one the server would run.
+- A source and a generator get a hidden handle only when a stored edge needs it, so no edge goes undrawn.
+- A change made elsewhere while there are unsaved edits shows a notice and keeps the edits.
+- The name and the settings are not part of undo: the plan's history list has neither. Both count for "Unsaved changes".
+
+Not verified: a screen reader; Firefox and Safari; a real touch device; a real model; the stale notice by hand (unit test only). Palette drag and drop was driven with scripted drag events, not a real mouse. `make test-int` was not run in full.
+
+Follow-ups:
+- P35: until Save exists, unsaved edits are lost when the page is closed (the browser warns) or when Next drops the hidden route after several other pages (no warning).
+- Merging with main conflicts in `lib/features.ts` (P33 added `VISUALIZER_READY` next to the changed line): keep both.
+
+## P31 — landing page, analyze page, analysis report, save as project — DONE
+
+Features: F-UI-04, F-UI-23 (and the loading, error and empty states of these pages). Phase plan `P31.md`. No backend, schema, contract or dependency change, and no frozen file touched.
+
+- **`/`** works signed out without a redirect and shows neither set of actions until the account is known. "Measured results" takes every figure from `/bench/summary` and `/bench/report`, with its source; no number is written in the source.
+- **`/analyze`:** files, a folder or a ZIP. One file that is not an archive goes to `/analyze` and opens the report; anything else goes to `/analyze/corpus` and shows the card. Cancel aborts the request.
+- **Report:** "Continue to the visualizer" uploads the file once and opens `/visualizer` with the settings and `autorun=1`.
+- **Save as project:** creates "Analysis - <date>", uploads once. A project that received no file is deleted again; a partly saved one stays, with the files listed. A save goes on if the page is left.
+- **Fix (P33 follow-up):** a hidden project or dataset page took the open page's id from `useParams`, so it was rebuilt and lost what had been picked. `lib/use-own-param.ts` keeps the id it was mounted with. `/guide` showed no fault: it reads its tab from the URL, and the nav link has none.
+- **For P34:** "Build pipeline" on the corpus card and the landing page's "Build" row follow `BUILDER_READY`; when it is true the row links to `/pipelines`, so that route must exist.
+
+Acceptance: `make check` green (2112 backend unit, 2 deselected; 542 frontend tests in 49 files); `pnpm build`. By hand on the production build (web 3131, API 8131, database `rtx_p37_1`, stub model) in headless Chrome, 1280 and 360 px, light and dark: `/` signed out and in, with the committed results, with an empty results directory and with the API stopped; "Analyse a file" with a file over the limit, an empty one and a sample, then on to the visualizer; `/analyze` with one file, several, a folder, a ZIP, a ZIP with broken members, an empty file and a file over the limit; cancel during a slowed upload; save with full success (double click: one project), partial failure and a blocked upload (project removed); the page by keyboard; the hidden-page case before and after the fix. Found by hand and fixed: the focus was lost after Dismiss.
+
+Deviations and decisions:
+- **No 600/80 fallbacks.** A refused recommendation says why and offers no Continue; nothing is made up.
+- **The regret sentence quotes rules revision 3** (the plan's rule: a real embedder, newest revision): in-sample 0.029 against the default's 0.044, not the plan's 0.115 against 0.044, which is revision 2. A lower in-sample figure is never worded as better: the sentence starts by saying it does not show that the recommender beats the default, and adds that held-out documents did not show it. `regretSentence` takes a third argument for that.
+- The one request has one state for all its files (Pending, Uploading, Analysing); Done and Error per file come with the answer.
+- With a corpus, "Build pipeline" saves first and does not go on by itself if some files were not saved.
+- A batch of one file that is not an archive counts as one file.
+- A report is closed when its page is left (the dialog's own rule); the corpus card is kept. A request still running is dropped, and the page then says it was cancelled, with "Analyse again".
+
+Not verified: "Build pipeline" against a real builder (hidden until P34; unit tests cover it both ways); a ZIP or folder near the limits; a server 413 on these pages (the zone refuses first); an analysis that takes minutes; a real model; a screen reader; Firefox and Safari; a real touch device; drag and drop on `/analyze` (the zone's own tests cover it).
+
 ## Review A11 fixes — code export — DONE
 
 The 11 findings of the code export review, all accepted, each with a test that failed on the old code first. Changes are in `export/templates/` plus one constant in `generator.py` (`uses_keywords`); no product module, vendored code, route, schema, contract or dependency changed.
@@ -1761,3 +1814,72 @@ Follow-ups:
 - Frontend: show `analysis_limit`, `too_much_text`, `quota_exceeded`, `dataset_limit`, `too_many_uploads` and
   `request_timeout`, and on the analysis 409 follow the job in `details.id`.
 - The longest stall left is while a very large number of chunks is stored.
+
+## P35 — node settings forms, save, health check and runs — DONE
+
+Features: F-UI-34, 43 to 51, 54, 56. Phase plan `P35.md` with its addendum, in two commits (P35a forms and save, P35b health and run) and one of fixes from the hand checks. No backend, schema, contract or dependency change, and no frozen file changed.
+
+- **Forms** (`components/builder/config/`): one per node type. Defaults come from the vocabulary (`lib/smart-defaults.ts`), with "Recommended" or "Auto" and the reason. Pickers list registry techniques only.
+- **Save:** one PATCH with nodes, edges and settings; "Saved" only on 2xx; edits made while it runs stay unsaved. Saving over a copy changed elsewhere asks first and offers to load that copy. A clean builder takes it over by itself.
+- **Health:** `POST /pipelines/validate` 300 ms after a change and again after a run; popover, click selects the node, error ring, the node's findings in its panel.
+- **Run:** validate with `for_run`, confirm when the project's chunks would be replaced, save, start, follow. Refused with reasons when invalid, without project or question, or while the saved copy is newer. A run under way is followed again after a reload and can be cancelled.
+- **For later phases:** `NumberField` and `DefaultNote` (`config/fields.tsx`), `useSavePipeline` and `saveProblem`, `contentOf`, `withPrimary`, the store's `report`, `follow` and `showRun`, `useRunRecord`, `mapNodeStates`. `useUpload` takes an optional `onStored(ids)`.
+
+Acceptance: `make check` green (2153 backend unit, 2 deselected; 621 frontend; contract unchanged); after the hand-check fixes lint, types, the frontend tests (622 in 62 files) and `pnpm build` again. By hand on the production build (web 3034, API 8034, database `rtx_p28_1`, stub model) in headless Chrome: empty canvas to a run with an answer; a preset; the chunk replacement confirm; a save with an edit in flight; a save with the API stopped, then retried; reload during a run and cancel (worker off); a failing node (document deleted while the run waited); two pipelines with Back and Forward and the leave toast; the main path by keyboard only; 360 and 1280 px, light and dark; "Try on text" at 360 px. Found by hand and fixed: the source form repeated its document list; health was stale after a run; the run footer was below the fold; wording of a waiting and a cancelled run.
+
+Deviations and decisions:
+- **Changed P34 test:** `builder.test.tsx` asserted "Saving is not available yet"; it now asserts the Save button.
+- With a run shown the builder's columns are shorter, and the footer scrolls inside its own height on wide screens.
+- Alpha is shown for hybrid only (the plan); `fetch_k` and `rrf_k` are not shown; `mmr_lambda` is added for MMR.
+- A number outside its limits is not written to the node and the field says so. "Chosen documents" with none chosen is written, and saving is refused until fixed.
+- A chunker method that does not read the overlap may get it set to 0, with a note.
+- The live preview is in a "Try on text" dialog.
+- "price not verified" is shown for paid embedding prices only.
+- A change made elsewhere between the last refetch and a save is not noticed: PATCH has no version check.
+- Node states are cleared on leaving the page and put back from the record. After a reload only a run still under way is shown.
+
+Not verified: a screen reader; Firefox and Safari; a real touch device; a real model or paid price; by hand, the save-while-stale dialog, a partial result, upload and paste from the source node, and a reranker that takes a model (unit tests cover the first, second and last, and a failed upload). `make test-int` was not run; no integration file changed.
+
+Follow-ups:
+- Resume and single-node run are not offered.
+- The project picker lists the first 100 projects; a source node names documents beyond the first 100 "Another document".
+- `metadata_filter` reads alpha too, but the form offers it for hybrid only.
+- The API's shutdown waits for open job event streams (seen with a run still queued; `--timeout-graceful-shutdown` bounds it).
+
+## Review F2 fixes — the project pages — DONE
+
+The 10 findings of the project pages review (4 medium, 6 low), all accepted, each with a test that failed on the old code first. No migration and no dependency. `ProjectDetail` gains `chunk_settings`, `unprocessed_files` and `analysis_documents_changed` (contract regenerated); no existing field changes meaning.
+
+1. **"Current chunks" comes from the chunk rows** (method, base method, size, overlap, files and chunks per group), not from the saved settings. A partial run shows each group; differing saved settings are labelled "Last run asked for"; while a run is active the label says the chunks are being replaced. Where the rows do not hold every setting (`fully_recorded`), running again with the same values asks first.
+2. **Unprocessed files are counted by the server** over the whole project. The run buttons, the polling and the refresh at the end use that count, not the 20 files on screen.
+3. **The server says whether the documents changed** since the analysis: each analysis stores its documents' ids, `updated_at` and a hash of the text; the text is hashed again only for a row whose `updated_at` moved. An analysis stored before this reads as unknown. The count comparison is gone.
+4. **Tokens** are "about" characters / 4 for stored and preview chunks; the stored word count is no longer shown.
+5. **A filtered question** says how many files are really sent, names ticked files left out (removed or not ready), and does not search all files when that leaves none.
+6. **Settings without a field** go along only while the method is unchanged and no recommendation was applied; non-default ones are named with "Current chunks".
+7. **After a cancel or an unanswered upload** the page says files may be stored and refreshes the list; Retry asks the project first and leaves out files it has with the same name and size (also inside a partly stored ZIP), and says how many. No server change.
+8. **The running job is looked up by kind,** all pages; a failed lookup is shown with Retry and the run buttons stay disabled.
+9. **The time of a project run** is the job's `started_at` to `finished_at`; without them none is shown.
+10. **Focus** moves to the next file's or card's actions button, else to the section or page heading; after an inline Reprocess it stays in the row.
+
+Also: the project detail no longer loads the documents' extracted text on every request.
+
+Deviations and decisions:
+- **Changed test assertion:** `visualizer.test.tsx` "shows stored chunks and says how they differ from the panel" expected `3`, the stored word count shown as tokens, which is finding 4. It now expects "about 2" and no `3`.
+- `use-upload.test.tsx` now answers the project request that Retry makes; its assertions are unchanged.
+- The rows record size, overlap, method and base method only, so no `config_hash` was added: other methods ask before a run instead.
+- `PageHeader` gains an optional `titleRef`; `useFocusAfterRemoval` is shared by the file list and the project cards. No frozen file changed.
+
+Measured: 130 files with 5,289 chunks, project detail median 26 ms (max 31 ms, 28 KB) before an analysis and 33 ms (max 52 ms, 52 KB) after one, 20 requests each.
+
+Acceptance: `make check` (2,152 backend and 571 frontend tests), `pnpm build`, integration `test_project_detail`, `test_projects`, `test_analyze_api`, `test_recommend_api`, `test_ai_analyze` (49 passed). By hand, production build in headless Chrome, 360 and 1280 px, light and dark: a cancelled chunk run (two groups shown), three unprocessed files beyond the first page (buttons disabled, enabled again by polling), a file swapped after an analysis (said outdated), focus after removing a file and after archiving and deleting a card (keyboard), a run from the visualizer ("in 1.6 s"). No horizontal overflow. The console showed only the 401 before sign-in and prefetch 404s of `/pipelines`, a link in the navigation whose page is not built yet.
+
+Not verified: findings 4-8 in a real browser (component tests only); a screen reader; browsers other than Chrome; a real model; the chunk label during a pipeline run.
+
+Follow-ups:
+- A pipeline run already going when the page opens is not noticed by the chunking panel until a run is refused with 409.
+- The profile and recommendation cards are not marked when the documents changed; only the analysis card says so.
+- Other places lose the focus the same way (by reading, not run): the Dismiss buttons, "Use recommended settings", "Search all files", "Show stored chunks", "Load more".
+- `bench/my-runs.tsx` takes the first 100 projects without saying the list is cut.
+- Retry while the server is still storing the cancelled upload could store a file twice.
+- With a 409 for a second analysis (P38a), the rules run should follow the running job as the AI run does.
+- `components/builder` and `app/pipelines` were not on this base, so they were not checked; `app/analyze` was, with nothing to report.

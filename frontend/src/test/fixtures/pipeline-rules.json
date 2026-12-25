@@ -1,0 +1,98 @@
+{
+  "node_types": [
+    {
+      "type": "source",
+      "label": "Source documents",
+      "group": "Source",
+      "min": 1,
+      "max": 1,
+      "max_inputs": 0
+    },
+    {
+      "type": "chunker",
+      "label": "Chunker",
+      "group": "Processing",
+      "min": 1,
+      "max": 1,
+      "max_inputs": 1
+    },
+    {
+      "type": "embedder",
+      "label": "Embedder",
+      "group": "Processing",
+      "min": 1,
+      "max": null,
+      "max_inputs": 1
+    },
+    {
+      "type": "vector_store",
+      "label": "Vector store",
+      "group": "Processing",
+      "min": 0,
+      "max": null,
+      "max_inputs": 1
+    },
+    {
+      "type": "retriever",
+      "label": "Retriever",
+      "group": "Retrieval",
+      "min": 1,
+      "max": null,
+      "max_inputs": 1
+    },
+    {
+      "type": "reranker",
+      "label": "Reranker",
+      "group": "Retrieval",
+      "min": 0,
+      "max": null,
+      "max_inputs": 1
+    },
+    {
+      "type": "generator",
+      "label": "Generator",
+      "group": "Output",
+      "min": 1,
+      "max": null,
+      "max_inputs": 1
+    }
+  ],
+  "edges": [
+    {
+      "source": "source",
+      "target": "chunker"
+    },
+    {
+      "source": "chunker",
+      "target": "embedder"
+    },
+    {
+      "source": "embedder",
+      "target": "vector_store"
+    },
+    {
+      "source": "embedder",
+      "target": "retriever"
+    },
+    {
+      "source": "vector_store",
+      "target": "retriever"
+    },
+    {
+      "source": "retriever",
+      "target": "reranker"
+    },
+    {
+      "source": "retriever",
+      "target": "generator"
+    },
+    {
+      "source": "reranker",
+      "target": "generator"
+    }
+  ],
+  "limits": {
+    "max_nodes": 30,
+    "max_edges": 60
+  }
+}

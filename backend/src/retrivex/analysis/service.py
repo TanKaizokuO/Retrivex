@@ -44,7 +44,7 @@ from retrivex.ingest.validation import (
 )
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobCancelledError, JobContext, register
-from retrivex.services import project_jobs
+from retrivex.services import project_jobs, project_state
 
 logger = logging.getLogger(__name__)
 
@@ -321,6 +321,8 @@ async def analyze_project(
 
     No transaction is open while computing. With ``ctx`` (a job) the computation stops when the
     job is cancelled, and nothing is stored once the job no longer holds its lease."""
+    # Before anything is read: a document that changes from here on counts as changed.
+    stamps = await project_state.document_stamps(session, project.id)
     await _check_text_size(session, settings, project)
     sources = await project_sources(session, project.id)
     if not sources:
@@ -358,6 +360,7 @@ async def analyze_project(
             "analyzed_count": result["analyzed_count"],
             "failed_count": result["failed_count"],
             "analyzed_at": result["analyzed_at"],
+            project_state.STAMPS_KEY: stamps,
         }
         project.dominant_doc_type = result["document_type"]
         project.updated_at = utcnow()

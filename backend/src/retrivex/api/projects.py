@@ -30,7 +30,7 @@ from retrivex.schemas.projects import (
     ProjectUpdate,
     TemplateChunkingOut,
 )
-from retrivex.services import pipeline_service, project_jobs, validate
+from retrivex.services import pipeline_service, project_jobs, project_state, validate
 from retrivex.services.project_templates import TEMPLATES, chunking_for, corpus_config_for
 
 router = APIRouter(prefix="/projects", tags=["projects"], dependencies=[Depends(current_user)])
@@ -161,13 +161,17 @@ async def get_project(
     project_id: uuid.UUID, user: CurrentUser, session: DbSession
 ) -> ProjectDetail:
     project = await owned_or_404(session, Project, project_id, user, resource="project")
+    # Only the columns shown or compared: a document's text is large.
     documents = (
         await session.execute(
-            select(Document)
+            select(
+                *(getattr(Document, name) for name in ProjectFileOut.model_fields),
+                Document.updated_at,
+            )
             .where(Document.project_id == project.id)
             .order_by(Document.created_at.desc(), Document.id)
         )
-    ).scalars()
+    ).all()
     analysis, old_analysis = _stored(ProjectAnalysisOut, project.analysis_result, project.id)
     profile, old_profile = _stored(ContentProfileOut, project.content_profile, project.id)
     return ProjectDetail(
@@ -177,6 +181,11 @@ async def get_project(
         analysis_result=analysis,
         content_profile=profile,
         analysis_outdated=old_analysis or old_profile,
+        unprocessed_files=sum(d.status in project_state.UNPROCESSED for d in documents),
+        chunk_settings=await project_state.chunk_settings(session, project.id),
+        analysis_documents_changed=await project_state.documents_changed(
+            session, documents, project.analysis_result
+        ),
     )
 
 

@@ -14,8 +14,6 @@ export interface ShownChunk {
   start: number;
   end: number;
   text: string;
-  /** Stored chunks have a count; a preview has none. */
-  tokenCount: number | null;
   metadata: Record<string, unknown>;
 }
 
@@ -140,10 +138,9 @@ export function ChunkDetail({ chunks, selected, onSelect }: ChunkDetailProps) {
             </p>
             <dl className="flex flex-col gap-1">
               <Row name="Characters">{characters.toLocaleString("en-US")}</Row>
+              {/* An estimate for every chunk: what is stored counts words, not tokens. */}
               <Row name="Tokens">
-                {chunk.tokenCount === null
-                  ? `about ${Math.ceil(characters / 4).toLocaleString("en-US")}`
-                  : chunk.tokenCount.toLocaleString("en-US")}
+                about {Math.ceil(characters / 4).toLocaleString("en-US")}
               </Row>
               <Row name="Chunk id">{chunk.id}</Row>
               <Row name="Start">{chunk.start.toLocaleString("en-US")}</Row>

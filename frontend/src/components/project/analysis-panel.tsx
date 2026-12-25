@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Facts, spaced, when } from "@/components/project/facts";
 import { Refusal } from "@/components/project/refusal";
+import { LookupFailed } from "@/components/project/lookup-failed";
 import { useProjectJob } from "@/components/project/use-project-job";
 import { JobProgress } from "@/components/job-progress";
 import { ProviderBadge } from "@/components/provider-badge";
@@ -131,11 +132,9 @@ function Outcome({
 
 function Controls({
   project,
-  processing,
   vocabulary,
 }: {
   project: ProjectDetail;
-  processing: boolean;
   vocabulary: Vocabulary;
 }) {
   const refresh = useRefreshProjects();
@@ -172,11 +171,12 @@ function Controls({
     ? "This project is archived. Unarchive it to run an analysis."
     : project.total_files === 0
       ? "Upload files before running an analysis."
-      : processing
+      : project.unprocessed_files > 0
         ? "An analysis can start once the files are processed."
         : null;
   const sending = analyze.isPending || aiAnalyze.isPending;
-  const busy = Boolean(rules.job || ai.job) || sending;
+  const unknown = rules.unknown || ai.unknown;
+  const busy = Boolean(rules.job || ai.job) || unknown || sending;
 
   const clear = () => {
     setRefused(null);
@@ -256,10 +256,15 @@ function Controls({
               ["Document type", spaced(analysis.document_type)],
             ]}
           />
-          {covered !== project.total_files ? (
+          {project.analysis_documents_changed === true ? (
             <p className="text-warn">
-              The analysis covered {covered} files; the project now has{" "}
-              {project.total_files}. Analyse again to include the change.
+              The documents changed since this analysis. Analyse again to
+              include the change.
+            </p>
+          ) : project.analysis_documents_changed === null ? (
+            <p className="text-warn">
+              It is not known whether the documents changed since this
+              analysis. Analyse again to be sure.
             </p>
           ) : null}
         </div>
@@ -333,6 +338,14 @@ function Controls({
           {analyze.isPending ? "Analysing" : blocked}
         </p>
       </div>
+      {unknown ? (
+        <LookupFailed
+          onRetry={() => {
+            rules.lookAgain();
+            ai.lookAgain();
+          }}
+        />
+      ) : null}
       {project.content_profile ? null : (
         <p className="text-muted">
           {project.analysis_outdated && project.analysis_result
@@ -396,13 +409,7 @@ function Controls({
 }
 
 /** Starts the rule analysis and the AI analysis of the project's documents, and follows them. */
-export function AnalysisPanel({
-  project,
-  processing,
-}: {
-  project: ProjectDetail;
-  processing: boolean;
-}) {
+export function AnalysisPanel({ project }: { project: ProjectDetail }) {
   const vocabulary = $api.useQuery(
     "get",
     "/api/v1/vocabulary",
@@ -413,11 +420,7 @@ export function AnalysisPanel({
     <Card title="Analysis">
       <div className="text-13">
         {vocabulary.data ? (
-          <Controls
-            project={project}
-            processing={processing}
-            vocabulary={vocabulary.data}
-          />
+          <Controls project={project} vocabulary={vocabulary.data} />
         ) : vocabulary.isError ? (
           <ErrorState
             error={vocabulary.error}
