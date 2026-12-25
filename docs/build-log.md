@@ -2090,7 +2090,7 @@ Leftovers: a merge drops a clashing rewrite like every other write; a save sends
 Decisions:
 - `files_without_chunks` only appears once the project has a chunk; with none, the tester already says so.
 - `POST /projects/{id}/recommend` returns no `choices`: its stored recommendation and answer stay equal. A stored analysis without `choices` no longer offers "Load recommendation".
-- Retry is also hidden for `extraction_limit` (seen by hand: the same upload is refused again) and `request_too_large`.
+- Retry is also hidden for `extraction_limit` (seen by hand: the same upload is refused again), `request_too_large` and `no_text`.
 - Only `semantic` gets a score insight; with `hyde` it is the similarity to the hypothetical text.
 
 **Changed tests,** each pinning what a finding or the task replaces:
@@ -2104,5 +2104,4 @@ Acceptance: `make check` (2,246 backend, 2 deselected; 781 frontend), `pnpm buil
 Not verified: the other refusals in a browser (tests only); findings 2, 3, 7, 8, 9 and 10 by hand; a screen reader; browsers other than Chrome; a real model. `make test-int` was not run as a whole.
 
 Follow-ups:
-- A file that yields no text (`no_text`) still offers "Analyse again".
 - A refused analysis on `/analyze` is shown both in place and as a toast.

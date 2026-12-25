@@ -469,7 +469,7 @@ export function createBuilderStore(
       });
     };
 
-  /**
+    /**
      * After the whole graph became another one: the run being followed stays on the nodes only
      * if what is shown is the graph it ran.
      */

@@ -2,12 +2,14 @@
 import type { ApiError } from "@/lib/api/errors";
 
 /**
- * Limits of the account or of what was sent: the same request is refused again. The others
- * (busy, too many uploads at once, a body that took too long, a server error) may pass next time.
+ * Limits of the account or of what was sent, and a file without text: the same request is refused
+ * again. The others (busy, too many uploads at once, a body that took too long, a server error)
+ * may pass next time.
  */
 const LASTING = new Set([
   "analysis_limit",
   "extraction_limit",
+  "no_text",
   "too_much_text",
   "quota_exceeded",
   "dataset_limit",
