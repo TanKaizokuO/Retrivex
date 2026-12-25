@@ -51,7 +51,15 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     environment: *backend-env
-    command: ["sh", "-c", "retrivex migrate && retrivex seed-presets && retrivex seed-demo"]
+    # A failed migration stops the stack. A failed demo seed does not: it says why here, and the
+    # API starts without the demo data.
+    command:
+      - sh
+      - -c
+      - >-
+        retrivex migrate && retrivex seed-presets &&
+        { retrivex seed-demo ||
+        echo "warning: the demo seed failed, so the stack starts without its data" >&2; }
     volumes:
       - retrivex_uploads:/data/uploads
     healthcheck:
@@ -88,6 +96,8 @@ services:
     healthcheck:
       disable: true
     mem_limit: ${RETRIVEX_WORKER_MEMORY_LIMIT:-3g}
+    # On SIGTERM it puts its running jobs back on the queue, after at most 10 s.
+    stop_grace_period: 30s
     restart: unless-stopped
     depends_on:
       migrate:
@@ -104,8 +114,7 @@ services:
       RETRIVEX_WEB_TRUSTED_PROXY: "true" # Caddy is in front
       HOSTNAME: 0.0.0.0
     networks: [edge, app]
-    # Measured: about 0.6 GB while one 500 MB batch passes through and 1.1 GB while two do (one
-    # user's limit); it levels off there and is not given back.
+    # Measured: about 0.15 GB at most while two 500 MB batches (one user's limit) pass through.
     mem_limit: ${RETRIVEX_WEB_MEMORY_LIMIT:-1536m}
     restart: unless-stopped
     depends_on:
@@ -126,7 +135,8 @@ services:
     networks: [edge]
     mem_limit: 256m
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/login"]
+      # The Caddyfile's own site for this: it stays when `:3000` becomes a host name.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/login"]
       interval: 10s
       timeout: 5s
       start_period: 20s

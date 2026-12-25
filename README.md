@@ -27,6 +27,9 @@ Sign in as `demo@retrivex.local` with the password `retrivex-demo`. The first `m
 listens on the loopback interface only, because that password is published: read the notes at the
 top of `.env.demo.example` and in `deploy/Caddyfile` before exposing it. To remove the demo and its
 data: `docker compose -p retrivex-demo --env-file .env.demo down -v`.
+If the demo data is missing, the seed failed and the stack started without it:
+`docker compose -p retrivex-demo --env-file .env.demo logs migrate` says why, and `make demo` tries
+again.
 
 `make e2e` runs the browser smoke test against a fresh stack of its own on port 3100 and removes it
 afterwards (needs `pnpm install` in `frontend/` and `pnpm exec playwright install chromium`).
