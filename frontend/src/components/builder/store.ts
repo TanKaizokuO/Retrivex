@@ -6,6 +6,7 @@
 import { createStore } from "zustand/vanilla";
 
 import { edgeId, toFlow, toGraph } from "@/components/builder/graph-adapter";
+import { mergeInto } from "@/components/builder/merge-graph";
 import type {
   BuilderEdge,
   BuilderNode,
@@ -18,11 +19,9 @@ import type { PipelineRules } from "@/lib/api/types";
 import { connectionProblem } from "@/lib/connection-rules";
 import type { PipelineGraph, PipelineSettings } from "@/lib/pipeline-graph";
 import {
-  MAX_TECHNIQUES,
   addTechnique,
   removeTechnique,
   setPrimaryTechnique,
-  techniqueList,
   toggleTechnique,
   type Config,
   type TechniqueContext,
@@ -157,8 +156,11 @@ export interface BuilderState {
    * dirty. `response` is the server's answer: with it, the next refetch is known to be that save.
    */
   markSaved: (sent: Partial<Saved>, response?: BuilderSource) => void;
-  /** A save is being sent: should its answer be lost, the server's copy of it is still known. */
-  noteSent: (sent: Saved) => void;
+  /**
+   * Records what a save is about to send and returns it: without the name unless it was changed
+   * here, for a rename made elsewhere raises no version and would be written over.
+   */
+  noteSent: (sent: Saved) => Partial<Saved>;
   saveFailed: (error: unknown) => void;
   /**
    * Takes over a newer copy from the server when there is nothing here to lose. With edits or an
@@ -673,56 +675,7 @@ export function createBuilderStore(
       },
 
       mergeGraph: (graph, rules) => {
-        const incoming = toFlow(graph);
-        const nodes = [...get().nodes];
-        let edges = [...get().edges];
-        const ids = new Map<string, string>();
-        const added = new Set<string>();
-        for (const node of incoming.nodes) {
-          const at = nodes.findIndex((n) => n.type === node.type);
-          if (at < 0) {
-            const free = !nodes.some((n) => n.id === node.id);
-            const id = free ? node.id : crypto.randomUUID();
-            ids.set(node.id, id);
-            added.add(id);
-            nodes.push({ ...node, id });
-            continue;
-          }
-          const own = nodes[at];
-          ids.set(node.id, own.id);
-          nodes[at] = {
-            ...own,
-            data: {
-              ...own.data,
-              config: mergeConfig(
-                own.type as string,
-                own.data.config ?? {},
-                node.data.config ?? {},
-              ),
-            },
-          };
-        }
-        for (const edge of incoming.edges) {
-          const source = ids.get(edge.source) as string;
-          const target = ids.get(edge.target) as string;
-          const kinds = nodes.map((n) => ({ id: n.id, type: n.type as string }));
-          const fits = (among: BuilderEdge[]) =>
-            !connectionProblem(rules, kinds, among, { source, target });
-          let kept = edges;
-          if (!fits(kept) && added.has(source)) {
-            // The new node goes between the target and what fed both it and the new node.
-            const fed = new Set(
-              edges.filter((e) => e.target === source).map((e) => e.source),
-            );
-            const around = edges.filter(
-              (e) => !(e.target === target && fed.has(e.source)),
-            );
-            if (around.length < edges.length && fits(around)) kept = around;
-          }
-          if (fits(kept)) {
-            edges = [...kept, { id: edgeId(source, target), source, target }];
-          }
-        }
+        const { nodes, edges } = mergeInto(get(), graph, rules);
         replace(nodes, edges, graph.settings as PipelineSettings);
       },
 
@@ -759,7 +712,13 @@ export function createBuilderStore(
           set({ saveError: null });
           return;
         }
-        saved = { ...saved, ...sent };
+        // The name was not sent, and the answer has another: it was renamed elsewhere.
+        const renamed =
+          response && sent.name === saved.name && response.name !== saved.name
+            ? { name: response.name }
+            : {};
+        const taken = get().name === saved.name ? renamed : {};
+        saved = { ...saved, ...sent, ...renamed };
         savedKey = fingerprint(saved);
         // A copy saved elsewhere after this one may have arrived before this answer.
         if (!pending || !older(version, pending.version)) {
@@ -770,8 +729,9 @@ export function createBuilderStore(
           }
         }
         set({
+          ...taken,
           version,
-          dirty: dirtyOf({}),
+          dirty: dirtyOf(taken),
           stale: pending !== null,
           otherVersion: pending?.version,
           saveError: null,
@@ -780,6 +740,10 @@ export function createBuilderStore(
 
       noteSent: (sent) => {
         sending = sent;
+        if (sent.name !== saved.name) return sent;
+        const content: Partial<Saved> = { ...sent };
+        delete content.name;
+        return content;
       },
 
       saveFailed: (saveError) => set({ saveError }),
@@ -897,27 +861,6 @@ export function createBuilderStore(
     }
   });
   return store;
-}
-
-/** A recommended config over the one a node has, keeping the technique list's rules. */
-function mergeConfig(type: string, own: Config, incoming: Config): Config {
-  let next: Config = { ...own };
-  const primary = incoming.primary as string | undefined;
-  if (primary !== undefined && own.techniques !== undefined) {
-    const context = { defaultPrimary: primary, reranker: type === "reranker" };
-    const { rows } = techniqueList(next, context);
-    if (!rows.some((row) => row.id === primary)) {
-      // A full list gives up its last row, so that the primary is always in it.
-      next = { ...next, techniques: rows.slice(0, MAX_TECHNIQUES - 1) };
-      next = addTechnique(next, primary, context);
-    }
-    next = setPrimaryTechnique(next, primary, context);
-  } else if (primary !== undefined && primary !== own.primary) {
-    // Another reranker: its model and parameters were the old one's.
-    if ("model" in next && type === "reranker") delete next.model;
-    if ("parameters" in next) delete next.parameters;
-  }
-  return { ...next, ...incoming };
 }
 
 export type BuilderStore = ReturnType<typeof createBuilderStore>;

@@ -37,14 +37,17 @@ export function RecommendationLoader() {
   }
   const analysis = project.data.analysis_result;
   const recommendation = analysis?.recommendation;
-  if (!recommendation || recommendation.status !== "ok") return null;
+  if (!recommendation || recommendation.status !== "ok" || !analysis.choices) {
+    return null;
+  }
 
   const applying = {
     recommendation,
-    ...recommendationToGraph(recommendation, vocabulary, {
-      origin: { kind: "recommendation" },
-      choices: analysis.choices ?? undefined,
-    }),
+    ...recommendationToGraph(
+      { ...recommendation, choices: analysis.choices },
+      vocabulary,
+      { origin: { kind: "recommendation" } },
+    ),
     name: recommendationName(recommendation, "recommendation"),
   };
   return (

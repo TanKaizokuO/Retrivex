@@ -1,8 +1,8 @@
 # covers: F-UI-35, F-UI-53
-"""The frontend's wizard (`lib/recommendation-graph.ts`) picks what `choices_from` picks.
+"""The fixtures the frontend's wizard is tested on hold what `choices_from` picks.
 
-The recommend route does not return `choices`, so the frontend derives them. Its own test holds it
-to the fixtures read here.
+`lib/recommendation-graph.ts` builds its graph from a recommendation's `choices`; its own test reads
+the same file.
 """
 
 import json

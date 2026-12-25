@@ -4891,9 +4891,12 @@ export interface components {
         /**
          * PipelineRerank
          * @description The reranker (methods and parameters as `POST /rerank`). No `method` means no reranking.
-         *     `top_k` (also `returnK` / `topN`) is the number of chunks kept.
+         *     `top_k` (also `returnK` / `topN`) is the number of chunks kept; `candidates` is how many of the
+         *     first retrieved ones are ranked (all of them when left out).
          */
         PipelineRerank: {
+            /** Candidates */
+            candidates?: number | null;
             /** Method */
             method?: string | null;
             /** Model */
@@ -5946,6 +5949,52 @@ export interface components {
             model: components["schemas"]["EmbeddingModelOut"];
             /** Score */
             score: number;
+        };
+        /**
+         * RecommendationAnswerOut
+         * @description What `POST /recommend` answers: the recommendation, with the picks as a pipeline can use
+         *     them (`choices`, which an analysis returns beside its recommendation).
+         */
+        RecommendationAnswerOut: {
+            /** Alternatives */
+            alternatives: components["schemas"]["AlternativeOut"][];
+            /** Budget */
+            budget: string;
+            choices: components["schemas"]["PipelineChoices"];
+            confidence: components["schemas"]["ConfidenceOut"];
+            /** Corpus Size */
+            corpus_size: string;
+            estimates: components["schemas"]["EstimatesOut"];
+            /** File Count */
+            file_count?: number | null;
+            /** Inputs */
+            inputs: {
+                [key: string]: unknown;
+            };
+            measured?: components["schemas"]["MeasuredOut"] | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "profile" | "requirements";
+            /** Priority */
+            priority: string;
+            /** Provider */
+            provider: string;
+            /** Source */
+            source: string;
+            stages: components["schemas"]["StagesOut"];
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
+            /** Summary */
+            summary: string;
+            /** Warnings */
+            warnings: string[];
+            /** Why Not */
+            why_not: components["schemas"]["WhyNotOut"][];
         };
         /**
          * RecommendationBrief
@@ -7414,6 +7463,8 @@ export interface components {
              * @default false
              */
             rerank: boolean;
+            /** Reranker */
+            reranker?: string | null;
             /**
              * Top K
              * @default 5
@@ -10989,7 +11040,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RecommendationOut"];
+                    "application/json": components["schemas"]["RecommendationAnswerOut"];
                 };
             };
             /** @description Validation Error */

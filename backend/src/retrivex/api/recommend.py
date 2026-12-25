@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, Request
 from retrivex.auth.deps import CurrentUser, DbSession, current_user, owned_or_404
 from retrivex.config import Settings
 from retrivex.db.models.project import Project
+from retrivex.recommend.choices import choices_from
 from retrivex.schemas.recommend import (
     ProjectRecommendRequest,
+    RecommendationAnswerOut,
     RecommendationOut,
     RecommendRequest,
     VocabularyOut,
@@ -18,8 +20,8 @@ from retrivex.services import recommend_service
 router = APIRouter(tags=["recommendation"], dependencies=[Depends(current_user)])
 
 
-@router.post("/recommend", response_model=RecommendationOut)
-async def recommend(body: RecommendRequest, request: Request) -> RecommendationOut:
+@router.post("/recommend", response_model=RecommendationAnswerOut)
+async def recommend(body: RecommendRequest, request: Request) -> RecommendationAnswerOut:
     """A pipeline recommendation from a content profile or from stated requirements."""
     settings: Settings = request.app.state.settings
     options = body.model_dump(exclude={"profile", "doc_type"})
@@ -29,7 +31,7 @@ async def recommend(body: RecommendRequest, request: Request) -> RecommendationO
         doc_type=body.doc_type,
         **options,
     )
-    return RecommendationOut.model_validate(result)
+    return RecommendationAnswerOut.model_validate({**result, "choices": choices_from(result)})
 
 
 @router.post("/projects/{project_id}/recommend", response_model=RecommendationOut)

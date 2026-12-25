@@ -7,7 +7,7 @@ import logging
 import signal
 import sys
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from alembic import command
@@ -23,6 +23,9 @@ from retrivex.logging import configure_logging
 from retrivex.presets import service as preset_service
 from retrivex.safe_errors import describe_database_error
 from retrivex.usage import UsageLedger
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 log = logging.getLogger(__name__)
 
@@ -41,15 +44,68 @@ def version() -> None:
     typer.echo(__version__)
 
 
-def _openapi_json() -> str:
-    """The API's OpenAPI document, the same bytes whatever the environment. Log lines of building
-    the app go to stderr; no database is touched."""
+def _documentation_app() -> "FastAPI":
+    """The application as the generated documents describe it, the same whatever the environment.
+    Log lines of building it go to stderr; no database is touched."""
     with contextlib.redirect_stdout(sys.stderr):
         from retrivex.main import create_app
 
         settings = Settings(_env_file=None, app_name="Retrivex", environment="development")
-        schema = create_app(settings).openapi()
+        return create_app(settings)
+
+
+def _openapi_json() -> str:
+    """The API's OpenAPI document, the same bytes whatever the environment."""
+    app = _documentation_app()
+    with contextlib.redirect_stdout(sys.stderr):
+        schema = app.openapi()
     return json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+@app.command("routes")
+def routes_command(
+    markdown: Annotated[
+        bool, typer.Option("--markdown", help="Print the API reference (docs/api.md).")
+    ] = False,
+) -> None:
+    """List the API routes with their authentication."""
+    web = _documentation_app()
+    from retrivex import docs_sync
+
+    routes = docs_sync.collect_routes(web)
+    if markdown:
+        typer.echo(docs_sync.render_api(routes), nl=False)
+        return
+    for route in routes:
+        typer.echo(f"{route.method:6} {route.path}  {route.auth}")
+
+
+@app.command("docs")
+def docs_command(
+    check: Annotated[
+        bool, typer.Option("--check", help="Write nothing; exit 1 if a file is out of date.")
+    ] = False,
+    root: Annotated[
+        Path | None, typer.Option("--root", help="Repository root (default: this checkout).")
+    ] = None,
+) -> None:
+    """Regenerate docs/api.md and the generated blocks of README.md and docs/write-up.md."""
+    web = _documentation_app()
+    from retrivex import docs_sync
+
+    try:
+        changed = docs_sync.sync(root or docs_sync.ROOT, docs_sync.collect_routes(web), check=check)
+    except docs_sync.DocsError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    if not changed:
+        typer.echo("docs: up to date")
+        return
+    for name in changed:
+        typer.echo(f"{'out of date' if check else 'written'}: {name}")
+    if check:
+        typer.echo("run `uv run retrivex docs` and commit the result", err=True)
+        raise typer.Exit(code=1)
 
 
 @app.command("openapi")

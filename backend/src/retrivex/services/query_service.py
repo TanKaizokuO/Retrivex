@@ -50,12 +50,14 @@ APPROX_CHARS_PER_TOKEN = 4
 
 @dataclass(frozen=True)
 class RerankParams:
-    """A reranker to run on the retrieved candidates (`top_k` is the number kept)."""
+    """A reranker to run on the retrieved candidates (`top_k` is the number kept, `candidates`
+    how many of the first retrieved it ranks: None is all of them)."""
 
     method: str
     model: str | None = None
     parameters: dict[str, Any] = field(default_factory=dict)
     top_k: int = 5
+    candidates: int | None = None
 
 
 @dataclass(frozen=True)
@@ -292,13 +294,14 @@ async def run_query(
 
         if reranker is not None and params.rerank is not None:
             await session.commit()
+            candidates = result.chunks[: params.rerank.candidates]
             with trace.stage(
                 "rerank",
                 method=rerank_registry.get_info(params.rerank.method).name,
-                candidates=len(result.chunks),
+                candidates=len(candidates),
                 top_k=params.rerank.top_k,
             ) as stage:
-                reranked = await reranker.rerank(params.query, result.chunks, params.rerank.top_k)
+                reranked = await reranker.rerank(params.query, candidates, params.rerank.top_k)
                 usage = reranked.usage
                 stage.model_call(
                     provider=reranked.provider,

@@ -55,7 +55,7 @@ export function AnalysisProgress({
         />
       ) : null}
       <p role="status" className="wrap-anywhere">
-        {uploading ? "" : `Analysing ${what}. This can take up to 5 minutes.`}
+        {uploading ? "" : `Analysing ${what}. This can take several minutes.`}
       </p>
       <Elapsed key={startedAt} startedAt={startedAt} />
       <Button size="sm" onClick={onCancel}>

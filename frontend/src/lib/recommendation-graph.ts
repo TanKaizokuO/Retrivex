@@ -1,13 +1,14 @@
 /**
  * A recommendation as a pipeline graph, and what of it the graph does not do. Pure.
  *
- * The picks are those of the server's `recommend/choices.py` (a shared fixture holds the two
- * together), so the wizard, the loader and "Build this pipeline" make the same pipeline. Anything
- * else the recommendation names is listed as not applied, never dropped.
+ * The picks are the recommendation's own `choices`, which the server derives, so the wizard, the
+ * loader and "Build this pipeline" make the same pipeline. Anything else the recommendation names
+ * is listed as not applied, never dropped.
  */
 import type {
   PipelineChoices,
   Recommendation,
+  RecommendationAnswer,
   RecommendChoice,
   Vocabulary,
 } from "@/lib/api/types";
@@ -40,45 +41,6 @@ const REWRITES: Record<string, "hyde" | "multi_query" | "expansion"> = {
 
 const text = (value: unknown): string | null =>
   typeof value === "string" && value !== "" ? value : null;
-
-/** The id a choice runs as: what its parameters say, else its own. */
-function runsAs(choice: RecommendChoice, key: string): string {
-  return text(choice.params[key]) ?? choice.id;
-}
-
-export function choicesFrom(rec: Recommendation): PipelineChoices {
-  const { chunking, retrieval, reranking, embedding } = rec.stages;
-  const params = chunking.primary.params;
-  const strategy = runsAs(retrieval.primary, "strategy");
-  const rewrites = [
-    ...Object.keys(REWRITES),
-    ...Object.values(REWRITES),
-  ] as string[];
-  const augmentation = rewrites.includes(strategy)
-    ? null
-    : (retrieval.augmentations
-        .map((a) => REWRITES[a.id])
-        .find((name) => name !== undefined) ?? null);
-  const method = runsAs(reranking.primary, "method");
-  return {
-    chunking: {
-      method: runsAs(chunking.primary, "method"),
-      chunk_size: params.chunk_size as number,
-      overlap: params.overlap as number,
-    },
-    retrieval: { strategy, augmentation },
-    reranking:
-      method === "none"
-        ? null
-        : {
-            method,
-            parameters: {
-              ...((reranking.primary.params.parameters as object) ?? {}),
-            },
-          },
-    embedding_model: embedding.primary.id,
-  };
-}
 
 function technique(vocabulary: Vocabulary, stage: string, id: string) {
   return vocabulary.stages[stage]?.find(
@@ -177,13 +139,11 @@ function notAppliedOf(
 }
 
 export function recommendationToGraph(
-  rec: Recommendation,
+  rec: RecommendationAnswer,
   vocabulary: Vocabulary,
-  {
-    origin,
-    choices = choicesFrom(rec),
-  }: { origin: PipelineOrigin; choices?: PipelineChoices },
+  { origin }: { origin: PipelineOrigin },
 ): { graph: PipelineGraph; notApplied: NotApplied[] } {
+  const { choices } = rec;
   const notApplied = notAppliedOf(rec, choices, vocabulary);
   const used = structuredClone(choices);
   /** True when the id can be used; else it is listed. */
