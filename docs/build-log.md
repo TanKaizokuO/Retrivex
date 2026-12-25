@@ -1915,3 +1915,39 @@ Follow-ups:
 - Other places still say "Stub LLM" where the tester says "Offline stub model".
 - `Button` keeps one line whatever class is passed (`cn` does not merge); long labels need an inner span.
 - "Show the node" selects the node, but focus returns to "Export code".
+
+## Review F3a fixes — the pipeline builder's core — DONE
+
+The 12 accepted findings of the builder core review. Each got a test that failed on the old code first: 3 integration tests, and 40 frontend tests of which 39 failed on the old sources (the other pins what must not change). No migration and no dependency; contract regenerated; no other frozen file changed.
+
+1. **A save names the version it holds.** `PipelineUpdate` and `PipelineRunRequest` take an optional `expected_version`, compared under the row lock; a mismatch is 409 `version_changed` with `current_version`, and nothing is saved or started. The builder sends the version it last loaded or saved, reads the pipeline again on 409 and keeps the edits. "Replace it" sends the version the dialog names. A launch checks for a newer copy before it saves.
+2. **Another version is taken over only with nothing to lose:** no unsaved change and no redo entry. Otherwise the banner stays, with "Load the other version".
+3. **The store knows the stored version.** Nodes and footer say when the shown results are of another version or of the graph before unsaved changes. After the graph is replaced, an ended run is not mapped onto the new nodes; a run of the same, unchanged version stays.
+4. **Documents added on the Source node** ask for the check again in both modes, and again when processing ends. The node's document list polls while one is pending.
+5. **A primary that rewrites the question** drops an excluding rewrite in `technique-ops`, so every way of choosing it applies the rule. A stored clash is shown in the form and can be removed.
+6. **"Embedded" and "Skipped (cached)" add up all embedders;** "Not available" if one has no figure.
+7. **A run names the version** (see 1); a 409 reads the pipeline again and says nothing was started.
+8. **A server copy equal to what was last sent,** or to what is shown, counts as saved.
+9. **Save, Run and Export share one save state;** a successful save or loading the other version clears its error.
+10. **Keyboard:** focus goes to the canvas after the bin button; Undo and Redo use `aria-disabled`; Delete and Backspace on a control inside a node do nothing.
+11. **Unreadable text in a number field** ("8e") is an error, not Auto.
+12. **Without a language model** the generator node, its form and the answer badge say "Offline stub model".
+
+Also: an answer older than the last save no longer replaces the canvas; a successful save dismisses the "unsaved changes" warning of a page left meanwhile; "Show the node" in the export dialog ends with the focus on the node.
+
+Decisions:
+- Only nodes, edges and settings raise `version`, so two saves in a row, a rename or a change of project raise no false conflict. The builder's project PATCH sends no `expected_version`: it holds no graph.
+- "Equal" in 8 allows for what the server adds: schema defaults from the vocabulary, empty values, and `queries_per_month` 1000 (written in `store.ts`).
+- 11 covers the builder. `NumberField` reads `validity.badInput`; the chunker node's shared panel already refuses an empty number (checked by hand).
+
+**Changed test:** `store.test.ts` "takes the server's copy once the edits that held it back are undone" made its edit with `updateConfig` and `undo`, which leaves a redo entry that finding 2 says to keep. It now renames and renames back; the expectations are the same. `save-button.test.tsx` adds `dismiss` to its `sonner` mock.
+
+Acceptance: `make check` (2,226 backend, 2 deselected; 745 frontend), `pnpm build`, integration `test_pipelines_crud`, `test_pipeline_runs`, `test_pipeline_resume`, `test_pipeline_services`, `test_pipeline_test_api` (90 passed). By hand, production build, offline stub model, headless Chrome with two windows on one pipeline: a behind window's save refused and then replaced (1); its Run refused with nothing started (7); redo kept until "Load the other version" (2); "(version 4)" and "now version 5" after a save (3); a pasted text on the Source node turned the check to Ready with no edit (4); "8e" and a lone "e" refused (11); Delete and focus (10); the stub wording (12). Screenshots at 360 and 1280 px, light and dark, no horizontal overflow; the console showed the 401 before sign-in and the two expected 409s.
+
+Not verified: findings 5, 6, 8 and the export dialog by hand (tests only); a screen reader; browsers other than Chrome; a real model. `make test-int` was not run as a whole.
+
+Follow-ups:
+- A rename made elsewhere raises no version, so a later save still writes the builder's older name.
+- `mergeGraph` sets technique lists without `technique-ops`, so a merge can still leave a clashing rewrite (round F3b owns it).
+- Number fields outside the builder (project query and chunk panels, visualizer, synthesize dialog) were not checked for unreadable text.
+- A successful save does not close an earlier "Not saved" toast; it goes by its own timer.
