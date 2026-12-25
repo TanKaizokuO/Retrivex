@@ -131,11 +131,9 @@ function Outcome({
 
 function Controls({
   project,
-  processing,
   vocabulary,
 }: {
   project: ProjectDetail;
-  processing: boolean;
   vocabulary: Vocabulary;
 }) {
   const refresh = useRefreshProjects();
@@ -172,7 +170,7 @@ function Controls({
     ? "This project is archived. Unarchive it to run an analysis."
     : project.total_files === 0
       ? "Upload files before running an analysis."
-      : processing
+      : project.unprocessed_files > 0
         ? "An analysis can start once the files are processed."
         : null;
   const sending = analyze.isPending || aiAnalyze.isPending;
@@ -396,13 +394,7 @@ function Controls({
 }
 
 /** Starts the rule analysis and the AI analysis of the project's documents, and follows them. */
-export function AnalysisPanel({
-  project,
-  processing,
-}: {
-  project: ProjectDetail;
-  processing: boolean;
-}) {
+export function AnalysisPanel({ project }: { project: ProjectDetail }) {
   const vocabulary = $api.useQuery(
     "get",
     "/api/v1/vocabulary",
@@ -413,11 +405,7 @@ export function AnalysisPanel({
     <Card title="Analysis">
       <div className="text-13">
         {vocabulary.data ? (
-          <Controls
-            project={project}
-            processing={processing}
-            vocabulary={vocabulary.data}
-          />
+          <Controls project={project} vocabulary={vocabulary.data} />
         ) : vocabulary.isError ? (
           <ErrorState
             error={vocabulary.error}

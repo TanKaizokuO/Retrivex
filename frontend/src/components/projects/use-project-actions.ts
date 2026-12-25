@@ -20,6 +20,15 @@ export function useRefreshProjects(): () => Promise<void> {
   return () => client.invalidateQueries({ predicate: isProjectQuery });
 }
 
+/** For when one project was just read and found changed: everything around it, not it again. */
+export function useRefreshAroundProject(): () => Promise<void> {
+  const client = useQueryClient();
+  return () =>
+    client.invalidateQueries({
+      predicate: (query) => isProjectQuery(query) && query.queryKey[1] !== ONE,
+    });
+}
+
 /**
  * Archive, unarchive and delete. `archive` and `unarchive` report failures as a toast. `remove`
  * rejects instead, for a `ConfirmDialog` to show; it resolves once the lists are fresh.

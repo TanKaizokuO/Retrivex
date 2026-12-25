@@ -15,8 +15,8 @@ import { AnalysisPanel } from "@/components/project/analysis-panel";
 import { ChunkRunPanel } from "@/components/project/chunk-run-panel";
 import { CorpusConfig } from "@/components/project/corpus-config";
 import {
+  DOCUMENTS_POLL_MS,
   FileList,
-  isProcessing,
   useDocuments,
 } from "@/components/project/file-list";
 import { ProjectHeader } from "@/components/project/header";
@@ -26,7 +26,7 @@ import { RecommendationView } from "@/components/project/recommendation-view";
 import { UploadPanel } from "@/components/project/upload-panel";
 import {
   useProjectActions,
-  useRefreshProjects,
+  useRefreshAroundProject,
 } from "@/components/projects/use-project-actions";
 import { ErrorState, NotFoundState } from "@/components/states";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -61,7 +61,7 @@ function NotFound() {
 export function Project({ id }: { id: string }) {
   const router = useRouter();
   const actions = useProjectActions();
-  const refresh = useRefreshProjects();
+  const refresh = useRefreshAroundProject();
   // The project as it was when its deletion began: nothing of it is asked for after that.
   const [doomed, setDoomed] = useState<ProjectDetail | null>(null);
   const [page, setPage] = useState(1);
@@ -80,19 +80,24 @@ export function Project({ id }: { id: string }) {
     "get",
     "/api/v1/projects/{project_id}",
     { params: { path: { project_id: id } } },
-    { enabled: !doomed },
+    {
+      enabled: !doomed,
+      // Asked for again while any file of the project is being processed.
+      refetchInterval: (answer) =>
+        answer.state.data?.unprocessed_files ? DOCUMENTS_POLL_MS : false,
+    },
   );
   const documents = useDocuments(id, page, !doomed);
 
-  // Chunks, files and type of the project change when processing ends: ask once, then.
-  const processing = isProcessing(documents.data?.items);
+  // Chunks, files and type of the project change when processing ends: ask once, then. Counted
+  // over the whole project: the page on screen may hold none of the files still running.
+  const unprocessed = query.data?.unprocessed_files;
   const wasProcessing = useRef(false);
-  const settledPage = documents.data && !documents.isPlaceholderData;
   useEffect(() => {
-    if (!settledPage) return;
-    if (wasProcessing.current && !processing) void refresh();
-    wasProcessing.current = processing;
-  }, [settledPage, processing, refresh]);
+    if (unprocessed === undefined) return;
+    if (wasProcessing.current && unprocessed === 0) void refresh();
+    wasProcessing.current = unprocessed > 0;
+  }, [unprocessed, refresh]);
 
   const project = doomed ?? query.data;
   const missing = query.isError && toApiError(query.error).status === 404;
@@ -150,8 +155,8 @@ export function Project({ id }: { id: string }) {
             page={page}
             onPage={setPage}
           />
-          <ChunkRunPanel project={project} processing={processing} />
-          <AnalysisPanel project={project} processing={processing} />
+          <ChunkRunPanel project={project} />
+          <AnalysisPanel project={project} />
           {project.content_profile ? (
             <ProfileCard profile={project.content_profile} />
           ) : null}

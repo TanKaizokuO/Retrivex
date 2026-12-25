@@ -8,6 +8,7 @@ import type { ProjectAnalysis } from "@/lib/api/types";
 import { json } from "@/test/fixtures/auth";
 import {
   chunkResult,
+  chunkSettings,
   detail,
   FakeEventSource,
   job,
@@ -37,6 +38,7 @@ afterEach(() => vi.unstubAllGlobals());
 const chunked = () =>
   detail({
     total_chunks: 7,
+    chunk_settings: [chunkSettings()],
     corpus_config: {
       chunking: {
         method: "recursive",
@@ -217,5 +219,134 @@ describe("the chunking panel", () => {
       "retrivex-hash-384",
       "retrivex-hash-768",
     ]);
+  });
+});
+
+/** The text of the line that says what is stored or asked for. */
+const line = (label: RegExp) => screen.getByText(label).closest("p");
+
+/** `chunked()`, with a later run that asked for `saved` but left the chunks as they were. */
+const askedFor = (saved: Record<string, unknown>) => ({
+  ...chunked(),
+  corpus_config: {
+    chunking: { method: "recursive", chunk_size: 512, overlap: 50, ...saved },
+    embedding_model: "retrivex-hash-384",
+  },
+});
+
+describe("what is current", () => {
+  it("is what the chunks were made with, not what was last asked for", async () => {
+    server.project = askedFor({ chunk_size: 900 });
+    const { actor, run } = await panel();
+    expect(line(/Current chunks:/)).toHaveTextContent(
+      "Recursive, 512 characters, overlap 50",
+    );
+    expect(line(/Last run asked for:/)).toHaveTextContent(
+      "Recursive, 900 characters, overlap 50",
+    );
+    // The form holds what was asked for, which would replace the chunks.
+    await actor.click(run);
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(server.count("POST /projects/p1/chunk")).toBe(0);
+  });
+
+  it("starts at once when the form is what the chunks hold", async () => {
+    server.project = chunked();
+    const { actor, run } = await panel();
+    expect(screen.queryByText(/Last run asked for:/)).not.toBeInTheDocument();
+    await actor.click(run);
+    await screen.findByRole("progressbar", { name: "Chunking" });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("shows files that were chunked differently, and asks", async () => {
+    server.project = {
+      ...chunked(),
+      chunk_settings: [
+        chunkSettings({ files: 2, chunks: 5 }),
+        chunkSettings({ chunk_size: 900, chunks: 2 }),
+      ],
+    };
+    const { actor, run } = await panel();
+    const groups = within(
+      screen.getByRole("list", { name: "Current chunks" }),
+    ).getAllByRole("listitem");
+    expect(groups.map((group) => group.textContent)).toEqual([
+      "Recursive, 512 characters, overlap 50: 2 files",
+      "Recursive, 900 characters, overlap 50: 1 file",
+    ]);
+    await actor.click(run);
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("asks when the chunks do not record every setting", async () => {
+    server.project = {
+      ...chunked(),
+      chunk_settings: [chunkSettings({ fully_recorded: false })],
+    };
+    const { actor, run } = await panel();
+    await actor.click(run);
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      "do not record every setting",
+    );
+    expect(server.count("POST /projects/p1/chunk")).toBe(0);
+  });
+
+  it("is said to be changing while a run is going", async () => {
+    server.project = chunked();
+    server.jobs = [job()];
+    await panel();
+    await screen.findByRole("progressbar", { name: "Chunking" });
+    expect(line(/Current chunks:/)).toHaveTextContent("being replaced");
+    expect(line(/Current chunks:/)).not.toHaveTextContent("512");
+  });
+});
+
+describe("settings the form does not show", () => {
+  it("are named when they are not the default", async () => {
+    server.project = askedFor({ threshold: 0.4, min_chunk_size: 100 });
+    await panel();
+    expect(line(/Current chunks:/)).toHaveTextContent("also threshold 0.4");
+    expect(line(/Current chunks:/)).not.toHaveTextContent("min chunk size");
+  });
+
+  it.each([
+    [
+      "another method is chosen",
+      async (actor: ReturnType<typeof userEvent.setup>) => {
+        await actor.selectOptions(screen.getByLabelText("Method"), "sentence");
+      },
+    ],
+    [
+      "the recommended settings are used",
+      async (actor: ReturnType<typeof userEvent.setup>) => {
+        await actor.click(
+          screen.getByRole("button", { name: "Use recommended settings" }),
+        );
+      },
+    ],
+  ])("are not sent once %s", async (_name, change) => {
+    server.project = {
+      ...chunked(),
+      analysis_result: {
+        choices: {
+          chunking: { method: "recursive", chunk_size: 800, overlap: 100 },
+          retrieval: { strategy: "hybrid", augmentation: null },
+          reranking: null,
+          embedding_model: "retrivex-hash-384",
+        },
+      } as unknown as ProjectAnalysis,
+    };
+    const { actor, run } = await panel();
+    await change(actor);
+    await actor.click(run);
+    await actor.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Run chunking",
+      }),
+    );
+    await screen.findByRole("progressbar", { name: "Chunking" });
+    expect(server.bodies).toHaveLength(1);
+    expect(server.bodies[0]).not.toHaveProperty("config.threshold");
   });
 });

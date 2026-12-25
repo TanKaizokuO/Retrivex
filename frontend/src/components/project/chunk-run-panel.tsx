@@ -25,6 +25,16 @@ const KINDS = ["project.chunk"] as const;
 const MIN_SIZE = 32;
 const MAX_SIZE = 8192;
 const RESULT_ROWS = 100;
+/** What the API uses for a setting that the form has no field for and that is not sent. */
+const DEFAULTS: Record<string, unknown> = {
+  min_chunk_size: 100,
+  threshold: 0.5,
+  threshold_percentile: 90,
+  window_size: 0,
+  window_overlap: 0,
+  base_method: "recursive",
+};
+const FIELDS = ["method", "chunk_size", "overlap"];
 
 /** The chunking settings stored on the project; other keys are kept and sent back. */
 interface Stored extends Record<string, unknown> {
@@ -40,6 +50,17 @@ function storedChunking(config: Record<string, unknown>): Stored | null {
     typeof value.overlap === "number"
     ? (value as Stored)
     : null;
+}
+
+/** The saved settings without a field that a run would send and that are not the default. */
+function otherSettings(config: Stored): string {
+  const others = Object.entries(config)
+    .filter(
+      ([key, value]) =>
+        !FIELDS.includes(key) && value !== null && value !== DEFAULTS[key],
+    )
+    .map(([key, value]) => `${key.replaceAll("_", " ")} ${String(value)}`);
+  return others.length > 0 ? ` (also ${others.join(", ")})` : "";
 }
 
 /** A whole number from a text field, or null. */
@@ -207,11 +228,9 @@ function Embedded({ projectId }: { projectId: string }) {
 
 function ChunkForm({
   project,
-  processing,
   vocabulary,
 }: {
   project: ProjectDetail;
-  processing: boolean;
   vocabulary: Vocabulary;
 }) {
   const refresh = useRefreshProjects();
@@ -225,6 +244,8 @@ function ChunkForm({
     size?: string;
     overlap?: string;
     model?: string;
+    /** The recommended settings were taken over. */
+    recommended?: boolean;
   }>({});
   const [force, setForce] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -283,9 +304,36 @@ function ChunkForm({
     ? "Unarchive to make changes."
     : project.total_files === 0
       ? "Upload files first."
-      : processing
+      : project.unprocessed_files > 0
         ? "Wait until the files are processed."
         : null;
+
+  // What the chunk rows say is stored; `current` is what a run was last asked for.
+  const stored = project.chunk_settings;
+  const chunked = stored.length > 0;
+  const savedAsStored =
+    current !== null &&
+    stored.every(
+      (group) =>
+        group.method === current.method &&
+        group.chunk_size === current.chunk_size &&
+        group.overlap === current.overlap &&
+        (group.base_method === null ||
+          group.base_method === (current.base_method ?? DEFAULTS.base_method)),
+    );
+  const formAsStored = stored.every(
+    (group) =>
+      group.method === method &&
+      group.chunk_size === sizeValue &&
+      group.overlap === overlapValue,
+  );
+  // Equal values only prove equal chunks when the rows hold everything that shapes them.
+  const unprovable =
+    formAsStored && stored.some((group) => !group.fully_recorded);
+  // Settings without a field go along only with the method they were saved for, and never with
+  // recommended ones.
+  const kept =
+    current?.method === method && !typed.recommended ? current : null;
 
   const send = async () => {
     setRefused(null);
@@ -294,7 +342,7 @@ function ChunkForm({
         params: { path: { project_id: project.id } },
         body: {
           config: {
-            ...current,
+            ...kept,
             method,
             chunk_size: sizeValue,
             overlap: overlapValue,
@@ -322,31 +370,64 @@ function ChunkForm({
       return;
     }
     const changed =
-      !current ||
-      current.method !== method ||
-      current.chunk_size !== sizeValue ||
-      current.overlap !== overlapValue ||
-      storedModel !== model;
+      !chunked || !formAsStored || unprovable || storedModel !== model;
     if (project.total_chunks > 0 && changed) setConfirming(true);
     else send().catch((error) => setRefused(toApiError(error)));
   };
 
   const describe = (config: {
     method: string;
+    base_method?: unknown;
     chunk_size: number;
     overlap: number;
-  }) =>
-    `${label(config.method)}, ${config.chunk_size} characters, overlap ${config.overlap}`;
+  }) => {
+    const base =
+      config.method === "contextual" && typeof config.base_method === "string"
+        ? ` on ${label(config.base_method)}`
+        : "";
+    return `${label(config.method)}${base}, ${config.chunk_size} characters, overlap ${config.overlap}`;
+  };
+  const asked = current ? describe(current) + otherSettings(current) : "";
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex min-w-0 flex-col gap-1 text-13">
-        <p className="wrap-anywhere">
-          <span className="font-medium">
-            {project.total_chunks > 0 ? "Current chunks: " : "Saved settings: "}
-          </span>
-          {current ? describe(current) : "none yet"}
-        </p>
+        {!chunked ? (
+          <p className="wrap-anywhere">
+            <span className="font-medium">Saved settings: </span>
+            {asked || "none yet"}
+          </p>
+        ) : run.job ? (
+          <p>
+            <span className="font-medium">Current chunks: </span>
+            being replaced by the running job
+          </p>
+        ) : (
+          <>
+            <p className="wrap-anywhere">
+              <span className="font-medium">Current chunks: </span>
+              {stored.length > 1
+                ? "not all made with the same settings"
+                : describe(stored[0]) +
+                  (savedAsStored ? otherSettings(current) : "")}
+            </p>
+            {stored.length > 1 ? (
+              <ul aria-label="Current chunks" className="list-disc pl-5">
+                {stored.map((group) => (
+                  <li key={describe(group)} className="wrap-anywhere">
+                    {describe(group)}: {plural(group.files, "file")}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {current && !savedAsStored ? (
+              <p className="wrap-anywhere">
+                <span className="font-medium">Last run asked for: </span>
+                {asked}
+              </p>
+            ) : null}
+          </>
+        )}
         {recommended ? (
           <p className="flex flex-wrap items-center gap-2 wrap-anywhere">
             <span>
@@ -362,6 +443,7 @@ function ChunkForm({
                     size: String(recommended.chunk_size),
                     overlap: String(recommended.overlap),
                     model: recommendedModel,
+                    recommended: true,
                   })
                 }
               >
@@ -492,7 +574,11 @@ function ChunkForm({
         open={confirming}
         onOpenChange={setConfirming}
         title="Replace the chunks?"
-        body={`This project has ${plural(project.total_chunks, "chunk")}. A run with these settings replaces them.`}
+        body={`This project has ${plural(project.total_chunks, "chunk")}. ${
+          unprovable && storedModel === model
+            ? "They do not record every setting, so this run may replace them."
+            : "A run with these settings replaces them."
+        }`}
         confirmLabel="Run chunking"
         onConfirm={send}
       />
@@ -501,14 +587,7 @@ function ChunkForm({
 }
 
 /** Method, sizes and model, the run and what it did to each file. */
-export function ChunkRunPanel({
-  project,
-  processing,
-}: {
-  project: ProjectDetail;
-  /** A file is still being processed: a run now would report it as failed. */
-  processing: boolean;
-}) {
+export function ChunkRunPanel({ project }: { project: ProjectDetail }) {
   const vocabulary = $api.useQuery(
     "get",
     "/api/v1/vocabulary",
@@ -518,11 +597,7 @@ export function ChunkRunPanel({
   return (
     <Card title="Chunking">
       {vocabulary.data ? (
-        <ChunkForm
-          project={project}
-          processing={processing}
-          vocabulary={vocabulary.data}
-        />
+        <ChunkForm project={project} vocabulary={vocabulary.data} />
       ) : vocabulary.isError ? (
         <ErrorState
           error={vocabulary.error}

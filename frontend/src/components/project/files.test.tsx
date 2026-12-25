@@ -5,7 +5,12 @@ import { strToU8, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Project } from "@/components/project/project-view";
-import { documentRow, FakeEventSource, projectServer } from "@/test/fixtures/project";
+import {
+  detail,
+  documentRow,
+  FakeEventSource,
+  projectServer,
+} from "@/test/fixtures/project";
 import { renderWithClient } from "@/test/render";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
@@ -186,6 +191,46 @@ describe("the file list", () => {
     await tick();
     expect(server.count(DOCUMENTS)).toBe(settled);
     expect(server.count("GET /projects/p1")).toBe(projects + 1);
+  });
+});
+
+describe("files beyond the page shown", () => {
+  it("block the runs, are waited for and end in one refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    server.project = detail({ total_files: 101 });
+    server.documents = Array.from({ length: 100 }, (_, n) =>
+      documentRow(`${n}.txt`),
+    ).concat(documentRow("late.txt", { status: "processing" }));
+    server.pageSize = 100;
+    open();
+    const run = await screen.findByRole("button", { name: "Run chunking" });
+    expect(run).toBeDisabled();
+    expect(
+      screen.getByText("Wait until the files are processed."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("An analysis can start once the files are processed."),
+    ).toBeInTheDocument();
+
+    const tick = () => act(() => vi.advanceTimersByTimeAsync(2000));
+    const asked = server.count("GET /projects/p1");
+    await tick();
+    await waitFor(() =>
+      expect(server.count("GET /projects/p1")).toBeGreaterThan(asked),
+    );
+    const embedded = server.count("GET /projects/p1/chunk-status");
+
+    server.documents[100] = documentRow("late.txt");
+    await tick();
+    await waitFor(() => expect(run).toBeEnabled());
+    await waitFor(() =>
+      expect(server.count("GET /projects/p1/chunk-status")).toBe(embedded + 1),
+    );
+    const settled = server.count("GET /projects/p1");
+    await tick();
+    await tick();
+    expect(server.count("GET /projects/p1")).toBe(settled);
+    expect(server.count("GET /projects/p1/chunk-status")).toBe(embedded + 1);
   });
 });
 

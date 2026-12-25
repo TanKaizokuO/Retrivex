@@ -137,6 +137,21 @@ export function detail(over: Partial<ProjectDetail> = {}): ProjectDetail {
   };
 }
 
+export function chunkSettings(
+  over: Partial<ProjectDetail["chunk_settings"][number]> = {},
+): ProjectDetail["chunk_settings"][number] {
+  return {
+    method: "recursive",
+    base_method: null,
+    chunk_size: 512,
+    overlap: 50,
+    files: 1,
+    chunks: 7,
+    fully_recorded: true,
+    ...over,
+  };
+}
+
 export function documentRow(
   name: string,
   over: Partial<Document> = {},
@@ -262,7 +277,13 @@ export function projectServer() {
       if (!server.project) {
         return failure(404, "NOT_FOUND", "Project not found");
       }
-      if (line === "GET /projects/p1") return json(server.project);
+      if (line === "GET /projects/p1") {
+        // Counted over every file, as the API does, not over a page.
+        const unprocessed = server.documents.filter((item) =>
+          ["pending", "processing"].includes(item.status),
+        ).length;
+        return json({ ...server.project, unprocessed_files: unprocessed });
+      }
       if (line === "GET /projects/p1/documents") {
         const number = Number(url.searchParams.get("page"));
         const size = server.pageSize || server.documents.length;
