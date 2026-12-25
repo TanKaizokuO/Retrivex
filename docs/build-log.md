@@ -1763,3 +1763,34 @@ Not verified: an image build or a running container; macOS and Windows; a real m
 Follow-ups:
 - The PDF library's own warnings ("Invalid MediaBox") still reach stderr during ingest.
 - Reading the index's JSON holds the interpreter lock, so a much larger index would again delay other requests while it loads.
+
+## P35 — node settings forms, save, health check and runs — DONE
+
+Features: F-UI-34, 43 to 51, 54, 56. Phase plan `P35.md` with its addendum, in two commits (P35a forms and save, P35b health and run) and one of fixes from the hand checks. No backend, schema, contract or dependency change, and no frozen file changed.
+
+- **Forms** (`components/builder/config/`): one per node type. Defaults come from the vocabulary (`lib/smart-defaults.ts`), with "Recommended" or "Auto" and the reason. Pickers list registry techniques only.
+- **Save:** one PATCH with nodes, edges and settings; "Saved" only on 2xx; edits made while it runs stay unsaved. Saving over a copy changed elsewhere asks first and offers to load that copy. A clean builder takes it over by itself.
+- **Health:** `POST /pipelines/validate` 300 ms after a change and again after a run; popover, click selects the node, error ring, the node's findings in its panel.
+- **Run:** validate with `for_run`, confirm when the project's chunks would be replaced, save, start, follow. Refused with reasons when invalid, without project or question, or while the saved copy is newer. A run under way is followed again after a reload and can be cancelled.
+- **For later phases:** `NumberField` and `DefaultNote` (`config/fields.tsx`), `useSavePipeline` and `saveProblem`, `contentOf`, `withPrimary`, the store's `report`, `follow` and `showRun`, `useRunRecord`, `mapNodeStates`. `useUpload` takes an optional `onStored(ids)`.
+
+Acceptance: `make check` green (2153 backend unit, 2 deselected; 621 frontend; contract unchanged); after the hand-check fixes lint, types, the frontend tests (622 in 62 files) and `pnpm build` again. By hand on the production build (web 3034, API 8034, database `rtx_p28_1`, stub model) in headless Chrome: empty canvas to a run with an answer; a preset; the chunk replacement confirm; a save with an edit in flight; a save with the API stopped, then retried; reload during a run and cancel (worker off); a failing node (document deleted while the run waited); two pipelines with Back and Forward and the leave toast; the main path by keyboard only; 360 and 1280 px, light and dark; "Try on text" at 360 px. Found by hand and fixed: the source form repeated its document list; health was stale after a run; the run footer was below the fold; wording of a waiting and a cancelled run.
+
+Deviations and decisions:
+- **Changed P34 test:** `builder.test.tsx` asserted "Saving is not available yet"; it now asserts the Save button.
+- With a run shown the builder's columns are shorter, and the footer scrolls inside its own height on wide screens.
+- Alpha is shown for hybrid only (the plan); `fetch_k` and `rrf_k` are not shown; `mmr_lambda` is added for MMR.
+- A number outside its limits is not written to the node and the field says so. "Chosen documents" with none chosen is written, and saving is refused until fixed.
+- A chunker method that does not read the overlap may get it set to 0, with a note.
+- The live preview is in a "Try on text" dialog.
+- "price not verified" is shown for paid embedding prices only.
+- A change made elsewhere between the last refetch and a save is not noticed: PATCH has no version check.
+- Node states are cleared on leaving the page and put back from the record. After a reload only a run still under way is shown.
+
+Not verified: a screen reader; Firefox and Safari; a real touch device; a real model or paid price; by hand, the save-while-stale dialog, a partial result, upload and paste from the source node, and a reranker that takes a model (unit tests cover the first, second and last, and a failed upload). `make test-int` was not run; no integration file changed.
+
+Follow-ups:
+- Resume and single-node run are not offered.
+- The project picker lists the first 100 projects; a source node names documents beyond the first 100 "Another document".
+- `metadata_filter` reads alpha too, but the form offers it for hybrid only.
+- The API's shutdown waits for open job event streams (seen with a run still queued; `--timeout-graceful-shutdown` bounds it).
