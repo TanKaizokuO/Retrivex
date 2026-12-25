@@ -26,8 +26,7 @@ function Elapsed({ startedAt }: { startedAt: number }) {
   }, []);
   return (
     <p className="text-13 text-muted">
-      Time elapsed:{" "}
-      <span className="font-mono">{elapsedText(now - startedAt)}</span>
+      Time elapsed: {elapsedText(now - startedAt)}
     </p>
   );
 }
