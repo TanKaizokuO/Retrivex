@@ -1,10 +1,12 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { strToU8, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { UploadStatus } from "@/components/upload/upload-status";
 import { useUpload } from "@/components/upload/use-upload";
 import type { UploadSelection } from "@/lib/upload-selection";
+import { json } from "@/test/fixtures/auth";
 import { renderWithClient } from "@/test/render";
 
 class FakeXhr {
@@ -18,6 +20,7 @@ class FakeXhr {
   status = 0;
   responseText = "";
   url = "";
+  body: FormData | null = null;
 
   constructor() {
     FakeXhr.all.push(this);
@@ -29,7 +32,16 @@ class FakeXhr {
   getResponseHeader() {
     return null;
   }
-  send() {}
+  send(body: FormData) {
+    this.body = body;
+  }
+  /** The names of the files of this request. */
+  get names() {
+    return [...this.body!.values()].map((part) => (part as File).name);
+  }
+  fail() {
+    this.onerror?.();
+  }
   abort() {
     this.onabort?.();
   }
@@ -40,9 +52,22 @@ class FakeXhr {
   }
 }
 
+/** What the project holds when Retry asks. */
+let held: { original_filename: string; file_size_bytes: number }[] = [];
+let asked = 0;
+
 beforeEach(() => {
   FakeXhr.all = [];
+  held = [];
+  asked = 0;
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      asked += 1;
+      return json({ id: "p1", files: held });
+    }),
+  );
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -133,5 +158,89 @@ describe("useUpload", () => {
     expect(await screen.findByText("1 file uploaded")).toBeInTheDocument();
     await actor.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("1 file uploaded")).not.toBeInTheDocument();
+  });
+});
+
+const pair: UploadSelection = {
+  kind: "batch",
+  files: [
+    { file: new File(["aaa"], "a.txt"), path: "a.txt" },
+    { file: new File(["bbbb"], "b.txt"), path: "b.txt" },
+  ],
+};
+const stored = (original_filename: string, file_size_bytes: number) => ({
+  original_filename,
+  file_size_bytes,
+});
+
+async function retry(actor: ReturnType<typeof userEvent.setup>) {
+  await actor.click(await screen.findByRole("button", { name: "Retry" }));
+}
+
+describe("an upload whose outcome is not known", () => {
+  it("says so, and Retry sends only what the project does not have", async () => {
+    const { actor } = await start(pair);
+    act(() => FakeXhr.all[0].fail());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "may already be stored",
+    );
+    // Same name and size is the same file; the same name alone is not.
+    held = [stored("a.txt", 3), stored("b.txt", 99)];
+    await retry(actor);
+    await waitFor(() => expect(FakeXhr.all).toHaveLength(2));
+    expect(FakeXhr.all[1].names).toEqual(["b.txt"]);
+    act(() =>
+      FakeXhr.all[1].answer(201, { documents: [{}], failed: [], skipped: [] }),
+    );
+    expect(await screen.findByText("1 file uploaded")).toBeInTheDocument();
+    expect(
+      screen.getByText(/1 file left out: the project already has it/),
+    ).toBeInTheDocument();
+  });
+
+  it("sends nothing when everything is there, also after a cancel", async () => {
+    const { actor } = await start(pair);
+    await actor.click(screen.getByRole("button", { name: "Cancel upload" }));
+    held = [stored("a.txt", 3), stored("b.txt", 4)];
+    await retry(actor);
+    expect(await screen.findByText("0 files uploaded")).toBeInTheDocument();
+    expect(
+      screen.getByText(/2 files left out: the project already has them/),
+    ).toBeInTheDocument();
+    expect(FakeXhr.all).toHaveLength(1);
+  });
+
+  it("takes the files that are missing out of a ZIP", async () => {
+    const archive = zipSync({
+      "docs/a.txt": strToU8("aaa"),
+      "docs/b.txt": strToU8("bbbb"),
+    });
+    const { actor } = await start({
+      kind: "zip",
+      file: new File([new Uint8Array(archive)], "docs.zip"),
+    });
+    act(() => FakeXhr.all[0].fail());
+    held = [stored("a.txt", 3)];
+    await retry(actor);
+    await waitFor(() => expect(FakeXhr.all).toHaveLength(2));
+    expect(FakeXhr.all[1].url).toBe("/api/v1/projects/p1/documents/batch");
+    expect(FakeXhr.all[1].names).toEqual(["b.txt"]);
+  });
+
+  it("asks nothing after an answer that says what happened", async () => {
+    const { actor } = await start(pair);
+    act(() =>
+      FakeXhr.all[0].answer(413, {
+        error: { code: "PAYLOAD_TOO_LARGE", message: "Too large" },
+      }),
+    );
+    expect(await screen.findByRole("alert")).not.toHaveTextContent(
+      "may already be stored",
+    );
+    held = [stored("a.txt", 3)];
+    await retry(actor);
+    await waitFor(() => expect(FakeXhr.all).toHaveLength(2));
+    expect(FakeXhr.all[1].names).toEqual(["a.txt", "b.txt"]);
+    expect(asked).toBe(0);
   });
 });

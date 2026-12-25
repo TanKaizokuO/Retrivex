@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
+import { api } from "@/lib/api/client";
 import { ApiError, isAbortError, toApiError } from "@/lib/api/errors";
 import type { IngestIssue, IngestResult } from "@/lib/api/types";
 import { uploadFiles } from "@/lib/api/upload";
@@ -11,6 +12,7 @@ import {
   filesOf,
   type UploadSelection,
 } from "@/lib/upload-selection";
+import { outcomeUnknown, withoutStored } from "@/lib/upload-retry";
 
 export type UploadState =
   | { phase: "idle" }
@@ -18,6 +20,8 @@ export type UploadState =
   | {
       phase: "done";
       stored: number;
+      /** Not sent again: the project held them already. */
+      leftOut: number;
       failed: IngestIssue[];
       skipped: IngestIssue[];
     }
@@ -51,38 +55,69 @@ export function useUpload(projectId: string | null) {
   const abort = useRef<AbortController | null>(null);
   const last = useRef<UploadSelection | null>(null);
 
+  // The last try ended without saying what the server stored.
+  const unsure = useRef(false);
+
   const mutation = useMutation({
     meta: { silent: true },
-    mutationFn: ({
+    mutationFn: async ({
       selection,
       signal,
+      check,
     }: {
       selection: UploadSelection;
       signal: AbortSignal;
+      /** Leave out what the project holds already. */
+      check: boolean;
     }) => {
-      const { path, field, params } = endpointFor(selection, projectId);
-      return uploadFiles(path, field as never, filesOf(selection), {
-        params: params as never,
-        signal,
-        onProgress: (percent) =>
-          setState((now) =>
-            now.phase === "uploading" ? { ...now, percent } : now,
-          ),
-      }) as Promise<unknown>;
+      let sending: UploadSelection = selection;
+      let leftOut = 0;
+      if (check && projectId) {
+        const { data } = await api.GET("/api/v1/projects/{project_id}", {
+          params: { path: { project_id: projectId } },
+          signal,
+        });
+        const rest = await withoutStored(selection, data!.files);
+        leftOut = rest.leftOut;
+        if (!rest.selection) return { stored: 0, leftOut, answer: null };
+        sending = rest.selection;
+        const files = filesOf(sending).length;
+        setState((now) =>
+          now.phase === "uploading" ? { ...now, files } : now,
+        );
+      }
+      const { path, field, params } = endpointFor(sending, projectId);
+      const answer: unknown = await uploadFiles(
+        path,
+        field as never,
+        filesOf(sending),
+        {
+          params: params as never,
+          signal,
+          onProgress: (percent) =>
+            setState((now) =>
+              now.phase === "uploading" ? { ...now, percent } : now,
+            ),
+        },
+      );
+      const stored =
+        sending.kind === "file"
+          ? 1
+          : ((answer as IngestResult).documents?.length ?? 0);
+      return { stored, leftOut, answer };
     },
-    onSuccess: (answer, { selection }) =>
-      setState({
-        phase: "done",
-        stored:
-          selection.kind === "file"
-            ? 1
-            : ((answer as IngestResult).documents?.length ?? 0),
-        ...issuesOf(answer),
-      }),
+    onSuccess: ({ stored, leftOut, answer }) => {
+      unsure.current = false;
+      setState({ phase: "done", stored, leftOut, ...issuesOf(answer) });
+    },
     onError: (error) => {
-      if (isAbortError(error)) setState({ phase: "cancelled" });
-      else {
+      if (isAbortError(error)) {
+        unsure.current = true;
+        setState({ phase: "cancelled" });
+      } else {
         const failure = toApiError(error);
+        // A refusal says nothing about what an earlier, unanswered try stored.
+        unsure.current ||= outcomeUnknown(failure);
         setState({
           phase: "error",
           error: failure,
@@ -100,8 +135,9 @@ export function useUpload(projectId: string | null) {
     },
   });
 
-  const start = (selection: UploadSelection) => {
+  const send = (selection: UploadSelection, check: boolean) => {
     if (abort.current) return; // one at a time
+    if (!check) unsure.current = false;
     abort.current = new AbortController();
     last.current = selection;
     setState({
@@ -109,16 +145,19 @@ export function useUpload(projectId: string | null) {
       percent: 0,
       files: filesOf(selection).length,
     });
-    mutation.mutate({ selection, signal: abort.current.signal });
+    mutation.mutate({ selection, signal: abort.current.signal, check });
   };
 
   return {
     state,
-    start,
+    start: (selection: UploadSelection) => send(selection, false),
     cancel: () => abort.current?.abort(),
-    /** Sends the same selection again. */
+    /**
+     * Sends the same selection again. After a try whose outcome is not known, only the files that
+     * the project does not hold by name and size.
+     */
     retry: () => {
-      if (last.current) start(last.current);
+      if (last.current) send(last.current, unsure.current);
     },
     reset: () => {
       if (!abort.current) setState({ phase: "idle" });
