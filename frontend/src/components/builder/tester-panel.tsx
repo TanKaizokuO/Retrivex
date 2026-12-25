@@ -6,13 +6,15 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
 import { useBuilder } from "@/components/builder/context";
+import { nodeTitles, pair } from "@/components/builder/node-info";
 import { RetrievalCheck } from "@/components/builder/retrieval-check";
+import { labelOf } from "@/components/project/facts";
 import { TraceTable } from "@/components/project/trace-table";
 import { ProviderBadge } from "@/components/provider-badge";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/field";
+import { Field, Input, Select } from "@/components/ui/field";
 import { $api, api } from "@/lib/api/client";
 import type { PipelineTest } from "@/lib/api/types";
 import { formatUsd } from "@/lib/format";
@@ -67,7 +69,15 @@ function Result({ answer }: { answer: PipelineTest }) {
   );
   const cited = new Map(answer.answer.citations.map((c) => [c.index, c]));
   const scores = retrieval.results.map((r) => r.score);
-  const insight = scoreInsight(scores, retrieval.method, rerank !== null);
+  // `score` is scaled so that the best is 1, and multi-query adds up ranks: only the vector
+  // similarity of a plain semantic search says how close the passages are.
+  const summed =
+    retrieval.augmentation?.kind === "multi_query" &&
+    retrieval.augmentation.status === "ok";
+  const cosines = summed
+    ? []
+    : retrieval.results.flatMap((r) => r.scores.vector ?? []);
+  const insight = scoreInsight(cosines, retrieval.method, rerank !== null);
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -163,7 +173,9 @@ function Result({ answer }: { answer: PipelineTest }) {
         <p className="text-13">
           {retrieval.results.length} passages found, scores{" "}
           {Math.min(...scores).toFixed(3)} to {Math.max(...scores).toFixed(3)}.
-          {insight ? ` ${insight}` : ""}
+          {insight
+            ? ` ${insight} Closest passage's cosine similarity: ${Math.max(...cosines).toFixed(3)}.`
+            : ""}
         </p>
       )}
       <TraceTable trace={answer.trace} label="Stages of the test question" />
@@ -221,43 +233,72 @@ function Samples({
 }
 
 function Tester({ projectId }: { projectId: string }) {
-  const { store, vocabulary } = useBuilder();
+  const { store, rules, vocabulary } = useBuilder();
   const [question, setQuestion] = useState("");
+  const [picked, setPicked] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const request = useLatestRequest<PipelineTest>();
+  const request = useLatestRequest<{ answer: PipelineTest; path: string }>();
   const project = $api.useQuery("get", "/api/v1/projects/{project_id}", {
     params: { path: { project_id: projectId } },
   });
-  const replaces = useStore(store, (s) =>
-    Boolean(
-      s.report?.warnings.some((w) => w.code === "replaces_project_chunks"),
+  const warnings = useStore(
+    store,
+    useShallow((s) =>
+      (s.report?.warnings ?? []).map((w) => `${w.code}\n${w.message}`),
     ),
-  );
-  // One string, so a canvas change that alters nothing sent renders nothing.
+  ).map(pair);
+  const replaces = warnings.some(([code]) => code === "replaces_project_chunks");
+  const unprepared = warnings.find(
+    ([code]) => code === "files_without_chunks",
+  )?.[1];
+  // Strings, so a canvas change that alters nothing sent renders nothing.
   const sent = useStore(
     store,
     useShallow((s) => {
-      const built = testConfigFrom(
-        {
-          nodes: s.nodes.map((n) => ({
-            id: n.id,
-            type: n.type as string,
-            config: n.data.config ?? {},
-          })),
-          edges: s.edges,
-        },
-        {
-          embeddingModel: vocabulary.defaults?.embedding_model as
-            string | undefined,
-        },
-      );
-      return built
-        ? [JSON.stringify(built.config), ...built.notes]
-        : ([] as string[]);
+      const graph = {
+        nodes: s.nodes.map((n) => ({
+          id: n.id,
+          type: n.type as string,
+          config: n.data.config ?? {},
+        })),
+        edges: s.edges,
+      };
+      const built = testConfigFrom(graph, {
+        embeddingModel: vocabulary.defaults?.embedding_model as
+          string | undefined,
+        retriever: picked,
+      });
+      if (!built) return [] as string[];
+      const titles = nodeTitles(s.nodes, rules);
+      const method = (id: string) => {
+        const node = graph.nodes.find((n) => n.id === id);
+        const primary = node?.config.primary as string | undefined;
+        return labelOf(vocabulary, "retrieval", primary ?? "hybrid");
+      };
+      const name = (id: string) => `${titles.get(id)} (${method(id)})`;
+      const { retriever, reranker, generator } = built.path;
+      const path = [
+        name(retriever),
+        ...[reranker, generator].flatMap((id) =>
+          id ? [titles.get(id)] : [],
+        ),
+      ].join(", ");
+      const retrievers = graph.nodes.filter((n) => n.type === "retriever");
+      return [
+        JSON.stringify(built.config),
+        retriever,
+        path,
+        built.blocked ?? "",
+        JSON.stringify(
+          retrievers.length > 1
+            ? retrievers.map((r) => [r.id, name(r.id)])
+            : [],
+        ),
+        ...built.notes,
+      ];
     }),
   );
-  const [config, ...notes] = sent;
-
+  const [config, from, path, stopped, choices, ...notes] = sent;
   if (config === undefined) {
     return (
       <p className="text-13">
@@ -267,8 +308,9 @@ function Tester({ projectId }: { projectId: string }) {
   }
   const unchunked = project.data?.total_chunks === 0;
   const busy = request.status === "pending";
-  const blocked = busy || unchunked || !project.data;
-  const keyOf = (query: string) => `${config}\n${query}`;
+  const blocked = busy || unchunked || !project.data || stopped !== "";
+  const paths = JSON.parse(choices) as [string, string][];
+  const prefix = `${from}\n${config}\n`;
 
   const ask = (text: string) => {
     const query = text.trim();
@@ -276,7 +318,7 @@ function Tester({ projectId }: { projectId: string }) {
     setQuestion(query);
     // A sample, "Run again" and "Retry" go away or are disabled while the answer is on its way.
     input.current?.focus();
-    request.run(keyOf(query), async (signal) => {
+    request.run(prefix + query, async (signal) => {
       const { data } = await api.POST(
         "/api/v1/projects/{project_id}/pipeline-test",
         {
@@ -285,7 +327,7 @@ function Tester({ projectId }: { projectId: string }) {
           signal,
         },
       );
-      return data!;
+      return { answer: data!, path: paths.length > 0 ? path : "" };
     });
   };
 
@@ -303,9 +345,19 @@ function Tester({ projectId }: { projectId: string }) {
           first.
         </p>
       )}
+      {stopped && (
+        <p role="status" className="text-13 text-warn">
+          {stopped}
+        </p>
+      )}
       {replaces && !unchunked && (
         <p role="status" className="text-13 text-warn">
           Run the pipeline first: these answers use the previous chunks.
+        </p>
+      )}
+      {unprepared && !unchunked && (
+        <p role="status" className="text-13 wrap-anywhere text-warn">
+          {unprepared}.
         </p>
       )}
       {notes.map((note) => (
@@ -313,6 +365,17 @@ function Tester({ projectId }: { projectId: string }) {
           {note}
         </p>
       ))}
+      {paths.length > 0 && (
+        <Field label="Path to test">
+          <Select value={from} onChange={(e) => setPicked(e.target.value)}>
+            {paths.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
       <Samples projectId={projectId} onAsk={ask} disabled={blocked} />
       <form
         className="flex min-w-0 flex-wrap items-center gap-2"
@@ -350,14 +413,23 @@ function Tester({ projectId }: { projectId: string }) {
       )}
       {request.status === "done" && (
         <>
-          {!request.key.startsWith(`${config}\n`) && (
+          {!request.key.startsWith(prefix) && (
             <p role="status" className="text-13 text-warn">
               The pipeline changed since this answer.
             </p>
           )}
-          <Result answer={request.data} />
+          {request.data.path && (
+            <p
+              data-testid="tested-path"
+              dir="auto"
+              className="text-13 wrap-anywhere text-muted"
+            >
+              Tested: {request.data.path}
+            </p>
+          )}
+          <Result answer={request.data.answer} />
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => ask(request.data.query)}>
+            <Button size="sm" onClick={() => ask(request.data.answer.query)}>
               Run again
             </Button>
             <Button
