@@ -38,7 +38,8 @@ Retrivex is a RAG pipeline builder, recommender and benchmark harness. Canonical
   needs a line in the build log.
 - Long jobs (> 2 min: Docker builds, e2e, sweeps): run in the background writing `logs/<name>.log` and
   `logs/<name>.done`; check once, never sleep-poll.
-- Spec helpers: `scripts/spec-slice.sh ID...`, `scripts/feature-coverage.sh` (informational until P39).
+- Spec helpers: `scripts/spec-slice.sh ID...`, `scripts/feature-coverage.sh --strict` (every ID of
+  `docs/features.md` that is not deferred needs a tagged test).
 
 ## Conventions (BUILD_PLAN.md section 4.3)
 - Python: full type hints, mypy + ruff clean, Pydantic v2 (`extra="forbid"` on requests), SQLAlchemy 2.0 typed
