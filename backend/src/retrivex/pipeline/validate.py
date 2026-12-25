@@ -19,6 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from retrivex.clip import MAX_LISTED_ERRORS
 from retrivex.config import Settings
 from retrivex.cost.estimate import Volume, pipeline_graph_cost
 from retrivex.cost.pricing import CURRENCY, PRICES_AS_OF, PRICES_VERIFIED
@@ -134,12 +135,25 @@ class ValidationReport:
     ) -> None:
         self.warnings.append(Issue(code, message, node_id=node_id, field=field))
 
+    def listed(self) -> tuple[list[Issue], list[Issue]]:
+        """The errors and warnings to send: at most `MAX_LISTED_ERRORS` of them, errors first,
+        and one more that says how many are left out."""
+        errors = self.errors[:MAX_LISTED_ERRORS]
+        warnings = self.warnings[: MAX_LISTED_ERRORS - len(errors)]
+        left_out = len(self.errors) + len(self.warnings) - len(errors) - len(warnings)
+        if left_out:
+            note = Issue("findings_left_out", f"{left_out} more findings are not listed")
+            (errors if len(self.errors) > len(errors) else warnings).append(note)
+        return errors, warnings
+
     def as_dict(self) -> dict[str, Any]:
+        """`valid` and `health` are those of every finding; the lists are `listed()`."""
+        errors, warnings = self.listed()
         return {
             "valid": self.valid,
             "health": self.health,
-            "errors": [asdict(i) for i in self.errors],
-            "warnings": [asdict(i) for i in self.warnings],
+            "errors": [asdict(i) for i in errors],
+            "warnings": [asdict(i) for i in warnings],
             "estimated_cost": self.estimated_cost,
         }
 

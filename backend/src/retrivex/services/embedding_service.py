@@ -192,7 +192,7 @@ async def embed_missing(
     report = EmbedReport(embedder.model_id, embedder.provider, embedder.dim)
     size = batch_size_for(embedder)
     async with sessionmaker() as session:
-        total = await _count_missing(session, project_id, embedder.model_id, document_ids)
+        total = await count_missing(session, project_id, embedder.model_id, document_ids)
     done = 0
     last_id: uuid.UUID | None = None
     while True:
@@ -286,7 +286,7 @@ async def count_truncated(
             return None
 
 
-async def _count_missing(
+async def count_missing(
     session: AsyncSession,
     project_id: uuid.UUID,
     model_id: str,

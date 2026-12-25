@@ -10,9 +10,11 @@ normalised legs (`vector`, `keyword`, `vector_norm`, `keyword_norm`, `mmr`). `ra
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 # One source of defaults (BUILD_PLAN 4.3; spec Appendix A.2).
@@ -108,13 +110,35 @@ class VectorShapeError(RetrievalError):
         )
 
 
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?")
+DAY_LENGTH = len("2026-01-01")
+
+
+def date_bound(value: str) -> str:
+    """`value`, an ISO date or date-time, as the text stored dates are compared with: a day as it
+    is, a date-time in UTC as `YYYY-MM-DDTHH:MM:SSZ` (one without a zone is UTC). `ValueError`
+    for anything else."""
+    if not _ISO_DATE.fullmatch(value):
+        raise ValueError("must be an ISO date (2026-01-31) or date-time (2026-01-31T09:00:00Z)")
+    parsed = datetime.fromisoformat(value)  # rejects a month 13 and the like
+    if len(value) == DAY_LENGTH:
+        return value
+    if parsed.tzinfo is not None:
+        try:
+            parsed = parsed.astimezone(UTC)
+        except OverflowError:
+            raise ValueError("must be between the years 1 and 9999 in UTC") from None
+    return parsed.replace(tzinfo=None).isoformat(timespec="seconds") + "Z"
+
+
 @dataclass(frozen=True)
 class RetrievalFilters:
     """Metadata filters. Backends apply them BEFORE ranking (F-RET-09), so counts are not reduced.
 
     `metadata` is JSONB containment against the chunk metadata; `date_after` / `date_before` are
     ISO-8601 strings compared against the chunk's `metadata.date`, else `metadata.created_at`,
-    else its creation time; `file_type` is the owning document's file type.
+    else its creation time; `file_type` is the owning document's file type. A bare day as
+    `date_before` includes that day.
     """
 
     document_ids: tuple[uuid.UUID, ...] | None = None

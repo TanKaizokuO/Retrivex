@@ -37,10 +37,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from retrivex.db.models.chunk import INDEXED_DIMENSIONS
 from retrivex.retrieval.base import (
+    DAY_LENGTH,
     RetrievalFilters,
     RetrievedChunk,
     VectorShapeError,
     check_finite,
+    date_bound,
     is_zero_vector,
 )
 
@@ -100,10 +102,14 @@ def _filter_sql(
         params["f_min"] = filters.min_chunk_size
     if filters.date_after is not None:
         conds.append(f"{_EFFECTIVE_DATE} >= :f_after")
-        params["f_after"] = filters.date_after
+        params["f_after"] = date_bound(filters.date_after)
     if filters.date_before is not None:
-        conds.append(f"{_EFFECTIVE_DATE} <= :f_before")
-        params["f_before"] = filters.date_before
+        before = date_bound(filters.date_before)
+        # a day covers every time on it
+        day = len(before) == DAY_LENGTH
+        stored = f"left({_EFFECTIVE_DATE}, {DAY_LENGTH})" if day else _EFFECTIVE_DATE
+        conds.append(f"{stored} <= :f_before")
+        params["f_before"] = before
     where = "".join(f" AND {cond}" for cond in conds)
     return " ".join(joins), where, arrays
 

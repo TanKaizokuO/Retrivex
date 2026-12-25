@@ -26,6 +26,7 @@ from retrivex.pipeline.schema import (
     PipelineGraph,
     RerankerNode,
     RetrieverNode,
+    SourceNode,
     children_of,
     retrieval_depth,
 )
@@ -210,7 +211,12 @@ def pipeline_calls(
                 math.ceil(d.chars / SEMANTIC_CHARS_PER_CALL) for d in stale
             )
 
-    for model in sorted({models[n.id] for n in running if n.id in models}):
+    embedding = {models[n.id] for n in running if n.id in models}
+    source = next(n for n in graph.nodes if isinstance(n, SourceNode))
+    if chunker in running and source.config.mode == "documents":
+        # the chunker node also embeds the listed documents with the project's own model
+        embedding.add(chunking_service.resolve_embedding_model(project, None, settings))
+    for model in sorted(embedding):
         if not paid_embedding(settings, model):
             continue
         pending = sum(math.ceil(d.chars / step) for d in stale) + sum(
