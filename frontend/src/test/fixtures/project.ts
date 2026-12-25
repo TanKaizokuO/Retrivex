@@ -130,6 +130,9 @@ export function detail(over: Partial<ProjectDetail> = {}): ProjectDetail {
     content_profile: null,
     analysis_result: null,
     analysis_outdated: false,
+    unprocessed_files: 0,
+    chunk_settings: [],
+    analysis_documents_changed: false,
     ...over,
   };
 }
