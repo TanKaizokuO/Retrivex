@@ -5,7 +5,7 @@ TEST_DB_URL := postgresql+asyncpg://retrivex:retrivex@127.0.0.1:54329/retrivex_t
 DEMO := docker compose -p retrivex-demo --env-file .env.demo
 CONTRACT := frontend/src/lib/api/openapi.json frontend/src/lib/api/schema.d.ts
 
-.PHONY: setup lint typecheck test check contract contract-gen db-up db-down test-int dev-api dev-web demo demo-down
+.PHONY: setup lint typecheck test check contract contract-gen db-up db-down test-int dev-api dev-web demo demo-down e2e
 
 setup:
 	cd backend && uv sync
@@ -59,3 +59,7 @@ demo:
 # Stops the demo and keeps its volumes.
 demo-down:
 	$(DEMO) down
+
+# The browser test against a fresh stack of its own (port 3100), removed afterwards.
+e2e:
+	scripts/smoke-stack.sh
