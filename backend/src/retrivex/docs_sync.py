@@ -406,8 +406,8 @@ def _heldout_block(documents: Mapping[str, Mapping[str, Any]]) -> str:
 def _contextual_block(documents: Mapping[str, Mapping[str, Any]]) -> str:
     lines = [
         "Contextual chunking against plain recursive chunks, same questions. The context is the "
-        "document title and heading path, not text written by a language model. failure@20 is "
-        "1 - recall@20 (lower is better); MRR@10 higher is better.",
+        "document title, the heading path and the section's first sentence, not text written by a "
+        "language model. failure@20 is 1 - recall@20 (lower is better); MRR@10 higher is better.",
         "",
         "| embedder | retriever | reranker | failure@20 plain | failure@20 contextual | "
         "MRR@10 plain | MRR@10 contextual |",

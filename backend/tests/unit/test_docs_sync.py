@@ -7,6 +7,7 @@ import subprocess
 from functools import cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 
@@ -100,6 +101,18 @@ def test_the_readme_gives_the_verdict_before_its_first_section() -> None:
     top = text.split("\n## ", 1)[0]
     assert "<!-- generated:verdict -->" in top
     assert docs_sync.render_block("verdict", _documents()) in top
+
+
+@pytest.mark.parametrize(
+    ("name", "blocks"),
+    [
+        ("README.md", ["verdict", "results", "heldout"]),
+        ("docs/write-up.md", ["verdict", "best-cells", "results", "contextual", "heldout"]),
+    ],
+)
+def test_each_document_keeps_its_generated_blocks(name: str, blocks: list[str]) -> None:
+    text = (ROOT / name).read_text(encoding="utf-8")
+    assert re.findall(r"^<!-- generated:([a-z-]+) -->$", text, flags=re.M) == blocks
 
 
 @pytest.mark.parametrize("name", sorted(docs_sync.BLOCKS))
@@ -256,6 +269,80 @@ def test_sync_writes_then_checks_and_skips_a_missing_file(tmp_path: Path) -> Non
     assert docs_sync.sync(tmp_path, routes, check=True) == []
     assert not (tmp_path / "docs" / "write-up.md").exists()
     assert "Use the default." in readme.read_text("utf-8")
+
+
+# -- links ----------------------------------------------------------------------------------------
+
+_CODE = re.compile(r"^(```|~~~).*?^\1[ \t]*$|`[^`\n]*`", flags=re.M | re.S)
+_LINK = re.compile(r"\]\(\s*<?([^()<>\s]+)|^\[[^\]^]+\]:\s+(\S+)|\b(?:href|src)=\"([^\"]+)\"", re.M)
+
+
+def _tracked() -> list[str]:
+    """Every file git knows, as a path from the root."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True
+    ).stdout.split(b"\0")
+    return [name.decode() for name in listed if name]
+
+
+def _anchors(markdown: str) -> set[str]:
+    """The heading anchors, as GitHub makes them."""
+    seen: dict[str, int] = {}
+    anchors: set[str] = set()
+    without_fences = re.sub(r"^(```|~~~).*?^\1[ \t]*$", "", markdown, flags=re.M | re.S)
+    for heading in re.findall(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", without_fences, flags=re.M):
+        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
+        slug = re.sub(r"[^\w\- ]", "", text.lower()).replace(" ", "-")
+        seen[slug] = seen.get(slug, -1) + 1
+        anchors.add(f"{slug}-{seen[slug]}" if seen[slug] else slug)
+    return anchors
+
+
+def _broken_links(source: Path, markdown: str, tracked: set[Path]) -> list[str]:
+    """The relative links of one Markdown file that lead to no tracked file or heading."""
+    broken: list[str] = []
+    for match in _LINK.finditer(_CODE.sub("", markdown)):
+        link = next(group for group in match.groups() if group)
+        if re.match(r"[a-z][a-z0-9+.-]*:", link):  # http:, https:, mailto:
+            continue
+        path, _, anchor = unquote(link).partition("#")
+        target = (source.parent / path).resolve() if path else source
+        missing = target not in tracked and not any(target in f.parents for f in tracked)
+        heading = anchor and target.suffix == ".md" and not missing
+        if missing or (heading and anchor not in _anchors(target.read_text(encoding="utf-8"))):
+            broken.append(link)
+    return broken
+
+
+def test_every_relative_link_in_the_markdown_files_resolves() -> None:
+    tracked = {(ROOT / name).resolve() for name in _tracked()}
+    broken = {
+        file.relative_to(ROOT).as_posix(): links
+        for file in sorted(tracked)
+        if file.suffix == ".md" and file.is_file()
+        if (links := _broken_links(file, file.read_text(encoding="utf-8"), tracked))
+    }
+    assert broken == {}
+
+
+def test_a_link_to_a_missing_file_or_heading_is_found(tmp_path: Path) -> None:
+    page, other = tmp_path / "a.md", tmp_path / "docs" / "b.md"
+    other.parent.mkdir()
+    other.write_text("# B\n\n## Known limits\n\n## Known limits\n", "utf-8")
+    text = (
+        "# A `x`: y\n"
+        "[ok](docs/b.md#known-limits) [ok](docs/b.md#known-limits-1) [ok](#a-x-y) [ok](docs) "
+        "[ok](https://example.org/nothing) `[code](gone.md)`\n"
+        "```\n[code](gone.md)\n```\n"
+        "[no](gone.md) [no](docs/b.md#gone) [no](#gone) ![no](gone.png)\n"
+    )
+    page.write_text(text, "utf-8")
+    assert _broken_links(page, text, {page, other}) == [
+        "gone.md",
+        "docs/b.md#gone",
+        "#gone",
+        "gone.png",
+    ]
 
 
 # -- public readiness -----------------------------------------------------------------------------
