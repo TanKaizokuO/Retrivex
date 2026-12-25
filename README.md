@@ -36,16 +36,15 @@ afterwards (needs `pnpm install` in `frontend/` and `pnpm exec playwright instal
 
 ## Screenshots
 
-*Placeholder: no screenshot or recording has been made yet.* To record the 60-second GIF:
+The demo stack, recorded on 2026-12-25: a project and its chunks, a question, a pipeline run and the
+committed benchmark results. The question was picked because the sample documents answer it; the
+answer text comes from the offline stand-in model.
 
-1. `make demo`, open http://127.0.0.1:3000 and sign in with the demo account.
-2. Open the project **Acme demo**. Show its files and chunks (10 s).
-3. Under **Ask the documents**, ask a question about the sample documents. Show the answer, its
-   citations and the trace (20 s). The answer text comes from the stand-in model.
-4. Open the pipeline **Acme question answering** and run it (15 s).
-5. Open **Benchmarks** and show the committed results (15 s).
+![Recording of the demo: files, chunks, a question, a pipeline run and the benchmark results](docs/media/demo.gif)
 
-Save the recording as `docs/media/demo.gif` and put it here in place of this text.
+| Search results with scores | Chunks of a document | Committed results |
+|---|---|---|
+| ![A question and its best passages](docs/media/answer.png) | ![The chunk visualizer](docs/media/chunks.png) | ![The held-out test on the benchmarks page](docs/media/benchmarks.png) |
 
 ## Development
 

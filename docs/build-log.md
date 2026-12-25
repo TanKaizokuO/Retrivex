@@ -2254,3 +2254,8 @@ The owner answered the four open questions of P39b on 2026-12-25:
   inventory table are in `backend/tests/fixtures/spec_feature_ids.txt`, and the test reads that and never skips.
 - The home-directory path test has no exception any more.
 - `scripts/spec-slice.sh` needs `SPEC=/path/to/spec.md`.
+
+Later the same day: `docs/media/` holds a recording and three screenshots of the demo stack (`make demo` from this
+repository, headless Chromium, no page errors), and the README shows them in place of the recording steps.
+- Follow-up seen while recording: at 1440 px, once a run opens the "Last run" panel, the builder's minimap covers the last
+  nodes of the seeded pipeline.
