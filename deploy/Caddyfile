@@ -1,6 +1,6 @@
-# The only published port of the stack. Caddy drops any `X-Forwarded-*` a client sends and writes
-# the address it saw, which the web server and the API then trust. It sets no response or write
-# timeout: job event streams stay open.
+# The only published port of the stack. Caddy drops any `X-Forwarded-*` an untrusted client sends
+# and passes on one address, the client's, which the web server and the API then trust. It sets no
+# response or write timeout: job event streams stay open.
 #
 # This is plain HTTP on the loopback interface, so browsers speak HTTP/1.1 (they use HTTP/2 only
 # with TLS), and at most six requests at a time per origin, one of them for each followed job. For
@@ -23,8 +23,9 @@
 # Then also remove `auto_https off`, publish ports 80 and 443 (and 443/udp) on the `proxy` service
 # instead of 3000, keep its `caddy_data` in a volume, set RETRIVEX_COOKIE_SECURE= (empty) and
 # RETRIVEX_CORS_ORIGINS=https://retrivex.example.org, and change the demo password or turn the
-# demo off. Behind another proxy (a load balancer), list it in `trusted_proxies` under `servers`,
-# or everybody shares its address.
+# demo off. Leave the `:8081` site as it is: the health check uses it, with any name. Behind
+# another proxy (a load balancer), list it in `trusted_proxies` under `servers`, or everybody
+# shares its address.
 {
 	admin off
 	auto_https off
@@ -48,5 +49,15 @@
 	request_body {
 		max_size 502MiB
 	}
+	reverse_proxy web:3000 {
+		# One entry: behind a trusted proxy Caddy would otherwise add that proxy's address
+		# after the client's, and everybody would share it.
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+# For the health check in compose.yaml, inside this container only (never published).
+http://:8081 {
+	bind 127.0.0.1
 	reverse_proxy web:3000
 }

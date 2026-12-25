@@ -21,6 +21,7 @@ Nothing here logs questions, answers or chunk text.
 
 import asyncio
 import logging
+import threading
 import time
 import uuid
 from collections.abc import Mapping, Sequence
@@ -85,6 +86,7 @@ from retrivex.services import (
     evaluation_service,
     pipeline_test,
     query_service,
+    text_limits,
 )
 from retrivex.services.dataset_service import (
     evidence_documents,
@@ -183,6 +185,7 @@ async def _create_run(
 
 async def enqueue_evaluation(
     session: AsyncSession,
+    settings: Settings,
     user: User,
     project: Project,
     dataset: TestDataset,
@@ -192,6 +195,7 @@ async def enqueue_evaluation(
     belongs to another project, or the project has no chunks."""
     await _check_dataset(session, project, dataset)
     await _check_project_ready(session, project)
+    await text_limits.require_text_size(session, settings, project.id, action="evaluate")
     corpus = await project_corpus(session, project.id)
     refuse_ambiguous(evidence_documents(stored_items(dataset)), corpus.ambiguous)
     sides = 2 if body.comparison_config is not None else 1
@@ -214,6 +218,7 @@ async def enqueue_evaluation(
 
 async def enqueue_benchmark(
     session: AsyncSession,
+    settings: Settings,
     user: User,
     project: Project,
     dataset: TestDataset,
@@ -224,6 +229,7 @@ async def enqueue_benchmark(
     run."""
     await _check_dataset(session, project, dataset)
     spec = body.sweep or default_sweep()
+    await text_limits.require_benchmark_size(session, settings, project.id, spec)
     docs, ambiguous = await _corpus_docs(session, project.id)
     if not docs:
         raise AppError(
@@ -633,6 +639,8 @@ async def _run_evaluation(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str
             sides.append(("comparison", EvaluationConfig.model_validate(run.comparison_config)))
 
         golden = stored_items(dataset)
+        # Again: documents can have been added while the run waited.
+        await text_limits.require_text_size(session, settings, project.id, action="evaluate")
         corpus = await project_corpus(session, project.id)
         refuse_ambiguous(evidence_documents(golden), corpus.ambiguous)
         resolution = await anyio.to_thread.run_sync(resolve_items, golden, corpus.texts)
@@ -1107,6 +1115,7 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
             return {"evaluation_id": str(evaluation_id), "status": "deleted"}
         run, project, dataset = loaded
         spec = SweepSpec.model_validate(run.config["sweep"])
+        await text_limits.require_benchmark_size(session, ctx.settings, project.id, spec)
         docs, ambiguous = await _corpus_docs(session, project.id)
         items = stored_items(dataset)
         _refuse_ambiguous_sweep(spec, items, ambiguous)
@@ -1125,6 +1134,9 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
 
     main_loop = asyncio.get_running_loop()
     cancelled = False
+    # Set when this task is cancelled (the worker is stopping): the sweep thread cannot be
+    # cancelled, so it ends at its next cell.
+    stopped = threading.Event()
 
     async def record(p: SweepProgress) -> None:
         nonlocal cancelled
@@ -1141,8 +1153,15 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
 
     def on_progress(p: SweepProgress) -> None:  # runs in the sweep thread
         # Waited for, so that no further cell runs, and pays, after a cancel.
-        asyncio.run_coroutine_threadsafe(record(p), main_loop).result()
-        if cancelled:
+        if not stopped.is_set():
+            recording = asyncio.run_coroutine_threadsafe(record(p), main_loop)
+            while not stopped.is_set():  # a loop that is stopping may never run it
+                try:
+                    recording.result(timeout=0.5)
+                    break
+                except TimeoutError:
+                    continue
+        if cancelled or stopped.is_set():
             raise JobCancelledError(str(ctx.job_id))
 
     def sweep_thread() -> Any:
@@ -1160,7 +1179,11 @@ async def _run_benchmark(ctx: JobContext, evaluation_id: uuid.UUID) -> dict[str,
 
         return asyncio.run(go())
 
-    sweep_run = await anyio.to_thread.run_sync(sweep_thread)
+    try:
+        sweep_run = await anyio.to_thread.run_sync(sweep_thread)
+    except asyncio.CancelledError:
+        stopped.set()
+        raise
     await ctx.raise_if_cancelled()
 
     document = await anyio.to_thread.run_sync(

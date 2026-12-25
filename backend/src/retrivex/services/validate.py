@@ -23,7 +23,13 @@ from retrivex.errors import AppError, ErrorCode
 from retrivex.jobs import queue
 from retrivex.jobs.worker import JobContext, register
 from retrivex.providers.errors import ProviderError, ProviderUnavailable
-from retrivex.services import dataset_service, embedding_service, project_jobs, query_service
+from retrivex.services import (
+    dataset_service,
+    embedding_service,
+    project_jobs,
+    query_service,
+    text_limits,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +114,7 @@ async def validate_project(
     (every query failed to embed). Failed queries are counted and listed by reason in `errors`
     and are not part of the hit rate."""
     model_id, _ = query_service.resolve_model(project, None, settings)
+    await text_limits.require_text_size(session, settings, project.id, action="test")
     corpus = await dataset_service.project_corpus(session, project.id)
     texts, names = corpus.texts, corpus.names_by_id()
     if not texts:
@@ -160,8 +167,12 @@ async def validate_project(
     )
 
 
-async def enqueue_validation(session: AsyncSession, user: User, project: Project) -> uuid.UUID:
-    """409 while a self-test of the project is queued or running."""
+async def enqueue_validation(
+    session: AsyncSession, settings: Settings, user: User, project: Project
+) -> uuid.UUID:
+    """409 while a self-test of the project is queued or running, 400 when it has too much
+    text."""
+    await text_limits.require_text_size(session, settings, project.id, action="test")
     await project_jobs.refuse_second_job(
         session, project.id, JOB_KIND, "A self-test of this project is already queued or running"
     )

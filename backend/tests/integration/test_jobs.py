@@ -287,3 +287,23 @@ async def test_worker_cli_once(client, app, signup, user_id_of, database_url, mo
     assert res.exit_code == 0, res.output
     assert "ran 1 job(s)" in res.output
     assert (await _row(app, jid))["status"] == "completed"
+
+
+async def test_an_owner_with_nothing_running_is_claimed_first(  # type: ignore[no-untyped-def]
+    client, app, signup, user_id_of
+) -> None:
+    # covers: X-JOB-01. One user's queue must not keep another's job out of the free loop.
+    busy = await user_id_of(await signup())
+    idle = await user_id_of(await signup("b@example.com"))
+    queued = [await _enqueue(app, busy) for _ in range(3)]
+    other = await _enqueue(app, idle)
+
+    async def take(name: str) -> uuid.UUID:
+        async with app.state.sessionmaker() as session:
+            job = await queue.claim(session, name)
+        assert job is not None
+        return job.id
+
+    # Nobody runs anything: the oldest job. Then the owner who has nothing running goes first,
+    # and when both have one, the oldest again.
+    assert [await take(n) for n in "abc"] == [queued[0], other, queued[1]]

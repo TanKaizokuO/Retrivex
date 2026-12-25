@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,7 @@ from retrivex.db.models.user import User
 from retrivex.db.session import create_engine, create_sessionmaker
 from retrivex.demo import DEFAULT_DEMO_PASSWORD, DEMO_EMAIL
 from retrivex.jobs import queue
-from retrivex.services import demo_seed
+from retrivex.services import demo_seed, users
 
 
 def _settings(database_url: str, tmp_path: Path, **overrides: Any) -> Settings:
@@ -115,6 +116,43 @@ async def test_seeds_every_part_offline_then_changes_nothing(
     before = await _read(settings, _state)
     assert (await demo_seed.seed_demo(settings)).status == "present"
     assert await _read(settings, _state) == before
+
+
+async def test_the_seed_runs_and_waits_for_its_own_jobs_only(
+    database_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The demo account may have jobs of its own: the seed neither takes them nor waits for them
+    (a stack that restarts would not come up while one of them runs)."""
+    settings = _settings(database_url, tmp_path)
+    monkeypatch.setattr(demo_seed, "JOB_WAIT_SECONDS", 60.0)
+
+    async def own_jobs(session: AsyncSession) -> list[uuid.UUID]:
+        user = await users.create_user(session, DEMO_EMAIL, DEFAULT_DEMO_PASSWORD)
+        project = Project(owner_id=user.id, name="Mine")
+        session.add(project)
+        await session.commit()
+        later = datetime.now(UTC) + timedelta(days=1)
+        jobs = [
+            await queue.enqueue(
+                session,
+                owner_id=user.id,
+                kind="elsewhere",
+                payload={"project_id": str(project.id)},
+                run_after=run_after,
+            )
+            for run_after in (None, later)
+        ]
+        return [job.id for job in jobs]
+
+    mine = await _read(settings, own_jobs)
+    report = await demo_seed.seed_demo(settings)
+    assert report.status == "seeded"
+
+    async def read(session: AsyncSession) -> list[tuple[str, int]]:
+        jobs = [await session.get_one(Job, job_id) for job_id in mine]
+        return [(job.status, job.attempts) for job in jobs]
+
+    assert await _read(settings, read) == [("queued", 0), ("queued", 0)]
 
 
 async def test_half_finished_seed_is_made_again_and_reset_does_the_same(
@@ -236,6 +274,7 @@ async def test_commands(database_url: str, tmp_path: Path, monkeypatch: pytest.M
         assert seeded.exit_code == 0 and "9 documents" in seeded.output, seeded.output
         again = await run("seed-demo")
         assert again.exit_code == 0 and "already there" in again.output
+        monkeypatch.setattr("retrivex.cli.MIGRATE_WAIT_SECONDS", 0.0, raising=False)
         down = await run(
             "migrate", RETRIVEX_DATABASE_URL="postgresql+asyncpg://u:Zq9-hidden@127.0.0.1:1/x"
         )

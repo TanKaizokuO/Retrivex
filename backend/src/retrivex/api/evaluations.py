@@ -76,7 +76,7 @@ async def create_evaluation(
             evaluation_runs.check_run_models(settings, config)
             calls += evaluation_runs.evaluation_calls(settings, project, len(dataset.items), config)
     await request.app.state.usage.require(user.id, calls)
-    run = await evaluation_runs.enqueue_evaluation(session, user, project, dataset, body)
+    run = await evaluation_runs.enqueue_evaluation(session, settings, user, project, dataset, body)
     return evaluation_out(run)
 
 

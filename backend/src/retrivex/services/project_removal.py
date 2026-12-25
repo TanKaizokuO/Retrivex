@@ -16,10 +16,15 @@ async def delete_project(session: AsyncSession, settings: Settings, project: Pro
     its documents. Commits."""
     owner_id, project_id = project.owner_id, project.id
     await project_jobs.cancel_project_jobs(session, project_id)
+    # Documents before the project row (`services.quota`), so that the cascade cannot deadlock
+    # with a transaction that is writing one of them.
     keys = list(
         (
             await session.execute(
-                select(Document.file_path).where(Document.project_id == project_id)
+                select(Document.file_path)
+                .where(Document.project_id == project_id)
+                .order_by(Document.id)
+                .with_for_update()
             )
         ).scalars()
     )

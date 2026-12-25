@@ -76,9 +76,10 @@ goes; where a fix is partial or a part was left out, that is said.
 - **Now:** a job queue in PostgreSQL with leases, retries, cancel, resume and a progress stream.
 - **Tests:** `backend/tests/integration/test_jobs.py::test_stale_running_job_is_requeued`,
   `backend/tests/integration/test_pipeline_runs.py::test_a_run_whose_worker_dies_fails_and_the_old_claim_writes_nothing`,
-  `backend/tests/integration/test_job_events.py::test_sse_progress_then_completed`
-- **Limit:** the worker does not handle `SIGTERM`. A job running at a restart waits for its lease
-  to expire, and a job with one attempt fails.
+  `backend/tests/integration/test_job_events.py::test_sse_progress_then_completed`,
+  `backend/tests/integration/test_worker_stop.py::test_sigterm_stops_the_worker_process_and_requeues`
+- **Limit:** a worker that is killed, not stopped, leaves its job until the lease expires, and a job
+  with one attempt then fails.
 
 ### 8. Evaluation could not run from start to end
 

@@ -478,6 +478,40 @@ async def test_cancel_while_running(
     assert (await job_of(client, headers, accepted["job_id"]))["status"] == "cancelled"
 
 
+async def test_a_run_whose_worker_is_stopped_goes_on_from_its_finished_nodes(
+    client: httpx.AsyncClient,
+    app: FastAPI,
+    settings: Settings,
+    worker: Worker,
+    env: tuple[Headers, str],
+) -> None:
+    """A restart of the worker (`docker stop`) does not fail the run or repeat paid nodes."""
+    headers, project = env
+    pipeline = await create(client, headers, linear(), project)
+    accepted = (await start(client, headers, pipeline)).json()
+    with pytest.MonkeyPatch.context() as patch:
+        running = hold_generator(patch)
+        stopped = Worker(app.state.sessionmaker, settings, handlers=worker.handlers)
+        stopped.start(1)
+        await asyncio.wait_for(running.wait(), 30)
+        await asyncio.wait_for(stopped.stop(), 30)
+    job = await job_of(client, headers, accepted["job_id"])
+    assert (job["status"], job["error"]) == ("queued", None)
+    before = await read(client, headers, pipeline, accepted["run_id"])
+    assert before["status"] == "running"
+    done = {i: s for i, s in before["node_states"].items() if s["status"] == "completed"}
+    assert done
+
+    await worker.run_until_idle()
+    after = await read(client, headers, pipeline, accepted["run_id"])
+    assert after["status"] == "completed", after["error"]
+    assert set(statuses(after).values()) == {"completed"}
+    # Not run again: a node that is carries the time of its new start.
+    assert {i: after["node_states"][i]["started_at"] for i in done} == {
+        i: s["started_at"] for i, s in done.items()
+    }
+
+
 async def test_a_run_whose_worker_dies_fails_and_the_old_claim_writes_nothing(
     client: httpx.AsyncClient, app: FastAPI, settings: Settings, worker: Worker, env: Any
 ) -> None:

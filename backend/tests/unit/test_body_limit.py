@@ -24,6 +24,7 @@ from retrivex.body_limit import (
     upload_kind,
 )
 from retrivex.config import Settings
+from retrivex.ingest.validation import UploadRejected
 from retrivex.main import create_app
 
 UPLOAD_PATHS = (
@@ -456,3 +457,75 @@ def test_a_slow_upload_has_as_long_as_the_web_server_gives_it() -> None:
     # `frontend/server-preload.mjs` allows a request 3600 s; a slow upload within the size
     # limits needs more than the 600 s it used to get.
     assert Settings(environment="test").upload_body_timeout_seconds == 3600
+
+
+def counted(receive: Receive) -> tuple[Receive, list[int]]:
+    """`receive`, with the number of bytes it has handed out."""
+    total = [0]
+
+    async def counting() -> dict[str, Any]:
+        message = await receive()
+        total[0] += len(message.get("body", b""))
+        return dict(message)
+
+    return counting, total
+
+
+@pytest.mark.parametrize("refusal", ["too_many_uploads", "quota_exceeded"])
+async def test_a_refused_upload_of_a_signed_in_user_is_read_before_the_answer(
+    signed_in: uuid.UUID, monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    """A client that is still sending when the connection closes never sees the answer."""
+    api = Stubbed(read_all, max_concurrent_uploads_per_user=1)
+    if refusal == "too_many_uploads":
+        api.slots[signed_in] = 1
+    else:
+
+        async def full(*_: object) -> None:
+            raise UploadRejected(413, "quota_exceeded", "No room")
+
+        monkeypatch.setattr(body_limit_module.quota, "require_room", full)
+    receive, read = counted(body_of(*[b"x" * 1000] * 20))
+    read_at_answer: list[int] = []
+    sent: Messages = []
+
+    async def send(message: dict[str, Any]) -> None:
+        read_at_answer.append(read[0])
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "app": api.owner,
+        "method": "POST",
+        "path": DOCUMENTS,
+        "root_path": "",
+        "query_string": b"",
+        "headers": [],
+    }
+    await api.app(scope, receive, send)
+    assert error_of(sent)["details"] == {"reason": refusal}
+    assert read_at_answer[0] == 20_000
+    assert headers_of(sent)["connection"] == "close"
+
+
+@pytest.mark.parametrize(
+    "stalling", [{"body_idle_timeout_seconds": 0.1}, {"upload_body_timeout_seconds": 0.1}]
+)
+async def test_the_reading_of_a_refused_body_is_timed(
+    signed_in: uuid.UUID, stalling: dict[str, float]
+) -> None:
+    api = Stubbed(read_all, max_concurrent_uploads_per_user=1, **stalling)
+    api.slots[signed_in] = 1
+    sent = await asyncio.wait_for(api.call(DOCUMENTS, body_of(b"x", then_stall=True)), 5)
+    assert status_of(sent) == 429
+
+
+async def test_the_reading_of_a_refused_body_is_bounded_by_size(signed_in: uuid.UUID) -> None:
+    api = Stubbed(
+        read_all, max_concurrent_uploads_per_user=1, max_upload_size_mb=1, zip_max_total_mb=1
+    )
+    api.slots[signed_in] = 1
+    receive, read = counted(body_of(*[b"x" * MB] * 10))
+    sent = await api.call(DOCUMENTS, receive)
+    assert status_of(sent) == 429
+    assert read[0] == 3 * MB  # just past the 2 MB an upload may be

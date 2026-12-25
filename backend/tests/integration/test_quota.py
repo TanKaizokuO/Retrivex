@@ -19,6 +19,7 @@ from sqlalchemy import update
 
 from retrivex.bench import synth
 from retrivex.config import Settings
+from retrivex.db.models.dataset import TestDataset
 from retrivex.db.models.document import Document
 from retrivex.ingest import processing
 from retrivex.ingest.extraction import Extraction
@@ -223,8 +224,8 @@ async def test_two_datasets_at_once_cannot_both_take_the_last_place(
     assert (await create(client, headers)).status_code == 201
     count = quota.require_dataset_room
 
-    async def slow_count(*args: Any) -> None:
-        await count(*args)
+    async def slow_count(*args: Any, **kwargs: Any) -> None:
+        await count(*args, **kwargs)
         await asyncio.sleep(0.2)
 
     monkeypatch.setattr(quota, "require_dataset_room", slow_count)
@@ -317,12 +318,12 @@ async def test_reprocessing_does_not_count_the_old_text_again(
 
 
 async def synthesis_project(
-    client: httpx.AsyncClient, headers: dict[str, str], app: FastAPI
+    client: httpx.AsyncClient, headers: dict[str, str], app: FastAPI, text: str = ""
 ) -> str:
     """A project with one processed document; returns its synthesize URL."""
     made = await client.post("/api/v1/projects", json={"name": "p"}, headers=headers)
     path = f"/api/v1/projects/{made.json()['id']}"
-    text = "The service listens on port 7420. Backups run every night at two o'clock. " * 20
+    text = text or "The service listens on port 7420. Backups run every night at two o'clock. " * 20
     sent = await client.post(
         f"{path}/documents", files={"file": ("a.txt", text.encode())}, headers=headers
     )
@@ -349,8 +350,12 @@ async def test_synthesis_asks_for_room_before_its_first_model_call(
     url = await synthesis_project(client, headers, app)
     queued = await client.post(url, json={"mode": "llm"}, headers=headers)
     assert queued.status_code == 202, queued.text
-    for _ in range(2):  # the room goes while the job waits
-        assert (await create(client, headers)).status_code == 201
+    async with app.state.sessionmaker() as session:  # the room goes while the job waits
+        owner = uuid.UUID((await client.get("/api/v1/auth/me", headers=headers)).json()["id"])
+        session.add_all(
+            TestDataset(owner_id=owner, name="d", items=[ITEM], source="manual") for _ in range(2)
+        )
+        await session.commit()
 
     called = False
     generate = synth.generate_with_llm
@@ -371,3 +376,54 @@ async def test_synthesis_asks_for_room_before_its_first_model_call(
     assert job["status"] == "failed"
     assert "2 datasets" in job["error"]
     assert not called
+
+
+async def test_a_queued_synthesis_keeps_its_place_from_other_datasets(
+    client: httpx.AsyncClient, signup: Any, app: FastAPI
+) -> None:
+    headers = await signup()
+    # Sentences that are not repeated, so that questions can be written on them.
+    text = " ".join(f"The service number {i} listens on port {7000 + i}." for i in range(30))
+    url = await synthesis_project(client, headers, app, text)
+    assert (await create(client, headers)).status_code == 201
+    queued = await client.post(url, json={}, headers=headers)
+    assert queued.status_code == 202, queued.text
+    assert_dataset_limit(await create(client, headers))
+    imported = await client.post(
+        f"{DATASETS}/import",
+        files={"file": ("g.jsonl", json.dumps(ITEM).encode())},
+        data={"name": "imported"},
+        headers=headers,
+    )
+    assert_dataset_limit(imported)
+
+    # The job's own place is not counted against it.
+    worker = Worker(
+        app.state.sessionmaker,
+        app.state.settings,
+        handlers={dataset_service.JOB_KIND: dataset_service.synthesize_dataset},
+    )
+    await worker.run_until_idle()
+    job = (await client.get(f"/api/v1/jobs/{queued.json()['job_id']}", headers=headers)).json()
+    assert job["status"] == "completed", job
+
+
+async def test_reprocessing_to_the_same_text_keeps_it_over_the_limit(
+    client: httpx.AsyncClient, signup: Any, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stored text is compressed and new text counts by its length, so the same text again must
+    not be measured as new."""
+    headers = await signup()
+    extracts(monkeypatch, "word " * (140 * KB))  # 700 KB, stored in a few
+    first = await upload(client, headers, 10, "a.txt")
+    worker = processing_worker(app)
+    await worker.run_until_idle()
+    did = first.json()["id"]
+    assert (await document(client, headers, did))["status"] == "ready"
+    # Still stored: the text takes little room. With it measured again, the two would not fit.
+    assert (await upload(client, headers, 500 * KB, "b.txt")).status_code == 201
+
+    assert (await client.post(f"{D}/{did}/reprocess", headers=headers)).status_code == 202
+    await worker.run_until_idle()
+    after = await document(client, headers, did)
+    assert after["status"] == "ready", after

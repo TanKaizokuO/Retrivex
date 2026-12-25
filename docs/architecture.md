@@ -25,9 +25,9 @@ flowchart LR
     worker -.only when configured.-> providers
 ```
 
-- **Caddy** is the only service with a published port (`127.0.0.1:3000` by default). It replaces
-  any `X-Forwarded-*` header a client sends, refuses bodies over 502 MiB and sets no response
-  timeout, so that job event streams stay open.
+- **Caddy** is the only service with a published port (`127.0.0.1:3000` by default). It drops
+  any `X-Forwarded-*` header an untrusted client sends and passes on one client address, refuses
+  bodies over 502 MiB and sets no response timeout, so that job event streams stay open.
 - **web** is the Next.js app. A route handler passes every `/api/v1/*` request on to the API; the
   API address is read when the server runs, not when it is built (D26). The browser never calls
   the API directly.
@@ -68,12 +68,14 @@ the same kind of child process.
 
 The job queue is a table in the same database (`jobs`, D2). There is no separate message broker.
 
-- A worker claims the oldest runnable job with `SELECT ... FOR UPDATE SKIP LOCKED` and gets a
-  lease token that is new for every claim.
+- A worker claims a runnable job with `SELECT ... FOR UPDATE SKIP LOCKED` and gets a lease token
+  that is new for every claim. Users with nothing running go first, then the oldest job.
 - While the job runs, the worker renews the lease every 15 seconds. All writes to the job name the
   lease, so a worker that lost a job cannot overwrite its state.
 - A job whose lease is older than 60 seconds goes back to the queue. When its attempts are used
   up it is marked failed.
+- A worker that is stopped (`SIGTERM`) puts its running jobs back in the queue at once and does not
+  count the attempt. They start again from the beginning; a pipeline run keeps its finished nodes.
 - A job may be tried up to 3 times with growing pauses. Jobs that would spend model calls again,
   such as analyses, evaluations, benchmarks and pipeline runs, get one attempt.
 - The browser follows a job with server-sent events (`GET /api/v1/jobs/{id}/events`, D3). The API
@@ -91,8 +93,8 @@ killed when it passes its limit or the request is cancelled.
 | Analysis | texts over 200,000 characters | 300 s, 2048 MB, 2 at a time | 1024 MB, 1 at a time |
 | Chunking without a model | texts over 200,000 characters | 120 s, 2048 MB, in the same 2 places | 1024 MB |
 
-The numbers "at a time" are per server process. One user can hold one analysis or chunking child
-at a time; a request that waits more than 30 seconds for one gets 429.
+The numbers "at a time" are per server process. One user can hold one extraction child and one
+analysis or chunking child at a time; a request that waits more than 30 seconds for one gets 429.
 
 ## Embedding storage
 
@@ -146,22 +148,20 @@ These are known and not fixed. The [build log](build-log.md) has the measurement
 
 **Jobs and concurrency.**
 
-- The worker does not handle `SIGTERM`. A job that was running when it stopped starts again only
-  after its lease expires, and a job with one attempt fails.
-- A job that waits for its owner's child process keeps a worker slot.
-- A request waits for an extraction slot without a time limit, and one user can hold several.
-- Deleting a project locks the project and then its documents, so it can deadlock with work on
-  those documents.
+- A worker that is killed, not stopped, leaves its jobs until their leases expire, and a job with
+  one attempt then fails.
+- A job that starts again after a stop pays again for the model calls it repeats.
+- A job that waits for its owner's child process keeps a worker slot, and one user can fill every
+  worker slot while nobody else is waiting. Long jobs are not interrupted for others.
+- A benchmark started in the app is refused when the project's text times its chunkers and
+  embedding models counts as more than 10 MB (`RETRIVEX_BENCHMARK_MAX_TEXT_MB`), because the worker
+  holds every chunk and vector in memory. The count is an estimate. Evaluations, self-tests and
+  question synthesis are refused above 100 MB of text.
+- Creating or importing a dataset loads all text of its project in the API process, with no limit
+  but the user's storage limit.
 - Semantic and contextual chunking call models, so they run in a thread, not in a child. The first
   split before the first model call has no time limit. With the optional NLI classifier the
   analysis child has no memory limit.
-
-**Web server.**
-
-- The web server keeps the memory that a large batch upload took: about 1.1 GB after two 495 MB
-  batches at once. The container limit is 1.5 GB.
-- When the API refuses an upload before reading it, the web server sometimes answers 502 instead
-  of passing on the refusal.
 
 **Deployment.**
 

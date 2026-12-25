@@ -28,11 +28,11 @@ from retrivex.jobs import queue
 from retrivex.jobs.worker import JobContext, register
 from retrivex.providers.llm.base import get_llm
 from retrivex.schemas.datasets import SynthesizeRequest, UnresolvedEvidence
-from retrivex.services import project_jobs, quota
+from retrivex.services import project_jobs, quota, text_limits
 
 logger = logging.getLogger(__name__)
 
-JOB_KIND = "dataset.synthesize"
+JOB_KIND = quota.SYNTHESIS_KIND
 DEFAULT_NAME = "Synthetic questions"
 MAX_NAMES_LISTED = 10
 
@@ -138,7 +138,9 @@ async def enqueue_synthesis(
     project: Project,
     body: SynthesizeRequest,
 ) -> uuid.UUID:
-    """400 when the project has no extracted text; 409 while a synthesis of it is running."""
+    """400 when the project has no extracted text or too much; 409 while a synthesis of it is
+    running."""
+    await text_limits.require_text_size(session, settings, project.id, action="write questions on")
     if not await project_texts(session, project.id):
         raise AppError(ErrorCode.BAD_REQUEST, "The project has no processed documents")
     # Under the lock, so that two requests cannot both take the last place.
@@ -169,6 +171,26 @@ def resolve_mode(mode: str, provider: str) -> str:
     return mode
 
 
+def _stored_result(
+    ctx: JobContext, stored: TestDataset, project_id: uuid.UUID, n: int
+) -> dict[str, Any]:
+    """The result of a job whose dataset an earlier run of it stored. What that run spent went
+    with it, so it is left out."""
+    provider = get_llm(ctx.settings).provider
+    mode = resolve_mode(str(ctx.payload.get("mode", "auto")), provider)
+    return {
+        "dataset_id": str(stored.id),
+        "project_id": str(project_id),
+        "name": stored.name,
+        "requested": n,
+        "count": len(stored.items),
+        "status": "ok" if len(stored.items) >= n else "partial",
+        "mode": mode,
+        "provider": provider if mode == "llm" else "offline",
+        "errors": [],
+    }
+
+
 @register(JOB_KIND)
 async def synthesize_dataset(ctx: JobContext) -> dict[str, Any] | None:
     """Payload `{project_id, n, mode, name}`.
@@ -180,9 +202,17 @@ async def synthesize_dataset(ctx: JobContext) -> dict[str, Any] | None:
     project_id = uuid.UUID(str(ctx.payload["project_id"]))
     n = int(ctx.payload["n"])
     name = str(ctx.payload.get("name") or DEFAULT_NAME)
+    # One dataset per job, also when a stopped worker's job runs again.
+    dataset_id = uuid.uuid5(ctx.job_id, "dataset")
     async with ctx.sessionmaker() as session:
+        stored = await session.get(TestDataset, dataset_id)
+        if stored is not None:
+            return _stored_result(ctx, stored, project_id, n)
         # Before anything is paid for; the place is taken only when the questions are stored.
         await quota.require_dataset_room(session, ctx.settings, ctx.owner_id)
+        await text_limits.require_text_size(
+            session, ctx.settings, project_id, action="write questions on"
+        )
         corpus = await project_corpus(session, project_id)
         groups = {
             doc: str(group)
@@ -228,8 +258,11 @@ async def synthesize_dataset(ctx: JobContext) -> dict[str, Any] | None:
     async with ctx.sessionmaker() as session:
         # The questions are already paid for and the job has one attempt: wait longer than a
         # request does.
-        await quota.reserve_dataset(session, ctx.settings, ctx.owner_id, wait_seconds=60)
+        await quota.reserve_dataset(
+            session, ctx.settings, ctx.owner_id, wait_seconds=60, own_job=ctx.job_id
+        )
         dataset = TestDataset(
+            id=dataset_id,
             owner_id=ctx.owner_id,
             project_id=project_id,
             name=name,

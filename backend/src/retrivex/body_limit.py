@@ -12,6 +12,9 @@ dependency, so both checks have to happen here:
 - so is an upload that stores documents when its user is at a storage limit;
 - one more than the uploads a user may have in flight, stored or only analysed, is 429 (counted
   per server process);
+- what a signed-in user sends is read and thrown away before such a refusal is answered, so that
+  a client still sending gets the answer rather than a reset connection. An unsigned request is
+  refused without reading;
 - a body that pauses too long, or takes too long as a whole, is 408. Timing stops with the last
   byte: an event stream then waits in `receive()` for the disconnect as long as it likes.
 
@@ -132,14 +135,18 @@ class BodyLimitMiddleware:
                     if storing:
                         await quota.require_room(session, settings, user_id)
             except AppError as exc:
-                await _refuse(scope, receive, send, exc)
+                await _refuse_upload(scope, receive, send, exc, settings, signed_in=user_id)
                 return
             except UploadRejected as exc:
-                await _refuse(scope, receive, send, _rejected(exc))
+                await _refuse_upload(
+                    scope, receive, send, _rejected(exc), settings, signed_in=user_id
+                )
                 return
         declared = request.headers.get("content-length", "")
         if declared.isdecimal() and int(declared) > limit:
-            await _refuse(scope, receive, send, too_large(limit))
+            await _refuse_upload(
+                scope, receive, send, too_large(limit), settings, signed_in=user_id
+            )
             return
 
         total = (
@@ -153,7 +160,9 @@ class BodyLimitMiddleware:
             return
         slots: dict[uuid.UUID, int] = scope["app"].state.upload_slots
         if slots.get(user_id, 0) >= settings.max_concurrent_uploads_per_user:
-            await _refuse(scope, receive, send, _too_many_uploads())
+            await _refuse_upload(
+                scope, receive, send, _too_many_uploads(), settings, signed_in=user_id
+            )
             return
         slots[user_id] = slots.get(user_id, 0) + 1
         try:
@@ -271,6 +280,49 @@ def _invalid_size(limit: int) -> AppError:
         f"The request body exceeds the limit of {limit // 1024} KB",
         details={"reason": "request_too_large"},
     )
+
+
+async def _refuse_upload(
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+    error: AppError,
+    settings: Settings,
+    *,
+    signed_in: uuid.UUID | None,
+) -> None:
+    """`_refuse`, after reading a signed-in user's body. It holds no upload slot and no database
+    connection meanwhile, and it is bounded: by the largest upload any route takes, and by the
+    times an accepted upload has."""
+    if signed_in is not None:
+        await _discard(
+            scope,
+            receive,
+            body_limit(settings, Upload.MANY),
+            settings.body_idle_timeout_seconds,
+            settings.upload_body_timeout_seconds,
+        )
+    await _refuse(scope, receive, send, error)
+
+
+async def _discard(
+    scope: Scope, receive: Receive, limit: int, idle_seconds: float, total_seconds: float
+) -> None:
+    """Read the body and keep nothing of it. One that says it is longer than `limit` is left."""
+    declared = Request(scope).headers.get("content-length", "")
+    if declared.isdecimal() and int(declared) > limit:
+        return
+    received = 0
+    with anyio.move_on_after(total_seconds):
+        while received <= limit:
+            message: Message | None = None
+            with anyio.move_on_after(idle_seconds):
+                message = await receive()
+            if message is None or message["type"] != "http.request":
+                return
+            received += len(message.get("body", b""))
+            if not message.get("more_body", False):
+                return
 
 
 async def _refuse(scope: Scope, receive: Receive, send: Send, error: AppError) -> None:

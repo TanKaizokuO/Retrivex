@@ -4,7 +4,13 @@
  * Bodies stream both ways; the API enforces their sizes. Bodies, cookies and query strings are
  * never logged, and no answer built here names the upstream or repeats an internal error.
  */
+import http, { type IncomingMessage } from "node:http";
+import https from "node:https";
 import { isIP } from "node:net";
+import { pipeline, Readable, Transform } from "node:stream";
+import { buffer } from "node:stream/consumers";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import { createBrotliDecompress, createUnzip } from "node:zlib";
 
 export type ProxyEnv = Readonly<Record<string, string | undefined>>;
 
@@ -17,6 +23,10 @@ const DEFAULT_API_URL = "http://127.0.0.1:8000";
 /** Also the longest wait `fetch` itself allows for response headers. */
 const DEFAULT_TIMEOUT_SECONDS = 300;
 const SESSION_PROBE_MS = 5000;
+/** As long as `fetch` waits for a connection. */
+const CONNECT_TIMEOUT_MS = 10_000;
+/** Statuses whose answer has no body. */
+const NULL_BODY = [101, 103, 204, 205, 304];
 
 const REQUEST_HEADERS = [
   "accept",
@@ -59,8 +69,8 @@ export const UPLOAD_INTERRUPTED =
 export const REQUEST_INTERRUPTED =
   "The request was interrupted. It may be over the size limit.";
 const UNREACHABLE = "The API could not be reached.";
-/** The client's body ended before its Content-Length: the API did not break it off. */
-const SHORT_BODY = "UND_ERR_REQ_CONTENT_LENGTH_MISMATCH";
+/** The client's body does not match its Content-Length: the API did not break it off. */
+const WRONG_LENGTH = "ERR_BODY_LENGTH_MISMATCH";
 
 function refuse(status: number, code: string, message: string): Response {
   const requestId = crypto.randomUUID();
@@ -185,11 +195,118 @@ function upstreamHeaders(request: Request, env: ProxyEnv): Headers {
   return headers;
 }
 
+/** `fetch` puts the reason in `cause`; `http.request` raises it as it is. */
 function errorCode(error: unknown): string | undefined {
-  const cause = (error as { cause?: unknown } | null)?.cause as
-    | { code?: string; errors?: { code?: string }[] }
-    | undefined;
-  return cause?.code ?? cause?.errors?.[0]?.code;
+  type Coded = { code?: string; errors?: { code?: string }[] };
+  const outer = error as (Coded & { cause?: Coded }) | null;
+  const reason = outer?.cause ?? outer;
+  return reason?.code ?? reason?.errors?.[0]?.code;
+}
+
+/** The API never compresses (`accept-encoding: identity`); decoded all the same, as `fetch` does. */
+function decoded(incoming: IncomingMessage): Readable {
+  const encoding = incoming.headers["content-encoding"];
+  const decoder =
+    encoding === "br"
+      ? createBrotliDecompress()
+      : encoding === "gzip" || encoding === "deflate"
+        ? createUnzip()
+        : null;
+  return decoder ? pipeline(incoming, decoder, () => {}) : incoming;
+}
+
+async function received(incoming: IncomingMessage): Promise<Response> {
+  const headers = new Headers();
+  for (let at = 0; at < incoming.rawHeaders.length; at += 2) {
+    headers.append(incoming.rawHeaders[at]!, incoming.rawHeaders[at + 1]!);
+  }
+  const status = incoming.statusCode!;
+  let body: BodyInit | null = null;
+  if (NULL_BODY.includes(status)) {
+    incoming.resume();
+  } else if (status >= 400) {
+    // A refusal can come while the body is still being sent, and the connection then breaks:
+    // take the whole answer at once.
+    body = new Uint8Array(await buffer(decoded(incoming)));
+  } else {
+    body = Readable.toWeb(decoded(incoming)) as ReadableStream<Uint8Array>;
+  }
+  return new Response(body, { status, headers });
+}
+
+/**
+ * A request with a body. `fetch` takes the body as fast as the client sends it and holds what
+ * the API has not read yet, so large uploads filled this server's memory; `pipeline` reads only
+ * as fast as the API does. `passed` is called once the whole body has been passed on.
+ */
+function sendBody(
+  target: URL,
+  method: string,
+  headers: Headers,
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  passed: () => void,
+): Promise<Response> {
+  const declared = headers.get("content-length");
+  const sent: Record<string, string> = Object.fromEntries(headers);
+  // Exactly one framing header. With neither, Node sends a DELETE's body unframed, which the
+  // API would read as the next request.
+  if (declared === null) sent["transfer-encoding"] = "chunked";
+
+  let length = 0;
+  const wrongLength = () =>
+    Object.assign(new Error("wrong body length"), { code: WRONG_LENGTH });
+  const counted = new Transform({
+    transform(chunk: Uint8Array, _, done) {
+      length += chunk.length;
+      if (declared !== null && length > Number(declared)) done(wrongLength());
+      else done(null, chunk);
+    },
+    flush(done) {
+      if (declared !== null && length !== Number(declared)) done(wrongLength());
+      else {
+        passed();
+        done();
+      }
+    },
+  });
+
+  return new Promise((resolve, reject) => {
+    let answered = false;
+    // A new connection each time: a kept one that the API has just closed would fail an upload.
+    const outgoing = (target.protocol === "https:" ? https : http).request(
+      target,
+      { method, headers: sent, signal, agent: false },
+    );
+    const connecting = setTimeout(
+      () =>
+        outgoing.destroy(
+          Object.assign(new Error("connect timeout"), { code: "ETIMEDOUT" }),
+        ),
+      CONNECT_TIMEOUT_MS,
+    );
+    const failed = (error: Error) => {
+      clearTimeout(connecting);
+      // After the answer, a broken upload is how a refusal ends.
+      if (!answered) reject(error);
+    };
+    outgoing.on("socket", (socket) =>
+      socket.once("connect", () => clearTimeout(connecting)),
+    );
+    outgoing.on("response", (incoming) => {
+      answered = true;
+      clearTimeout(connecting);
+      received(incoming).then(resolve, reject);
+    });
+    outgoing.on("error", failed);
+    outgoing.flushHeaders();
+    pipeline(
+      Readable.fromWeb(body as NodeReadableStream<Uint8Array>),
+      counted,
+      outgoing,
+      (error) => error && failed(error),
+    );
+  });
 }
 
 function relay(method: string, upstream: Response): Response {
@@ -313,25 +430,28 @@ export async function proxyRequest(
       (seconds > 0 ? seconds : DEFAULT_TIMEOUT_SECONDS) * 1000,
     );
   };
-  let body: ReadableStream<Uint8Array> | undefined;
-  if (request.body) {
-    body = request.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({ flush: startTimer }),
-    );
-  } else {
-    startTimer();
-  }
+  if (!request.body) startTimer();
 
   try {
-    const upstream = await fetch(target, {
-      method,
-      headers: upstreamHeaders(request, env),
-      body,
-      duplex: "half",
-      signal: AbortSignal.any([request.signal, timeout.signal]),
-      redirect: "manual",
-      cache: "no-store",
-    } as RequestInit);
+    const headers = upstreamHeaders(request, env);
+    const signal = AbortSignal.any([request.signal, timeout.signal]);
+    // Neither follows a redirect.
+    const upstream = request.body
+      ? await sendBody(
+          target,
+          method,
+          headers,
+          request.body,
+          signal,
+          startTimer,
+        )
+      : await fetch(target, {
+          method,
+          headers,
+          signal,
+          redirect: "manual",
+          cache: "no-store",
+        });
 
     const status = upstream.status;
     if (status >= 300 && status < 400 && status !== 304) {
@@ -356,7 +476,7 @@ export async function proxyRequest(
     if (timeout.signal.aborted || (code && TIMEOUT_ERRORS.has(code))) {
       return upstreamError(504, "The API did not answer in time.");
     }
-    if (code === SHORT_BODY) {
+    if (code === WRONG_LENGTH) {
       return upstreamError(502, "The request was cut short.");
     }
     if (request.body && !(code && CONNECT_ERRORS.has(code))) {

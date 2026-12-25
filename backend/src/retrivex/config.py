@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     # Caps on one /analyze request, over all its files.
     extraction_request_timeout_seconds: float = Field(default=300.0, gt=0)
     analyze_max_text_mb: int = Field(default=100, gt=0)
+    # A benchmark keeps every chunk and vector in the worker: project text x chunkers x embedding
+    # models, small chunks and large vectors counting more. Two at once need about 1.5 GB.
+    benchmark_max_text_mb: int = Field(default=10, gt=0)
     # Large texts are analysed and chunked in a killable child process (`compute`). The defaults
     # allow `analyze_max_text_mb` of text, which took about 2 minutes and 1.5 GB when measured.
     analysis_timeout_seconds: float = Field(default=300.0, gt=0)
