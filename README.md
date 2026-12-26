@@ -245,3 +245,5 @@ first. No `.env` file is needed: the settings and their defaults are listed in
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
+
+More of my projects: [github.com/TanKaizokuO](https://github.com/TanKaizokuO)
